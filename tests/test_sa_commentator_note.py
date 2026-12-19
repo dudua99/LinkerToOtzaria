@@ -97,6 +97,14 @@ class SaCommentatorNoteTest(unittest.TestCase):
         self.assertLinks("(או\"ח סימן שע\"א בט\"ז ס\"ק ג')", "או\"ח סימן שע\"א בט\"ז ס\"ק ג'",
                          'Turei Zahav on Shulchan Arukh, Orach Chayim 371:3')
 
+    def test_a_siman_printed_just_before_the_models_span(self):
+        # The model splits "ביו"ד סי' קפ"ט" (the code) from "וש"ך ס"ק י"ג" (its commentator).
+        self.assertLinks("ועיין ביו\"ד סי' קפ\"ט וש\"ך ס\"ק י\"ג שכתב", "וש\"ך ס\"ק י\"ג", f'{SK_YD} 189:13', src=None)
+        self.assertLinks("ועיין סי' קכ\"ג ובט\"ז ס\"ק ה'", "ובט\"ז ס\"ק ה'", f'{TZ_YD} 123:5')
+        for text, anchor in [("ועיין סי' קכ\"ג וט\"ז ס\"ק ה'", "וט\"ז ס\"ק ה'"),  # simanim 123 and 16?
+                             ("רש\"ל פ\"ק דחולין סי' ב' ט\"ז סק\"ז", "ט\"ז סק\"ז")]:  # another work's siman
+            self.assertIsNone(find(text, anchor), text)
+
     def test_own_siman_of_the_source_commentary(self):
         self.assertLinks("<b>(בט\"ז ס\"ק ג') רוצה</b>", "בט\"ז ס\"ק ג'", f'{TZ_YD} 371:3')
         self.assertLinks("<b>(שם בט\"ז ס\"ק ו') וכן</b>", "שם בט\"ז ס\"ק ו'", f'{TZ_YD} 371:6')

@@ -10505,6 +10505,9 @@ _SA_AUTHOR_RE = re.compile(r'(?<![א-ת"\'])(?P<prefix>[ובדכלמהעש]{0,3}
 _SA_AFTER_AUTHOR_RE = re.compile(
     rf'(?:\s+(?:ב?(?P<part>{_SA_PART_RE})\s+)?{_SA_SIMAN_RE})?\s*{_SA_NOTE_RE}')
 _SA_SIMAN_BEFORE_RE = re.compile(rf'(?:[ובד]{{0,2}}(?P<part>{_SA_PART_RE})\s+)?{_SA_SIMAN_RE}\s+')
+# The same siman right before a span that starts at the writer ("ביו"ד סי' פ"ד | וש"ך ס"ק ל"ה").
+_SA_SIMAN_ENDING_RE = re.compile(
+    rf'(?<![א-ת"\'])(?:[ובד]{{0,2}}(?P<part>{_SA_PART_RE})\s+)?(?<![א-ת"\']){_SA_SIMAN_RE}\s+$')
 # What may stand between the model's span start and the commentator's address.
 _SA_LEAD_RE = re.compile(r'(?:[\s(\[]|ו?(?:שם|לעיל|לקמן|עיין|עי\'|עיי\'|ע\'|ראה)(?![א-ת"\']))*')
 # Words before "סימן X" that leave the siman the Shulchan Arukh's own ("ועיין לעיל סי' ...").
@@ -10679,6 +10682,11 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
             return None
     if author.start() >= ve:
         return None
+    if siman_before is None and lead == author.start():
+        # The model's span starts at the writer; its siman may be printed just before.
+        siman_before = _SA_SIMAN_ENDING_RE.search(text, max(0, lead - 60), lead)
+        if siman_before is not None and author["prefix"] == "ו" and author["author"] == 'ט"ז':
+            return None  # "סימן קט"ו וט"ז": simanim 115 and 16 as well
     after = _SA_AFTER_AUTHOR_RE.match(text, author.end())
     if after is None:
         return None
