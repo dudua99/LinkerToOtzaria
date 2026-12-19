@@ -2700,6 +2700,10 @@ def process_batch(
                     named_work = yam_shel_shelomoh_ref(content, start, end, context_ref_factory)
                     if named_work is False:
                         continue  # Yam shel Shelomoh's own address with no linkable target
+                if named_work is None:
+                    # "(סימן שע"א בט"ז ס"ק ג')": a Taz/Shakh se'if katan (Otzaria/otzaria#7642).
+                    named_work = sa_commentator_note_ref(
+                        content, start, end, relative_source, context_ref_factory, citation_starts)
                 if named_work is not None:
                     ref, start, end = named_work[:3]
                     relative = False
@@ -10453,6 +10457,211 @@ def explicit_code_commentary_ref(ref, content, start, end, ref_factory):
             or candidate.toSections != candidate.sections or not target_has_text(candidate)):
         return None
     return candidate
+
+
+# --- A Shulchan Arukh commentator's own se'if katan (Otzaria/otzaria#7642) ----------
+# "(סימן שע"א בט"ז ס"ק ג')", "ועיין בט"ז ס"ק ה'", "הש"ך יו"ד סי' קי"א ס"ק ה'": the
+# commentator, the se'if katan and the siman are printed (or the siman is the source's
+# own); the Shulchan Arukh section is printed or is the source commentary's own.
+_SA_PARTS = ("Orach Chayim", "Yoreh De'ah", "Even HaEzer", "Choshen Mishpat")
+_SA_NOTE_WORKS = {
+    'ט"ז': ("Turei Zahav on Shulchan Arukh, {part}", _SA_PARTS),
+    'ש"ך': ("Siftei Kohen on Shulchan Arukh, {part}", ("Yoreh De'ah", "Choshen Mishpat")),
+}
+_SA_PRINTED_PARTS = {
+    'או"ח': "Orach Chayim", 'א"ח': "Orach Chayim",
+    'יו"ד': "Yoreh De'ah", 'י"ד': "Yoreh De'ah",
+    'אה"ע': "Even HaEzer", 'אבה"ע': "Even HaEzer", 'אע"ז': "Even HaEzer",
+    'חו"מ': "Choshen Mishpat", 'ח"מ': "Choshen Mishpat",
+}
+_SA_NUM = r'[א-ת]{1,4}(?:"[א-ת]|\')?'
+_SA_PART_RE = r'(?:' + '|'.join(sorted(map(re.escape, _SA_PRINTED_PARTS), key=len, reverse=True)) + r')'
+_SA_SIMAN_RE = rf'[ובלד]{{0,2}}(?:סימן|סי\'|סי)\s*(?P<siman>{_SA_NUM})(?![א-ת"\'])'
+# The se'if katan: "ס"ק ג'", "סק"ג", "סקי"א", "סעיף קטן ד", optionally "סוף/ריש ס"ק".
+_SA_NOTE_RE = (r'(?:(?:ב?(?:סוף|ריש)|ר"ס|ס"ס)\s+)?'
+               rf'(?:ס"ק\s*(?P<n1>{_SA_NUM})|סק"(?P<n2>[א-ת])|סק(?P<n3>[א-ת]{{1,2}}"[א-ת])'
+               rf'|סעיף\s+קטן\s+(?P<n4>{_SA_NUM}))(?![א-ת"\'])')
+_SA_AUTHOR_RE = re.compile(r'(?<![א-ת"\'])(?P<prefix>[ובדכלמהעש]{0,3})(?P<author>ט"ז|ש"ך)(?:\s+ז"ל)?')
+_SA_AFTER_AUTHOR_RE = re.compile(
+    rf'(?:\s+(?:ב?(?P<part>{_SA_PART_RE})\s+)?{_SA_SIMAN_RE})?\s*{_SA_NOTE_RE}')
+_SA_SIMAN_BEFORE_RE = re.compile(rf'(?:[ובד]{{0,2}}(?P<part>{_SA_PART_RE})\s+)?{_SA_SIMAN_RE}\s+')
+# What may stand between the model's span start and the commentator's address.
+_SA_LEAD_RE = re.compile(r'(?:[\s(\[]|ו?(?:שם|לעיל|לקמן|עיין|עי\'|עיי\'|ע\'|ראה)(?![א-ת"\']))*')
+# Words before "סימן X" that leave the siman the Shulchan Arukh's own ("ועיין לעיל סי' ...").
+_SA_SIMAN_LEADS = frozenset({
+    'עיין', 'ועיין', "עי'", "ועי'", "ע'", "וע'", "עיי'", "ועיי'", 'ראה', 'וראה', 'לעיל', 'ולעיל',
+    'לקמן', 'ולקמן', 'וכן', 'כמ"ש', 'וכמ"ש', 'אבל', 'אמנם', 'ומ"ש', 'מ"ש', 'וכ"כ', 'כ"כ', 'והנה',
+    'ועוד', 'גם', 'וגם', 'ע"ש', 'ועמש"כ', 'עמש"כ', 'ועמ"ש', 'עמ"ש'})
+# A number's own label: "סימן ט"ז ס"ק ג" is se'if katan 3 of siman 16, not the Taz.
+_SA_NUMBER_LABELS = frozenset({
+    'סימן', "סי'", 'סי', 'בסימן', "בסי'", 'ובסימן', "ובסי'", 'סעיף', "סעי'", "ס'", 'בסעיף', 'ס"ס',
+    'דף', 'פרק', "פ'", 'אות', "או'", 'באות', 'הלכה', "ה'", 'כלל', 'דין', 'שער', 'חלק', "ח'",
+    'עמוד', "עמ'", 'מצוה', 'שורש', 'תשובה', 'ס"ק', 'סק', 'שאלה', 'גליון', 'פסקא', 'מאמר',
+    'פסוק', 'משנה', 'סעיפים', 'סימנים', 'דפים', 'אותיות', 'ענף', 'עיקר', 'קונטרס', 'פרט'})
+_SA_CLAUSE_STOP = ".:;()[]"
+
+
+def _sa_number(letters: str) -> int | None:
+    """A canonical Hebrew numeral below 1000 ("תקי"א" = 511), else None."""
+    hundreds = re.match(r'(?:תת|תש|תר|תק|ת|ש|ר|ק)?', letters)[0]
+    rest = letters[len(hundreds):]
+    if rest and not _is_canonical_numeral(rest):
+        return None
+    value = sum(_GEMATRIA[c] for c in hundreds) + (_numeral(rest) if rest else 0)
+    return value or None
+
+
+def _sa_source_part(source_ref):
+    """(Shulchan Arukh section, siman) of a source commentary laid out by its simanim.
+
+    The section is the one every Shulchan Arukh base text of the source commentary
+    names (Sefaria's base_text_titles, or its own "X on Shulchan Arukh, <section>"
+    title). The siman is its context's first section when that is a Siman.
+    """
+    index = getattr(source_ref, "index", None)
+    if index is None:
+        return None, None
+    names = [str(t).replace("_", " ") for t in (getattr(index, "base_text_titles", None) or ())]
+    names.append(str(getattr(index, "title", "")))
+    parts = {m[1] for name in names
+             for m in [re.search(r"(?:^| on )Shulchan Arukh, (Orach Chayim|Yoreh De'ah|Even HaEzer|Choshen Mishpat)$",
+                                 name)] if m}
+    if len(parts) != 1:
+        return None, None
+    siman = None
+    node_names = list(getattr(getattr(source_ref, "index_node", None), "sectionNames", None) or ())
+    sections = list(getattr(source_ref, "sections", None) or ())
+    if node_names[:1] == ["Siman"] and sections:
+        siman = sections[0]
+    return parts.pop(), siman
+
+
+def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_factory, stop=None):
+    """The se'if katan next to the printed one (at most two away) that the adjoining quotation proves.
+
+    Editions number a commentator's notes differently ("(סימן קי"ח בט"ז ס"ק י"א) וז"ל
+    ..." quoting Sefaria's 118:12). Only words that follow the citation in the same
+    sentence count; the printed note must hold no run of them, and exactly one
+    neighbour must hold the proving run. Otherwise None: the printed note stands.
+    """
+    lead = re.match(rf"(?:\s|{_QUOTE_HTML_TAG}|[)\],'\"])*", content[end:])
+    if re.match(r"[.:;(\[]", content[end + lead.end():end + lead.end() + 1] or "."):
+        return None  # the words after the citation are another sentence's
+    tokens = quote_after_citation(content, end, stop)
+    if not _qe_may_prove(tokens) or _qe_holds_run(tokens, candidate):
+        return None
+    try:
+        siman_ref = ref_factory(f"{title} {siman}")
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+            raise
+        return None
+    match = quote_evidence(tokens, siman_ref)
+    narrowed = quote_narrowed_ref(match, siman_ref, ref_factory)
+    if narrowed is None:
+        return None
+    first, last = list(narrowed.sections)[:2], list(narrowed.toSections)[:2]
+    if first != last or len(first) != 2 or first[0] != siman or first[1] == note or abs(first[1] - note) > 2:
+        return None
+    try:
+        neighbour = ref_factory(f"{title} {siman}:{first[1]}")
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+            raise
+        return None
+    return neighbour if target_has_text(neighbour) else None
+
+
+def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts=()):
+    """(Ref, start, end) of a Taz/Shakh se'if katan cited with its siman and section.
+
+    The siman is printed before ("סימן שע"א בט"ז ס"ק ג'") or after the writer
+    ("הט"ז סי' קכ"ג ס"ק ה'"), or, when nothing in the clause places it elsewhere,
+    it is the source commentary's own siman ("ועיין בט"ז ס"ק ה'"). The section is
+    printed (יו"ד / או"ח ...) or is the source commentary's single Shulchan Arukh
+    section. A printed number's label ("סימן ט"ז ס"ק ג'") means ט"ז / ש"ך is a
+    numeral. The se'if katan must exist with text. Otherwise None: the ordinary
+    paths decide.
+    """
+    if ref_factory is None or not re.search(r'[טש][״"][זך]', content[start:end]):
+        return None
+    text, offsets = _visible_with_offsets(content)
+    vs, ve = _visible_at(offsets, start), _visible_at(offsets, end)
+    lead = _SA_LEAD_RE.match(text, vs).end()
+    author = _SA_AUTHOR_RE.match(text, lead)
+    siman_before = None
+    if author is None:
+        siman_before = _SA_SIMAN_BEFORE_RE.match(text, lead)
+        if siman_before is None:
+            return None
+        author = _SA_AUTHOR_RE.match(text, siman_before.end())
+        if author is None:
+            return None
+    if author.start() >= ve:
+        return None
+    after = _SA_AFTER_AUTHOR_RE.match(text, author.end())
+    if after is None:
+        return None
+    if siman_before is not None and after["siman"]:
+        return None  # two simanim
+    before = text[:lead if siman_before is None else siman_before.start()]
+    clause = before[max(before.rfind(mark) for mark in _SA_CLAUSE_STOP) + 1:]
+    words = clause.split()
+    lead_words = text[vs:lead].replace("(", " ").replace("[", " ").split()
+    at_heading = not text[:vs].strip(" ([\u00a0")
+    if any(w.lstrip("ו") == "שם" for w in lead_words) and not at_heading:
+        return None  # "שם" continues an earlier citation's siman or section
+    if siman_before is not None and words and words[-1] not in _SA_SIMAN_LEADS:
+        return None  # "רש"ל פ"ק דחולין סי' ב' ט"ז סק"ז": the siman is another work's
+    def labelled(word):
+        return any(word[cut:] in _SA_NUMBER_LABELS for cut in (0, 1, 2))
+    if siman_before is None and words and (labelled(words[-1]) or len(words) > 1 and labelled(words[-2])):
+        return None  # "סימן ט"ז ס"ק ג'", "דין ג' ט"ז סק"ו": the writer's abbreviation is a number
+    letters_note = next(after[k] for k in ("n1", "n2", "n3", "n4") if after[k])
+    printed_part = (siman_before["part"] if siman_before is not None else after["part"])
+    siman_token = siman_before["siman"] if siman_before is not None else after["siman"]
+    tail = text[after.end():after.end() + 40]
+    if re.match(rf'\s*(?:,\s*)?(?:{_SA_SIMAN_RE}|[ובד]{{0,2}}{_SA_PART_RE}(?![א-ת])|ד?(?:לעיל|לקמן|להלן)(?![א-ת]))',
+                tail):
+        return None  # the siman or section follows: "ט"ז ס"ק ה' בסי' קכ"ג"
+    if re.search(rf'(?<![א-ת"\'])[ובד]{{0,2}}{_SA_PART_RE}(?![א-ת"\'])', clause):
+        return None  # another section is named in the clause
+    book_part, own_siman = _sa_source_part(source_ref)
+    part = _SA_PRINTED_PARTS[printed_part] if printed_part else book_part
+    if part is None:
+        return None
+    if siman_token is None:
+        # The source's own siman, unless the clause names another place.
+        if printed_part or own_siman is None or re.search(
+                rf'(?<![א-ת"\']){_SA_SIMAN_RE}|(?<![א-ת])ד?(?:לעיל|לקמן|להלן|הנ"ל)(?![א-ת])',
+                clause + " " + " ".join(lead_words)):
+            return None
+        siman = own_siman
+    else:
+        siman = _sa_number(re.sub(r'[^א-ת]', '', siman_token))
+        if at_heading and not printed_part and own_siman is not None and siman != own_siman:
+            return None  # a comment's opening siman is its own: "(סימן ט"ז בט"ז ...)" under siman 47 is a misprint
+    note_letters = re.sub(r'[^א-ת]', '', letters_note)
+    note = _numeral(note_letters) if _is_canonical_numeral(note_letters) else None
+    if not siman or not note:
+        return None
+    pattern, parts = _SA_NOTE_WORKS[author["author"]]
+    if part not in parts:
+        return None
+    title = pattern.format(part=part)
+    try:
+        candidate = ref_factory(f"{title} {siman}:{note}")
+    except Exception as error:
+        if not _is_input_error(error):
+            raise
+        return None
+    if (candidate.index.title != title or list(candidate.sections) != [siman, note]
+            or list(candidate.toSections) != [siman, note] or not target_has_text(candidate)):
+        return None
+    new_end = offsets[after.end() - 1] + 1
+    neighbour = _sa_note_quoted_neighbour(content, new_end, candidate, title, siman, note, ref_factory,
+                                          next((at for at in starts if at >= new_end), None))
+    return neighbour or candidate, start, new_end
 
 
 def has_unproven_code_number(rr, ref) -> bool:
