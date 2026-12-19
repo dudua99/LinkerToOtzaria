@@ -2700,10 +2700,14 @@ def process_batch(
                     named_work = yam_shel_shelomoh_ref(content, start, end, context_ref_factory)
                     if named_work is False:
                         continue  # Yam shel Shelomoh's own address with no linkable target
+                sa_note = False
                 if named_work is None:
                     # "(סימן שע"א בט"ז ס"ק ג')": a Taz/Shakh se'if katan (Otzaria/otzaria#7642).
+                    # Its writer and numbers are printed (or its siman is the source's own):
+                    # a "שם" in it is not Sefaria's history, which the ibid guards below check.
                     named_work = sa_commentator_note_ref(
                         content, start, end, relative_source, context_ref_factory, citation_starts)
+                    sa_note = named_work is not None
                 if named_work is not None:
                     ref, start, end = named_work[:3]
                     relative = False
@@ -2828,7 +2832,8 @@ def process_batch(
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
                 bavli_display = None  # the Bavli chapter a Mishnah chapter reading is shown as
-                quote_proven = False  # the quoted words, not ibid history, proved this work
+                # The quoted words (or a printed commentator's note), not ibid history, proved this work.
+                quote_proven = sa_note
                 if (ref is not None and context_ref_factory is not None and not text_rebuilt
                         and (ref is original_ref or ref is contextual)):
                     if quote_untitled_address(rr) and _quote_family(ref.index):
@@ -3189,6 +3194,21 @@ def process_batch(
                 skipped_log(f"{bk.source_name}\t{bk.canonical_he_title}\t{line_index}\tcit\t{type(ce).__name__}: {ce}")
                 raise RuntimeError(
                     f"citation on line {line_index} failed: {type(ce).__name__}: {ce}") from ce
+        # "(סימן שע"א בט"ז ס"ק ג') רוצה להוכיח ...": a comment's opening note address that
+        # the model left untagged (Otzaria/otzaria#7642). Only where no citation of the
+        # model touches it; it enters no "שם" history.
+        opening = sa_comment_opening_note(content, [rr.raw_entity.span.range for rr in citations],
+                                          relative_source, context_ref_factory)
+        if opening is not None:
+            ref, start, end = opening
+            if has_non_bmp:
+                start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
+                end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
+            if not any(r.line_index == line_index and r.start < end and start < r.end for r in records):
+                records.append(LinkRecord(
+                    book_key=bk, line_index=line_index, start=start, end=end, target_ref=ref.normal(),
+                    source_hash=src_hash, context_ref=None, relative_direction=None,
+                ))
     if ibid_context is not None:
         ibid_context.last_emitted_ref = last_ref
         ibid_context.previous_citation = previous
@@ -10536,17 +10556,23 @@ def _sa_source_part(source_ref):
     return parts.pop(), siman
 
 
-def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_factory, stop=None):
+def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_factory, stop=None,
+                              heading=False):
     """The se'if katan next to the printed one (at most two away) that the adjoining quotation proves.
 
     Editions number a commentator's notes differently ("(סימן קי"ח בט"ז ס"ק י"א) וז"ל
     ..." quoting Sefaria's 118:12). Only words that follow the citation in the same
-    sentence count; the printed note must hold no run of them, and exactly one
-    neighbour must hold the proving run. Otherwise None: the printed note stands.
+    sentence count: a comment's opening lemma, or the words an unbracketed citation
+    runs into ("הש"ך סי' ל"ז ס"ק ט' גבי נוגע בעדות"); after a bracketed source note
+    ("... [ש"ך סק"ט] וזה שכתב") the writer goes on in his own words. The printed note
+    must hold no run of them, and exactly one neighbour must hold the proving run.
+    Otherwise None: the printed note stands.
     """
     lead = re.match(rf"(?:\s|{_QUOTE_HTML_TAG}|[)\],'\"])*", content[end:])
     if re.match(r"[.:;(\[]", content[end + lead.end():end + lead.end() + 1] or "."):
         return None  # the words after the citation are another sentence's
+    if not heading and re.search(r"[)\]]", _QUOTE_HTML_TAG_RE.sub("", lead.group())):
+        return None  # a bracketed source note: the words after it are the writer's own
     tokens = quote_after_citation(content, end, stop)
     if not _qe_may_prove(tokens) or _qe_holds_run(tokens, candidate):
         return None
@@ -10572,6 +10598,58 @@ def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_f
     return neighbour if target_has_text(neighbour) else None
 
 
+_SA_UNNAMED_NOTE_RE = re.compile(rf'(?:שם\s+)?{_SA_NOTE_RE}(?=\s*[)\]])')
+
+
+def _sa_unnamed_heading_note(content, start, end, source_ref, ref_factory, starts=()):
+    """(Ref, start, end) of a comment opening "(שם ס"ק ה') <quotation>" without its writer.
+
+    Only in a commentary on one Shulchan Arukh section laid out by its simanim: the
+    note is the Taz's or the Shakh's on the comment's own siman, and the quotation
+    that opens the comment must prove exactly one of them while the other holds no
+    run of it. "שם" names no writer: the previous comment's may not be this one's.
+    """
+    if not re.search(r'ס[״"]ק|סק[״"]|סעיף\s+קטן', content[start:end]):
+        return None
+    part, siman = _sa_source_part(source_ref)
+    if part is None or siman is None:
+        return None
+    text, offsets = _visible_with_offsets(content)
+    vs = _visible_at(offsets, start)
+    if text[:vs].strip(" ([\u00a0"):
+        return None  # a comment's opening address only
+    found = _SA_UNNAMED_NOTE_RE.match(text, vs)
+    if found is None:
+        return None
+    letters = re.sub(r'[^א-ת]', '', next(found[k] for k in ("n1", "n2", "n3", "n4") if found[k]))
+    note = _numeral(letters) if _is_canonical_numeral(letters) else None
+    if not note:
+        return None
+    new_end = offsets[found.end() - 1] + 1
+    tokens = quote_after_citation(content, new_end, next((at for at in starts if at >= new_end), None))
+    if not _qe_may_prove(tokens):
+        return None
+    candidates = []
+    for pattern, parts in _SA_NOTE_WORKS.values():
+        if part not in parts:
+            continue
+        title = pattern.format(part=part)
+        try:
+            candidate = ref_factory(f"{title} {siman}:{note}")
+        except Exception as error:
+            if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+                raise
+            continue
+        if (candidate.index.title == title and list(candidate.sections) == [siman, note]
+                and target_has_text(candidate)):
+            candidates.append(candidate)
+    proven = [candidate for candidate in candidates if quote_evidence(tokens, candidate).proves]
+    if len(proven) != 1 or any(_qe_holds_run(tokens, candidate) for candidate in candidates
+                               if candidate is not proven[0]):
+        return None
+    return proven[0], start, new_end
+
+
 def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts=()):
     """(Ref, start, end) of a Taz/Shakh se'if katan cited with its siman and section.
 
@@ -10583,8 +10661,10 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     numeral. The se'if katan must exist with text. Otherwise None: the ordinary
     paths decide.
     """
-    if ref_factory is None or not re.search(r'[טש][״"][זך]', content[start:end]):
+    if ref_factory is None:
         return None
+    if not re.search(r'[טש][״"][זך]', content[start:end]):
+        return _sa_unnamed_heading_note(content, start, end, source_ref, ref_factory, starts)
     text, offsets = _visible_with_offsets(content)
     vs, ve = _visible_at(offsets, start), _visible_at(offsets, end)
     lead = _SA_LEAD_RE.match(text, vs).end()
@@ -10660,8 +10740,37 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
         return None
     new_end = offsets[after.end() - 1] + 1
     neighbour = _sa_note_quoted_neighbour(content, new_end, candidate, title, siman, note, ref_factory,
-                                          next((at for at in starts if at >= new_end), None))
+                                          next((at for at in starts if at >= new_end), None), at_heading)
     return neighbour or candidate, start, new_end
+
+
+def sa_comment_opening_note(content, spans, source_ref, ref_factory):
+    """(Ref, start, end) of a comment that opens with its note's bracketed address alone.
+
+    "(סימן שע"א בט"ז ס"ק ג') רוצה להוכיח ..." in a commentary on one Shulchan Arukh
+    section: the brackets hold nothing but the address sa_commentator_note_ref reads.
+    None when any of the model's citations (``spans``) touches the brackets: its own
+    path decided.
+    """
+    if source_ref is None or ref_factory is None:
+        return None
+    text, offsets = _visible_with_offsets(content)
+    found = re.match(r'\s*[(\[]\s*', text)
+    if found is None:
+        return None
+    close = re.compile(r'[)\]]').search(text, found.end(), found.end() + 60)
+    if close is None:
+        return None
+    start, end = offsets[found.end()], offsets[close.start() - 1] + 1
+    while end > start and content[end - 1].isspace():
+        end -= 1
+    if any(a < close.start() + 1 and found.start() < b for a, b in
+           ((_visible_at(offsets, a), _visible_at(offsets, b)) for a, b in spans)):
+        return None
+    note = sa_commentator_note_ref(content, start, end, source_ref, ref_factory)
+    if note is None or note[2] != end:
+        return None  # the brackets hold more than the address
+    return note
 
 
 def has_unproven_code_number(rr, ref) -> bool:

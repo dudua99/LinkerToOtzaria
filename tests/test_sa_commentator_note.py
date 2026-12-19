@@ -197,12 +197,55 @@ class QuotedNeighbourTest(unittest.TestCase):
     def test_the_printed_note_stands_otherwise(self):
         anchor = "סימן שע\"א בט\"ז ס\"ק ג'"
         text = f"({anchor}) רוצה להוכיח דלא מועיל חציצת דלת"
+        # A bracketed source note inside the prose: the words after it are the writer's own.
+        self.assertEqual(self.found(f"וכן הסכימו האחרונים ({anchor}) רוצה להוכיח דלא מועיל", anchor),
+                         f'{TZ_YD} 371:3')
+        # An unbracketed citation runs into the words of the note it cites.
+        self.assertEqual(self.found(f"וכמ\"ש {anchor} רוצה להוכיח דלא מועיל", anchor), f'{TZ_YD} 371:4')
         self.printed_holds = True  # the printed note holds a run of the words itself
         self.assertEqual(self.found(text, anchor), f'{TZ_YD} 371:3')
         self.printed_holds = False
         self.assertEqual(self.found(f"({anchor}). רוצה להוכיח דלא מועיל", anchor), f'{TZ_YD} 371:3')
         self.proven = f'{TZ_YD} 371:9'  # too far to be another edition's number
         self.assertEqual(self.found(text, anchor), f'{TZ_YD} 371:3')
+
+
+class UnnamedHeadingNoteTest(unittest.TestCase):
+    """"(שם ס"ק ו') <quotation>" opening a comment: the quotation names the writer."""
+
+    def setUp(self):
+        lb._TARGET_TEXT_CACHE.clear()
+        self.addCleanup(mock.patch.stopall)
+        self.proving = {f'{TZ_YD} 371:6'}
+        self.holding = set()
+        mock.patch.object(lb, '_qe_may_prove', lambda tokens: True).start()
+        mock.patch.object(lb, 'quote_evidence', lambda tokens, ref: NS(proves=ref.normal() in self.proving)).start()
+        mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: ref.normal() in self.holding | self.proving).start()
+        EXISTING.add(f'{SK_YD} 371:6')
+        self.addCleanup(EXISTING.discard, f'{SK_YD} 371:6')
+
+    def found(self, text, anchor, src=source()):
+        start = text.index(anchor)
+        return lb.sa_commentator_note_ref(text, start, start + len(anchor), src, NoteRef)
+
+    def test_the_proven_writer_is_linked(self):
+        text = "<b>(שם ס\"ק ו') וכן אח\"כ צ\"ל ואותו של צד החצר נעול כו'. </b>לחנם הגיה"
+        ref, start, end = self.found(text, "שם ס\"ק ו'")
+        self.assertEqual((ref.normal(), text[start:end]), (f'{TZ_YD} 371:6', "שם ס\"ק ו'"))
+        self.proving = {f'{SK_YD} 371:6'}
+        self.assertEqual(self.found(text, "שם ס\"ק ו'")[0].normal(), f'{SK_YD} 371:6')
+
+    def test_unproven_or_shared_or_misplaced_abstains(self):
+        text = "<b>(שם ס\"ק ו') וכן אח\"כ צ\"ל ואותו של צד החצר נעול כו'. </b>לחנם הגיה"
+        self.holding = {f'{SK_YD} 371:6'}  # the other writer holds a run of the words too
+        self.assertIsNone(self.found(text, "שם ס\"ק ו'"))
+        self.holding = set()
+        self.proving = set()
+        self.assertIsNone(self.found(text, "שם ס\"ק ו'"))
+        self.proving = {f'{TZ_YD} 371:6'}
+        self.assertIsNone(self.found("ועיין (שם ס\"ק ו') וכן אח\"כ", "שם ס\"ק ו'"))  # not a comment's opening
+        self.assertIsNone(self.found(text, "שם ס\"ק ו'", src=None))
+        self.assertIsNone(self.found(text, "שם ס\"ק ו'", src=source(siman=None)))
 
 
 class SaCommentatorNoteBookTest(unittest.TestCase):
@@ -231,6 +274,34 @@ class SaCommentatorNoteBookTest(unittest.TestCase):
         docs = {first: NS(resolved_refs=[failed]), second: NS(resolved_refs=[ibid])}
         self.assertEqual(self.run_rows([(0, first, 'ctx'), (1, second, 'ctx')], docs),
                          [(0, anchor, f'{TZ_YD} 371:3')])
+
+    def test_a_heading_shem_with_its_writer_is_not_sefaria_history(self):
+        text = "<b>(שם בט\"ז ס\"ק ו') וכן אח\"כ צ\"ל כו'. </b>לחנם הגיה"
+        anchor = "שם בט\"ז ס\"ק ו'"
+        failed = citation(text, anchor, [('IBID', 'שם'), ('NUMBERED', 'בט"ז'), ('NUMBERED', "ס\"ק ו'")], failed=True)
+        self.assertEqual(self.run_rows([(0, text, 'ctx')], {text: NS(resolved_refs=[failed])}),
+                         [(0, anchor, f'{TZ_YD} 371:6')])
+
+    def test_an_untagged_comment_opening_is_read_from_the_text(self):
+        # The model tags nothing in the reported line's opening brackets.
+        text = "<b>(סימן שע\"א בט\"ז ס\"ק ג') רוצה להוכיח דלא מועיל כו'. </b>ולפע\"ד זה אינו"
+        self.assertEqual(self.run_rows([(0, text, 'ctx')], {text: NS(resolved_refs=[])}),
+                         [(0, "סימן שע\"א בט\"ז ס\"ק ג'", f'{TZ_YD} 371:3')])
+        for other in ("<b>(סימן קי\"ב בט\"ז ס\"ק ג' הגה\"ה) ולפ\"ז</b>",  # more than the address
+                      "ועיין (סימן שע\"א בט\"ז ס\"ק ג') רוצה",  # not a comment's opening
+                      "<b>(סימן ט\"ז ס\"ק ג') רוצה</b>"):  # a numeral
+            self.assertEqual(self.run_rows([(0, other, 'ctx')], {other: NS(resolved_refs=[])}), [], other)
+
+    def test_a_tagged_opening_keeps_the_models_decision(self):
+        text = "<b>(סימן שע\"א בט\"ז ס\"ק ג') רוצה</b>"
+        at = text.index('סימן')
+        found = lb.sa_comment_opening_note(text, [], source(), NoteRef)
+        self.assertEqual((found[0].normal(), text[found[1]:found[2]]), (f'{TZ_YD} 371:3', "סימן שע\"א בט\"ז ס\"ק ג'"))
+        # Any citation of the model inside the brackets: its own path decided.
+        self.assertIsNone(lb.sa_comment_opening_note(text, [(at, at + 9)], source(), NoteRef))
+        # A citation elsewhere in the line does not.
+        self.assertIsNotNone(lb.sa_comment_opening_note(text, [(len(text) - 6, len(text) - 4)], source(), NoteRef))
+        self.assertIsNone(lb.sa_comment_opening_note(text, [], None, NoteRef))
 
     def test_resolver_misreading_of_sq_is_replaced(self):
         # "סק"ג" read as ק"ג = 103: Sefaria's own reading has no text.
