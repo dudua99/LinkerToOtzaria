@@ -2816,8 +2816,13 @@ def process_batch(
                         ref, relative = own_daf, False
                 if failed and source_relative is None and named_work is None:
                     regrouped = parenthesized_address(linker, rr, content, context_object)
+                    if regrouped is None and relative:
+                        regrouped = non_directional_relative_ref(linker, rr, context_object)
+                        if regrouped is not None:
+                            ref, (start, end) = regrouped
                     if regrouped is not None:
-                        ref, (start, end), chapters, regrouped_alias = regrouped
+                        if len(regrouped) == 4:
+                            ref, (start, end), chapters, regrouped_alias = regrouped
                         if end > rr.raw_entity.span.range[1]:
                             covered = (line_index, end)  # "לקמן (שמ"א ט, כ)"
                     else:
@@ -4100,6 +4105,48 @@ def avodah_zarah_misread_relative(rr, content: str) -> bool:
         return True
     after = _az_plain(content[end:end + 12])
     return bool(re.search(rf'[(\[]\s*(?:{_AZ_LOOK_WORD}\s*)?$', before)) and after[:1] in (")", "]")
+
+
+# RELATIVE parts that point nowhere: "ע"פ"/"עפ"י" (according to), "ע"ע" (see further),
+# "ז"ל" after a writer's name, "להדיא" (explicitly).
+_NON_DIRECTIONAL_RELATIVE = frozenset({'ע"פ', 'עפ"י', 'ע"ע', 'וע"ע', 'ז"ל', 'להדיא', 'ולהדיא'})
+
+
+def non_directional_relative_ref(linker, rr, context_ref):
+    """(Ref, (start, end)) of a failed citation read without its non-directional RELATIVE part.
+
+    "(ע"פ ברכות ח.)", "ע"ע גיטין יח.", "הרמב"ם ז"ל בפ"ג מהלכות תשובה": the NER typed a
+    word that says nothing of where the citation is RELATIVE, and the resolver failed
+    on it. A title must follow the word, the rest must hold an address, and it must
+    resolve alone, unambiguously and not into the current book. A leading word is
+    left out of the anchor.
+    """
+    raw = rr.raw_entity
+    parts = list(raw.raw_ref_parts)
+    at = [i for i, part in enumerate(parts) if part.type.name == "RELATIVE"]
+    if len(at) != 1 or _az_plain(getattr(parts[at[0]], "text", "")) not in _NON_DIRECTIONAL_RELATIVE:
+        return None
+    rest = parts[:at[0]] + parts[at[0] + 1:]
+    kinds = [part.type.name for part in rest]
+    # A title must follow the word: "ופירש"י ע"פ מה שאמרו" is no address of Rashi's.
+    if (not set(kinds) <= _PAREN_ADDRESS_TYPES or "NUMBERED" not in kinds
+            or not any(part.type.name == "NAMED" for part in parts[at[0] + 1:])):
+        return None
+    from sefaria.model.linker.ref_part import RawRef
+
+    span = raw.span
+    if at[0] == 0:
+        try:
+            span = raw.subspan(slice(1, None))
+        except AssertionError:  # Sefaria's own guard for part/token misalignment
+            return None
+        rest = [part.realign_to_new_raw_ref(raw.span, span) for part in rest]
+    resolved = linker._ref_resolver.resolve_raw_ref(context_ref, RawRef(span, raw.lang, rest))
+    if resolved is None or resolved.is_ambiguous or getattr(resolved, "ref", None) is None:
+        return None
+    if getattr(getattr(resolved, "context_type", None), "name", None) == "CURRENT_BOOK":
+        return None
+    return resolved.ref, span.range
 
 
 _PAREN_ADDRESS_TYPES = {"NAMED", "NUMBERED", "DH"}

@@ -1,8 +1,8 @@
-"""RELATIVE parts that are not directions (zayit diagnosis c1).
+"""RELATIVE parts that are not directions (zayit diagnosis c1/c2).
 
-The NER's part tagger types the tractate abbreviation "ע"ז" RELATIVE in "(ע"ז כד.)".
-The relative path then dropped every such citation (no CURRENT_BOOK context).
-process_batch runs with controlled NER/Ref fixtures.
+The NER's part tagger types the tractate abbreviation "ע"ז" RELATIVE in "(ע"ז כד.)",
+and also "ע"פ"/"עפ"י"/"ע"ע"/"ז"ל"/"להדיא". The relative path then dropped every such
+citation (no CURRENT_BOOK context). process_batch runs with controlled NER/Ref fixtures.
 """
 import re
 import sys
@@ -167,6 +167,31 @@ class ProcessBatchTest(unittest.TestCase):
         first = az(text, 'ע"ז ד\' ע"ב', [('RELATIVE', 'ע"ז'), ('NUMBERED', 'ד\' ע"ב')], ['Avodah Zarah 72'])
         second = az(text, 'ע"ז ב\'', [('RELATIVE', 'ע"ז'), ('NUMBERED', "ב'")], ['Avodah Zarah 2'])
         self.assertEqual(self.run_line(text, first, second), [])
+
+    def test_non_directional_lead_is_read_without_it(self):
+        self.resolved = {'ברכות ח.': 'Berakhot 8a', 'גיטין יח.': 'Gittin 18a'}
+        for text, anchor, parts, expected in (
+            ('(ע"פ ברכות ח.) ודו"ק', 'ע"פ ברכות ח.', [('RELATIVE', 'ע"פ'), ('NAMED', 'ברכות'), ('NUMBERED', 'ח.')],
+             ('Berakhot 8a', 'ברכות ח.', None)),
+            ('[ע"ע גיטין יח.] ודו"ק', 'ע"ע גיטין יח.', [('RELATIVE', 'ע"ע'), ('NAMED', 'גיטין'), ('NUMBERED', 'יח.')],
+             ('Gittin 18a', 'גיטין יח.', None)),
+        ):
+            rr = citation(text, anchor, parts, failed=True)
+            self.assertEqual(self.run_line(text, rr), [expected], text)
+
+    def test_non_directional_word_needs_a_title_after_it(self):
+        self.resolved = {'ופירש"י מה': 'Berakhot 45a'}
+        text = 'ופירש"י ע"פ מה שאמרו'
+        rr = citation(text, 'ופירש"י ע"פ מה', [('NAMED', 'ופירש"י'), ('RELATIVE', 'ע"פ'), ('NUMBERED', 'מה')],
+                      failed=True)
+        self.assertEqual(self.run_line(text, rr), [])
+
+    def test_genuine_relative_word_is_not_reread(self):
+        self.resolved = {'דף כד.': 'Avodah Zarah 24a'}
+        text = 'כמו שכתבתי לעיל (דף כד.) ודו"ק'
+        rr = citation(text, 'לעיל (דף כד.', [('RELATIVE', 'לעיל'), ('NUMBERED', 'דף כד.')], failed=True)
+        self.assertIsNone(lb.non_directional_relative_ref(self.linker, rr, None))
+        self.assertEqual(self.run_line(text, rr), [])
 
 
 if __name__ == '__main__':
