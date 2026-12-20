@@ -487,3 +487,33 @@ class PortionIbidBatchTest(unittest.TestCase):
                     lambda _: None, context_ref_factory=Verse)
             with self.subTest(lemma=lemma):
                 self.assertEqual([(r.line_index, r.target_ref) for r in records], expected)
+
+
+class RestoredHistoryStopsAtUnplacedAddressTest(unittest.TestCase):
+    def test_unplaced_daf_after_a_restore_ends_the_chain(self):
+        # ספר התשב"ץ 972: "(כ"ב ע"ב) ... (תניא) [תנן] התם (ק"ד ע"ב) ... (שם ק"ה ע"ב)": the NER
+        # tags no citation in "(ק"ד ע"ב)"; Sefaria reads the "שם" from its own history.
+        from unittest import mock
+        from test_recovery_evidence import QuoteFixtures, Verse, citation
+        fixtures = QuoteFixtures()
+        fixtures.addCleanup = self.addCleanup
+        fixtures.setUp()
+
+        def run(gap):
+            text = "וירא ישראל את בני יוסף (בראשית מח ח) ואמר (לך) [לי] " + gap + " ועוד בזה (שם שם יג)"
+            first = citation(text, "בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")],
+                             refs=[Verse("Genesis 48:8")])
+            word = citation(text, "לך", [("NAMED", "לך")], refs=[Verse("Genesis 48:12")])
+            ibid = citation(text, "שם שם יג", [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יג")],
+                            refs=[Verse("Genesis 48:13")])
+            linker = types.SimpleNamespace(bulk_link=lambda *_a, **_k: [
+                types.SimpleNamespace(resolved_refs=[first, word, ibid])])
+            with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False):
+                records, _ = link_books.process_batch(
+                    linker, link_books.BookKey("Sefaria", "ספר"), [(0, text, None)], lambda _: None,
+                    context_ref_factory=Verse)
+            return [r.target_ref for r in records]
+
+        self.assertEqual(run("והתם אמרו"), ["Genesis 48:8", "Genesis 48:13"])
+        self.assertEqual(run('דתנן התם (ק"ד ע"ב) חלצה'), ["Genesis 48:8"])
+        self.assertEqual(run("וכן שם (קט\"ו:) ועוד"), ["Genesis 48:8"])
