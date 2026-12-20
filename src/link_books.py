@@ -3329,6 +3329,37 @@ def process_batch(
                 skipped_log(f"{bk.source_name}\t{bk.canonical_he_title}\t{line_index}\tcit\t{type(ce).__name__}: {ce}")
                 raise RuntimeError(
                     f"citation on line {line_index} failed: {type(ce).__name__}: {ce}") from ce
+        # "ובסוכה (דף ה' ע"א)" linked to Yoma 5a from Sefaria's history: the printed
+        # tractate governs its bracket (printed_tractate_decision). Display only; the
+        # records' "שם" history is left as it was.
+        if len(records) > line_first_record:
+            def u16(at):
+                return at + sum(1 for c in content[:at] if ord(c) > 0xFFFF) if has_non_bmp else at
+            sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+                                          source_title=bk.canonical_he_title, source_ref=relative_source)
+            kept = records[:line_first_record]
+            line_records = records[line_first_record:]
+            for at, record in enumerate(line_records):
+                site = next((site for site in sites if u16(site[0]) <= record.start
+                             and record.end <= u16(site[1]) and record.end > u16(site[2])), None)
+                if site is None:
+                    kept.append(record)
+                    continue
+                stop = min([u16(other[0]) for other in sites if other[0] >= site[1]]
+                           + [r.start for r in line_records if r.start >= u16(site[1])] + [u16(len(content))])
+                # quote_after_citation reads code points: map the stop back (rarely differs)
+                stop_cp = next((cp for cp in range(site[1], len(content) + 1) if u16(cp) >= stop), len(content))
+                decision = printed_tractate_decision(content, site, record.target_ref, context_ref_factory, stop_cp)
+                if decision == 'keep':
+                    kept.append(record)
+                elif decision != 'drop':
+                    span = (u16(site[0]), u16(site[1]))
+                    if any(other is not record and other.start < span[1] and span[0] < other.end
+                           for other in line_records):
+                        span = (record.start, record.end)
+                    kept.append(dataclasses.replace(record, start=span[0], end=span[1],
+                                                    target_ref=decision.normal(), relative_direction=None))
+            records[:] = kept
         # "(סימן שע"א בט"ז ס"ק ג') רוצה להוכיח ...": a comment's opening note address that
         # the model left untagged (Otzaria/otzaria#7642). Only where no citation of the
         # model touches it; it enters no "שם" history.
@@ -11968,6 +11999,11 @@ def _paren_daf_clause(content, start):
             break
         if re.fullmatch(r'[(\[][א-ת]{2,}[)\]]', word):
             continue  # "סוף (פרק) מסכת": an editor's one-word addition
+        if re.fullmatch(r'[(\[][א-ת]+["\'][א-ת]?[)\]]', word) and (
+                _fused_daf_owner(word.strip('()[]')) or _PHRASE_WRITER_RE.match(word.strip('()[]'))):
+            clause.append(word.strip('()[]'))  # "וכן כתב [רש"י]": the editor names the writer
+            boundary = 'stop'
+            break
         if word in ('(', '['):
             boundary = 'open'
             break
@@ -12031,7 +12067,9 @@ def _paren_daf_owned_after(content, end) -> bool:
     tail = _QUOTE_HTML_TAG_RE.sub(' ', content[end:end + 80])
     if re.match(r'\s*\[\s*(?:דף|ד[\'׳]|צ"ל|צריך לומר)?\s*[א-ת]{1,3}["״\']?[א-ת]?[\'׳]?\s*(?:[.:]|ע["״][אב])?\s*\]', tail):
         return True
-    words = _fused_daf_words(tail)[:1]
+    words = _fused_daf_words(tail)
+    if any(re.search(r"ד(?:''|\")ה", w) for w in words[:3]):
+        return True  # "ד''ה": a caption spelled with two gereshes
     return bool(words and _PAREN_DAF_AFTER_WRITING_RE.fullmatch(words[0].strip('(),;:.[]')))
 
 
@@ -12152,7 +12190,7 @@ def _paren_daf_pattern(books):
 
 # A daf-only bracket with a printed page word or amud ("(דף ז)", "[סג.]", "(כ"ח ב')").
 _PAREN_DAF_PREFILTER_RE = re.compile(
-    rf'[(\[][ \t]*(?:(?:דף|ד[\'׳])[ \t]*{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])'
+    rf'[(\[][ \t]*(?:(?:דף|ד[\'׳])[ \t]*{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])(?:{_PAREN_DAF_AMUD})?'
     rf'|{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])(?:{_PAREN_DAF_AMUD}))[ \t]*\.?[ \t]*[)\]]')
 
 
@@ -12320,6 +12358,95 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
             continue  # the quotation is elsewhere in the chapter: a misnumbered page
         result.append((start, end, ref))
     return result
+
+# -- A record inside "<tractate> (<daf>)" must be that tractate's ----------------
+#
+# The NER often reads only "(דף ה' ע"א)" and Sefaria completes it from its ibid
+# history or the book's own tractate: "ובסוכה (דף ה' ע"א)" was linked to Yoma 5a,
+# "בשבת (ל"א ע"א)" to Berakhot 31a, "בפ' הוציאו לו [נ"ו ע"א]" to Bekhorot 56a.
+# The tractate (or a chapter unique in the Bavli) printed right before the bracket
+# governs it. A record of any other work there is re-targeted to the printed daf
+# when paren_daf_citations accepts the site (a tractate that is also a common word
+# needs the quotation's proof), and dropped otherwise, unless the quotation after
+# it is found on the record's own target.
+_PAREN_DAF_COMMON_TITLES = frozenset({
+    'Berakhot', 'Shabbat', 'Sukkah', 'Beitzah', 'Megillah', 'Nedarim', 'Makkot', 'Shevuot', 'Taanit',
+    'Chagigah', 'Nazir', 'Niddah', 'Tamid', 'Temurah'})
+
+
+def printed_bracket_sites(content, ref_factory, *, linker=None, source_title='', source_ref=None):
+    """[(start, end, open_at, tractate, accepted Ref or None)] of every daf bracket a printed name governs.
+
+    The name is a tractate's (with its prefix) right before the bracket, or a chapter's
+    unique in the whole Bavli whose range holds the daf; the daf must exist. ``accepted``
+    is paren_daf_citations' reading of the same site, or None where it abstains.
+    """
+    if ref_factory is None or not _PAREN_DAF_PREFILTER_RE.search(content):
+        return []
+    title_text = source_title or ''
+    categories = list(getattr(getattr(source_ref, 'index', None), 'categories', None) or ())
+    if (_PAREN_DAF_RIF_SOURCE_RE.search(title_text) or _PAREN_DAF_YERUSHALMI_SOURCE_RE.search(title_text)
+            or 'Yerushalmi' in categories):
+        return []  # their own pages: the record may read the bracket rightly
+    try:
+        books, chapter_books, table = _fused_daf_books(), _bavli_chapter_books(), _paren_chapter_table()
+    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+        return []
+    chapters_of = {book: chapters for book, _, chapters in chapter_books}
+    regex, lookup, alias_map = _paren_daf_pattern(books)
+    accepted = {(start, end): ref for start, end, ref in paren_daf_citations(
+        content, [], ref_factory, linker=linker, source_title=source_title, source_ref=source_ref)}
+    sites = []
+    for match in regex.finditer(content):
+        title = lookup.get(re.sub(r'[\s\-]+', ' ', _plain_quotes(match['name'])).replace('”', '"'))
+        address = _paren_daf_address(match) if title is not None else None
+        if address is None or _fused_daf_ref(title, address[0], address[1], ref_factory) is None:
+            continue
+        sites.append((match.start(), match.end(), match.start('open'), title,
+                      accepted.get((match.start(), match.end()))))
+    for start, end, key, daf, side, _ in paren_chapter_daf_sites(content, table, alias_map):
+        ref = _fused_daf_ref(key[0], daf, side, ref_factory)
+        chapters = chapters_of.get(key[0], ())
+        if ref is None or key[1] >= len(chapters) or not chapters[key[1]][0].overlaps(ref):
+            continue
+        open_at = max(content.rfind('(', start, end), content.rfind('[', start, end))
+        sites.append((start, end, open_at, key[0], accepted.get((start, end))))
+    return sites
+
+
+def _record_tractates(target_ref: str, ref_factory) -> set:
+    """The Bavli tractates a record's target is or comments on (empty for any other work)."""
+    try:
+        index = ref_factory(target_ref).index
+    except Exception as error:
+        if not _is_input_error(error):
+            raise
+        return set()
+    return set(_bavli_tractate_itself(index)) | set(getattr(index, 'base_text_titles', None) or ())
+
+
+def printed_tractate_decision(content, site, target_ref, ref_factory, stop=None):
+    """'keep', 'drop' or the Ref to re-target a record inside ``site`` to (see above)."""
+    start, end, _open_at, title, new = site
+    if title in _record_tractates(target_ref, ref_factory):
+        return 'keep'
+    tokens = quote_after_citation(content, end, stop)
+    try:
+        old = ref_factory(target_ref)
+    except Exception as error:
+        if not _is_input_error(error):
+            raise
+        old = None
+    old_run = old is not None and _qe_holds_run(tokens, old)
+    if new is None:
+        return 'keep' if old_run else 'drop'
+    new_run = _qe_holds_run(tokens, new)
+    if old_run and not new_run:
+        return 'keep'  # the words quoted are on the record's own page
+    if title not in _PAREN_DAF_COMMON_TITLES or quote_evidence(tokens, new).proves or (new_run and not old_run):
+        return new
+    return 'keep' if old_run else 'drop'  # "בשבת" may be the day: no proof either way
+
 
 # -- A Bavli chapter's own name right before a daf-only bracket ("בפרק מפנין (דף קכ"ח)") --
 #
