@@ -14,7 +14,7 @@ NS = types.SimpleNamespace
 TZ_YD = "Turei Zahav on Shulchan Arukh, Yoreh De'ah"
 SK_YD = "Siftei Kohen on Shulchan Arukh, Yoreh De'ah"
 EXISTING = {f'{TZ_YD} 371:3', f'{TZ_YD} 371:6', f'{TZ_YD} 123:5', f'{TZ_YD} 16:3', f'{TZ_YD} 371:16',
-            f'{SK_YD} 371:5', f'{SK_YD} 320:3', f'{SK_YD} 189:13', f'{SK_YD} 36:12', f'{SK_YD} 66:6',
+            f'{SK_YD} 371:5', f'{SK_YD} 320:3', f'{SK_YD} 189:13', f'{SK_YD} 36:12', f'{SK_YD} 66:6', f'{SK_YD} 371:13', f'{SK_YD} 371:113', f'{SK_YD} 371:14',
             'Turei Zahav on Shulchan Arukh, Orach Chayim 511:8', 'Turei Zahav on Shulchan Arukh, Orach Chayim 371:3',
             'Siftei Kohen on Shulchan Arukh, Choshen Mishpat 25:1', 'Siftei Kohen on Shulchan Arukh, Choshen Mishpat 39:40'}
 KNOWN_TITLES = {TZ_YD, SK_YD, 'Turei Zahav on Shulchan Arukh, Orach Chayim',
@@ -207,6 +207,28 @@ class QaFollowUpTest(unittest.TestCase):
         self.assertTrue(lb._sa_note_opens_lemma("ט\"ז סק\"א) ועסי' רס\"ג כו' ר\"ל", 9, printed))
         self.assertTrue(lb._sa_lemma_word_matches("הדלק'", "הדלקה"))
         self.assertFalse(lb._sa_note_opens_lemma("ט\"ז סק\"א) דשם משמע", 9, printed))
+
+    def test_two_letter_notes_with_a_hundred_twin_need_the_quotation(self):
+        text = "וכמ\"ש בש\"ך סקי\"ג דלוה עני בשעת מכירה"
+        anchor = "בש\"ך סקי\"ג"
+        proving = set()
+        with mock.patch.object(lb, 'quote_evidence', lambda tokens, ref, **_: NS(
+                proves=ref.normal() in proving, score=3 if ref.normal() in proving else 0)), \
+                mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: ref.normal() in proving):
+            self.assertIs(find(text, anchor), False)  # 13 or 113: nothing chooses
+            proving.add(f'{SK_YD} 371:113')
+            self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:113')
+            proving.clear()
+            # No note 114 in the siman: "סקי"ד" is 14.
+            self.assertEqual(find("וכמ\"ש בש\"ך סקי\"ד דלוה", "בש\"ך סקי\"ד")[0].normal(), f'{SK_YD} 371:14')
+            # A single letter stays as printed: "סק"ג" is 3.
+        self.assertIsNotNone(find("וכמ\"ש בש\"ך ס\"ק ה' דלוה", "בש\"ך ס\"ק ה'"))
+
+    def test_the_code_itself_is_left_to_its_commentator_path(self):
+        code = NoteRef(f'{SK_YD} 66:6')
+        code.value, code.index = "Shulchan Arukh, Choshen Mishpat 25:106", NS(title="Shulchan Arukh, Choshen Mishpat")
+        code.sections = code.toSections = [25, 106]
+        self.assertIsNone(lb.hundred_note_misread(code, 'בחו"מ סי\' כ"ה סק"ו', NoteRef))
 
     def test_a_note_misread_as_one_hundred_more(self):
         wrong = NoteRef(f'{SK_YD} 66:6')
