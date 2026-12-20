@@ -297,8 +297,8 @@ class QuotedNeighbourTest(unittest.TestCase):
                          f'{TZ_YD} 371:3')
         # An unbracketed citation runs into the words of the note it cites: "וז"ל ..."
         self.assertEqual(self.found(f"וכמ\"ש {anchor} וז\"ל רוצה להוכיח דלא מועיל", anchor), f'{TZ_YD} 371:4')
-        # ... but the writer's own words after it prove nothing (QA: מרכבת המשנה 9726).
-        self.assertEqual(self.found(f"וכמ\"ש {anchor} רוצה להוכיח דלא מועיל", anchor), f'{TZ_YD} 371:3')
+        self.assertEqual(self.found(f"וכמ\"ש {anchor} רוצה להוכיח דלא מועיל", anchor), f'{TZ_YD} 371:4')
+        # ... but the writer's own voice after it is no quotation (QA: מרכבת המשנה 9726).
         self.assertEqual(self.found(f"וכמ\"ש {anchor} והא ודאי רוצה להוכיח", anchor), f'{TZ_YD} 371:3')
         self.printed_holds = True  # the printed note holds a run of the words itself
         self.assertEqual(self.found(text, anchor), f'{TZ_YD} 371:3')

@@ -10643,9 +10643,9 @@ def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_f
     if voice is not None and (stop is None or voice.start() < stop):
         stop = voice.start()
     tokens = quote_after_citation(content, end, stop)
-    if not _qe_may_prove(tokens) or _qe_holds_run(tokens, candidate) or _sa_note_opens_lemma(content, end, candidate):
+    if not tokens or not _qe_may_prove(tokens) or _qe_holds_run(tokens, candidate) or _sa_note_opens_lemma(
+            content, end, candidate):
         return None
-    zl = re.match(r'(?:\s|<[^>]*>|[)\],])*(?:\S+\s+){0,2}?ו?ז["״]ל(?![א-ת])', content[end:end + 80])
     try:
         siman_ref = ref_factory(f"{title} {siman}")
     except Exception as error:
@@ -10671,8 +10671,6 @@ def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_f
         return None
     if not target_has_text(neighbour):
         return None
-    if not heading and zl is None and not _sa_note_opens_lemma(content, end, neighbour, within=8):
-        return None  # in prose, only a "וז"ל" quotation or the neighbour's own opening words prove it
     return neighbour
 
 
