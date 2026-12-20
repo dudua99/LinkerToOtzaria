@@ -191,6 +191,27 @@ class ParenDafTest(unittest.TestCase):
         # A resolved one keeps its own reading.
         self.assertEqual(self.links(text, ner=[(anchor, parts, ['Berakhot 52a'])]), [(anchor, 'Berakhot 52a')])
 
+    def test_a_record_inside_a_printed_tractate_bracket_follows_the_tractate(self):
+        parts = [('NUMBERED', 'דף ה\' ע"א')]
+        for text, refs, expected in (
+            # Sefaria's history read "(דף ה' ע"א)" as Yevamot: the printed tractate governs.
+            ('והכי אמרינן ובכתובות (דף ה\' ע"א) הכי', ['Yevamot 5a'],
+             [('ובכתובות (דף ה\' ע"א)', 'Ketubot 5a')]),
+            ('והכי אמרינן ובכתובות (דף ה\' ע"א) הכי', ['Ketubot 5a'], [('דף ה\' ע"א', 'Ketubot 5a')]),
+            # A writer owns the address: not the Gemara of either tractate.
+            ('ופירש רש"י בכתובות (דף ה\' ע"א) הכי', ['Yevamot 5a'], []),
+            # "בשבת" may be the day: without a quotation's proof nothing is linked.
+            ('ואסור לעשות כן בשבת (דף ה\' ע"א) הכי', ['Yevamot 5a'], []),
+        ):
+            with self.subTest(text=text, refs=refs):
+                self.assertEqual(self.links(text, ner=[('דף ה\' ע"א', parts, refs)]), expected)
+        # A commentary on the printed tractate is its own reading.
+        rashi = 'Rashi on Ketubot 5a'
+        self.assertEqual(lb.printed_tractate_decision(
+            'x', (0, 1, 0, 'Ketubot', None), rashi,
+            lambda text: NS(index=NS(title=rashi, categories=['Talmud'], dependence='Commentary',
+                                     base_text_titles=['Ketubot']))), 'keep')
+
     def test_rebuilt_address_stays_out_of_the_ibid_history(self):
         ibid = NS(resolve=lambda _linker, invoke: invoke(), last_emitted_ref=None,
                   previous_citation=None, recovered_citation=None)
