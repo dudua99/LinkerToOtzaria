@@ -33,7 +33,7 @@ BAVLI = {
     'Eruvin': (('עירובין',), 2, 105),
     'Avodah Zarah': (('ע"ז', 'עבודה זרה'), 2, 76),
 }
-MISHNAH = {'Mishnah ' + title for title in BAVLI} | {'Mishnah Negaim'}
+MISHNAH = {'Mishnah ' + title for title in BAVLI} | {'Mishnah Negaim', "Mishnah Ta'anit"}
 
 
 class Ref:
@@ -42,6 +42,8 @@ class Ref:
         match = re.fullmatch(r'(.+?)(?: (\d+)([ab])?(?::(\d+))?)?', text if span is None else
                              f'{span[1]} {span[2]}{span[3]}')
         title, daf, amud, segment = match.groups()
+        if title == "Ta'anit":
+            title, text = 'Taanit', text.replace("Ta'anit", 'Taanit')  # the Bavli's own title
         self.value = text
         if title in BAVLI:
             titles, first, last = BAVLI[title]
@@ -112,6 +114,8 @@ class FoldedDafAddressTest(unittest.TestCase):
              [('NAMED', 'ב"ב'), ('NUMBERED', "ד'"), ('NUMBERED', 'פ"ג:')], 'Mishnah Bava Batra 3:4', 'Bava Batra 83b'),
             ('ברי ושמא (כתובות ד\' י"ב) ולקמן', 'כתובות ד\' י"ב',
              [('NAMED', 'כתובות'), ('NUMBERED', "ד'"), ('NUMBERED', 'י"ב')], 'Mishnah Ketubot 4:12', 'Ketubot 12'),
+            ('וכן נמי אמרו במס\' תעני\' ד\' ח\' בימי', 'במס\' תעני\' ד\' ח\'',
+             [('NAMED', "במס' תעני'"), ('NUMBERED', "ד'"), ('NUMBERED', "ח'")], "Mishnah Ta'anit 4:8", 'Taanit 8'),
             ('צדיק גמור בר"ה ד\' ד\' ויש לו', 'בר"ה ד\' ד\'',
              [('NAMED', 'בר"ה'), ('NUMBERED', "ד'"), ('NUMBERED', "ד'")], 'Mishnah Rosh Hashanah 4:4',
              'Rosh Hashanah 4'),
@@ -239,6 +243,10 @@ class FoldedDafAddressTest(unittest.TestCase):
             # "די"ח" is "דף י"ח"; another word keeps the address out of this reading.
             ('כדאיתא בש"ס סנהדרין די"ח ע"א כ"ג', 'סנהדרין די"ח ע"א כ"ג',
              [('NAMED', 'סנהדרין'), ('NUMBERED', 'די"ח ע"א'), ('NUMBERED', 'כ"ג')], 'Sanhedrin 18a'),
+            ('שלא בדין (סנהדרין מז א וב).', 'סנהדרין מז א וב',
+             [('NAMED', 'סנהדרין'), ('NUMBERED', 'מז א וב')], 'Sanhedrin 47b'),
+            ('כמבואר בנדה כ"ח ע"א וע"ב ע"ש', 'בנדה כ"ח ע"א וע"ב',
+             [('NAMED', 'בנדה'), ('NUMBERED', 'כ"ח ע"א וע"ב')], 'Niddah 28b'),
             # The tractate's name repeated in the address is no daf ("ע"ז" is not 77).
             ('וכדאיתא בגמרא (ע"ז ב\' ע"ב) מאי', 'בגמרא (ע"ז ב\' ע"ב',
              [('NAMED', 'בגמרא'), ('NUMBERED', 'ע"ז ב\' ע"ב')], 'Avodah Zarah 2b'),

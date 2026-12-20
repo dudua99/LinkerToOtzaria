@@ -11661,6 +11661,11 @@ def printed_daf_members(text, names=frozenset()):
                 continue
             member({4}, left, right, ambiguous=True)  # "ד' ב'": daf 4b, or "דף ב'"
             continue
+        if (re.fullmatch(r"ו(?:[אב]'?|[סר]?ע\"[אב])", token) and last is not None
+                and last['side'] not in (None, token[-1].rstrip("'")[-1]) and not last.get('sealed')):
+            last['both'] = True  # "מז א וב", "ע"א וע"ב": both amudim of the daf
+            numerals += 1
+            continue
         side = _DAF_LIST_SIDE_RE.fullmatch(token)
         if side is not None:
             if page_word and token in ('ע"א', 'ע"ב'):
@@ -11937,6 +11942,7 @@ def mishnah_daf_misread(rr, ref, content, start, end, ref_factory):
         raise
     if not _bavli_tractate_itself(getattr(bavli, 'index', None)):
         return None
+    tractate = bavli.index.title  # "Mishnah Ta'anit" is the Bavli's "Taanit"
     daf = _numeral(letters)
     side = (_PUNCT_SIDE[match['amud'].strip()] if match['amud'] and match['amud'].strip() in _PUNCT_SIDE
             else match['comma'] or match['ayin'] or match['word'])
