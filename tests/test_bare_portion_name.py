@@ -239,3 +239,73 @@ class HistoryTransparencyTest(unittest.TestCase):
                 linker, link_books.BookKey("Sefaria", "ספר"), [(0, text, None)], lambda _: None,
                 context_ref_factory=Verse)
         self.assertEqual([r.target_ref for r in records], ["Genesis 48:8", "Genesis 48:13"])
+
+    def test_bare_ibid_after_a_dropped_lemma_abstains(self):
+        # Aspaklaria "מקץ - ... (שם)": "שם" is the lemma's verse, not the citation before.
+        from unittest import mock
+        from test_recovery_evidence import QuoteFixtures, Verse, citation
+        fixtures = QuoteFixtures()
+        fixtures.addCleanup = self.addCleanup
+        fixtures.setUp()
+
+        class Portion(Verse):
+            def __init__(self):
+                super().__init__("Genesis 48:12")
+                self.sections, self.toSections, self._normal = [48, 1], [50, 26], "Genesis 48:1-50:26"
+
+            def is_range(self):
+                return True
+
+        first_line = "וירא ישראל את בני יוסף (בראשית מח ח)"
+        lemma_line = "ויחי - ענין אחר לגמרי בזה (שם) ועוד (שם שם יג)"
+        first = citation(first_line, "בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")],
+                         refs=[Verse("Genesis 48:8")])
+        lemma = citation(lemma_line, "ויחי", [("NAMED", "ויחי")], refs=[Portion()])
+        bare = citation(lemma_line, "שם", [("IBID", "שם")], refs=[Verse("Genesis 48:8")])
+        numbered = citation(lemma_line, "שם שם יג", [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יג")],
+                            refs=[Verse("Genesis 48:13"), Verse("Proverbs 19:13")])
+        numbered.resolved_raw_refs = [types.SimpleNamespace(ref=Verse("Genesis 48:13"), context_type=None),
+                                      types.SimpleNamespace(ref=Verse("Genesis 1:5"), context_type=None)]
+        docs = [types.SimpleNamespace(resolved_refs=[first]),
+                types.SimpleNamespace(resolved_refs=[lemma, bare, numbered])]
+        linker = types.SimpleNamespace(bulk_link=lambda *_a, **_k: docs)
+        with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False):
+            records, _ = link_books.process_batch(
+                linker, link_books.BookKey("Sefaria", "ספר"), [(0, first_line, None), (1, lemma_line, None)],
+                lambda _: None, context_ref_factory=Verse)
+        self.assertEqual([(r.line_index, r.target_ref) for r in records],
+                         [(0, "Genesis 48:8"), (1, "Genesis 48:13")])
+
+    def test_bare_ibid_on_the_next_line_after_a_dropped_lemma_abstains(self):
+        from unittest import mock
+        from test_recovery_evidence import QuoteFixtures, Verse, citation
+        fixtures = QuoteFixtures()
+        fixtures.addCleanup = self.addCleanup
+        fixtures.setUp()
+
+        class Portion(Verse):
+            def __init__(self):
+                super().__init__("Genesis 48:12")
+                self.sections, self.toSections, self._normal = [48, 1], [50, 26], "Genesis 48:1-50:26"
+
+            def is_range(self):
+                return True
+
+        lines = ["וירא ישראל את בני יוסף (בראשית מח ח)", "ויחי - ענין אחר לגמרי בזה", "ועוד דבר אחר בזה (שם)",
+                 "וירא ישראל את בני יוסף (בראשית מח ח) ועוד (שם)"]
+        docs = [types.SimpleNamespace(resolved_refs=[citation(lines[0], "בראשית מח ח", [
+                    ("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")], refs=[Verse("Genesis 48:8")])]),
+                types.SimpleNamespace(resolved_refs=[citation(lines[1], "ויחי", [("NAMED", "ויחי")], refs=[Portion()])]),
+                types.SimpleNamespace(resolved_refs=[citation(lines[2], "שם", [("IBID", "שם")], refs=[Verse("Genesis 48:8")])]),
+                types.SimpleNamespace(resolved_refs=[
+                    citation(lines[3], "בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")],
+                             refs=[Verse("Genesis 48:8")]),
+                    citation(lines[3], "שם", [("IBID", "שם")], refs=[Verse("Genesis 48:8")])])]
+        linker = types.SimpleNamespace(bulk_link=lambda *_a, **_k: docs)
+        with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False):
+            records, _ = link_books.process_batch(
+                linker, link_books.BookKey("Sefaria", "ספר"), [(i, line, None) for i, line in enumerate(lines)], lambda _: None,
+                context_ref_factory=Verse)
+        # The emitted citation on line 3 ends the lemma's reach: its own "(שם)" links again.
+        self.assertEqual([(r.line_index, r.target_ref) for r in records],
+                         [(0, "Genesis 48:8"), (3, "Genesis 48:8"), (3, "Genesis 48:8")])

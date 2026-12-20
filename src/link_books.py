@@ -2593,6 +2593,9 @@ def process_batch(
     # that history, and itself emitted (see quote_sibling_ref). Every other citation,
     # whatever path resolves or drops it, ends the chain.
     quote_rebase = None
+    # A line opened with a bare portion word we dropped ("מקץ - ..."), and no citation
+    # has been emitted since: a bare "(שם)" now means that lemma's verse.
+    lemma_dropped = False
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
         # Digest the exact content the offsets index, so the build can drop this line's
         # links if the source book changed before Phase-2 applies them (cross-cycle drift).
@@ -2664,6 +2667,9 @@ def process_batch(
                 # Restored when the "citation" proves to be no citation at all (an
                 # emendation's old reading, a bare word spelling a portion's name).
                 history_before = (last_ref, previous, recovered_citation)
+                if (lemma_dropped and dh_retry is None and rr.raw_entity.raw_ref_parts
+                        and all(part.type.name == 'IBID' for part in rr.raw_entity.raw_ref_parts)):
+                    continue  # "מקץ - ... (שם)": the lemma's own verse, which nothing printed names
                 recovered_chain = recovered_citation
                 if dh_retry is None:
                     recovered_citation = None
@@ -2955,13 +2961,16 @@ def process_batch(
                     if (is_discourse_abbreviation_daf(ref, content, start, end)
                             or definite_parasha_misread(rr, ref, content, start, end)):
                         continue
-                    if (parenthesized_emendation(content, start, end)
-                            or bare_portion_name_misread(
-                                ref, content, start, end,
-                                under_heading=bool(heading_labels and line_index in heading_labels))):
+                    emendation = parenthesized_emendation(content, start, end)
+                    bare_word = not emendation and bare_portion_name_misread(
+                        ref, content, start, end,
+                        under_heading=bool(heading_labels and line_index in heading_labels))
+                    if emendation or bare_word:
                         # Not a citation: transparent to the "שם" history, so the next
                         # "(שם ...)" keeps the citation before it.
                         last_ref, previous, recovered_citation = history_before
+                        if bare_word and not _fp_plain(content[:start]).strip():
+                            lemma_dropped = True
                         continue
                     owner = parenthesis_owner_ref(rr, ref, content, start, end, context_ref_factory)
                     if owner is None:
@@ -3184,6 +3193,7 @@ def process_batch(
                     relative_direction=relative_direction,
                 ))
                 emitted.setdefault(id(rr), (len(records) - 1, code_point_end))
+                lemma_dropped = False
                 if passed_rebase is not None:
                     quote_rebase = passed_rebase
                 # A display upgrade preserves the resolver's proven base
