@@ -11746,6 +11746,36 @@ def paren_daf_sites(content, books, in_range):
     return found
 
 
+def _paren_daf_amud_label(index: int) -> str:
+    return f"{(index + 1) // 2}{'a' if index % 2 else 'b'}"
+
+
+def paren_daf_misnumbered(content, end, ref, chapter, ref_factory, stop=None) -> bool:
+    """Whether the words quoted after the address sit elsewhere in its chapter, not on its daf.
+
+    "בפרק כל הגט (דף כ"ז) הכותב טופסי גיטין": the writer's (or printer's) page is off;
+    the Mishnah is on 26a. The quotation must hold no run on the daf or the amud on
+    either side of it, and prove itself (quote_evidence) in the chapter.
+    """
+    if chapter is None or ref_factory is None or not _quote_narrowable(ref):
+        return False
+    tokens = quote_after_citation(content, end, stop)
+    if sum(1 for token in tokens if token is not None and token[1]) < _QE_PROOF:
+        return False
+    first, last = ref.sections[0], ref.toSections[0]
+    lo, hi = max(chapter.sections[0], first - 1), min(chapter.toSections[0], last + 1)
+    try:
+        window = ref_factory(f"{ref.index.title} {_paren_daf_amud_label(lo)}-{_paren_daf_amud_label(hi)}"
+                             if lo != hi else f"{ref.index.title} {_paren_daf_amud_label(lo)}")
+    except Exception as error:
+        if not _is_input_error(error):
+            raise
+        return False
+    if _qe_holds_run(tokens, window):
+        return False
+    return quote_evidence(tokens, chapter).proves
+
+
 def _has_title_trie(linker) -> bool:
     return callable(getattr(getattr(linker, '_ref_resolver', None), 'get_ref_part_title_trie', None))
 
@@ -11842,6 +11872,12 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
                 continue
         if clause and clause_names_a_work(linker, clause, title):
             continue  # "בפני יהושע בכתובות (דף ז.)"
+        home = (chapters[chapter_index][0] if chapter_index is not None
+                else next((c for c, _ in chapters if c.overlaps(ref)), None))
+        stop = min([left for left, _ in taken if left >= end]
+                   + [other[0] for other in sites if other[0] >= end] + [len(content)])
+        if paren_daf_misnumbered(content, end, ref, home, ref_factory, stop):
+            continue  # the quotation is elsewhere in the chapter: a misnumbered page
         result.append((start, end, ref))
     return result
 

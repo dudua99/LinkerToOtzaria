@@ -113,6 +113,17 @@ class ParenDafTest(unittest.TestCase):
         self.assertEqual(self.cites('כדאיתא בבכורות (דף כ\') וקידושין (דף ל\') דאף'),
                          [('וקידושין (דף ל\')', 'Kiddushin 30')])  # Bekhorot is not in this fixture
 
+    def test_a_quotation_found_elsewhere_in_the_chapter_vetoes_a_misnumbered_page(self):
+        chapter = DafRef('Gittin 20')
+        with mock.patch.object(lb, 'quote_after_citation', return_value=[('a', True)] * 4), \
+                mock.patch.object(lb, 'quote_evidence', return_value=NS(proves=True)), \
+                mock.patch.object(lb, '_quote_narrowable', return_value=True):
+            chapter.sections, chapter.toSections = [45], [60]
+            for held, expected in ((False, True), (True, False)):
+                with mock.patch.object(lb, '_qe_holds_run', return_value=held):
+                    self.assertEqual(lb.paren_daf_misnumbered(
+                        'x', 0, DafRef('Gittin 27'), chapter, lambda text: NS(normal=lambda: text)), expected)
+
     def test_discourse_abbreviations_name_no_work(self):
         for text, expected in (
             ('ולפע"ד צ"ע טובא דהא מבואר בהדיא בסוגיא בב"ק (דף ק"ד) דהיכא', [('בב"ק (דף ק"ד)', 'Bava Kamma 104')]),
