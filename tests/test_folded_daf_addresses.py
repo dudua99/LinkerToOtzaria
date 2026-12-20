@@ -187,6 +187,11 @@ class FoldedDafAddressTest(unittest.TestCase):
             ('תוס\' זבחים (י"א א\', י"ג ב\') כתבו', 'תוס\' זבחים (י"א א\', י"ג ב\'',
              [('NAMED', "תוס'"), ('NAMED', 'זבחים'), ('NUMBERED', 'י"א א\''), ('NUMBERED', 'י"ג ב\'')],
              'Zevachim 17b'),
+            # A bracket opened inside the list is a note on it (the Rif's page), not a member.
+            ('ובבעל המאור בבבא קמא לו ב [דף יח א מדפי הרי"ף] ועוד', 'בבבא קמא לו ב [דף יח א',
+             [('NAMED', 'בבבא קמא'), ('NUMBERED', 'לו ב'), ('NUMBERED', 'דף יח א')], 'Bava Kamma 35b'),
+            ('ובבבא קמא לו ב (יח א) ועוד', 'בבבא קמא לו ב (יח א',
+             [('NAMED', 'בבבא קמא'), ('NUMBERED', 'לו ב'), ('NUMBERED', 'יח א')], 'Bava Kamma 35b'),
             # "ד' ב'" may be daf 4b or "דף ב'".
             ('ר"ה (ד\' ב\', י"ד א\') ברכות', 'ר"ה (ד\' ב\', י"ד א\'',
              [('NAMED', 'ר"ה'), ('NUMBERED', "ד' ב'"), ('NUMBERED', 'י"ד א\'')], 'Rosh Hashanah 8b'),

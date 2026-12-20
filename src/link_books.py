@@ -13519,7 +13519,11 @@ def split_folded_daf_list(rr, content, ref_factory):
     if (not clean or chapter or not members or len(members) > 6
             or any(member['side'] is None or member['both'] or member['ambiguous']
                    or member.get('bare') for member in members)
-            or re.search(r"[-–—]|(?<![א-ת])עד(?![א-ת])", visible)):
+            or re.search(r"[-–—]|(?<![א-ת])עד(?![א-ת])", visible)
+            or re.search(r"[(\[]", _QUOTE_HTML_TAG_RE.sub(" ", address[members[0]['end']:]))
+            or re.match(r'(?:\s|[)\]])*[במ]?דפי\s+(?:ה)?רי["״]ף', _QUOTE_HTML_TAG_RE.sub(" ", content[end:]))):
+        # A bracket opened after the first member is a note on it, not a member:
+        # "לו ב [דף יח א מדפי הרי"ף]" is the Rif's page.
         return ()
     lead = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', content[start:named_end + members[0]['start']]))
     opened = re.search(r"[(\[][^()\[\]]*$", lead)
