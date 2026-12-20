@@ -11674,11 +11674,14 @@ _FUSED_DAF_WEAK_LEADS = frozenset({
 # מלאכות ...): after a weak lead they need a printed amud.
 _FUSED_DAF_RISKY = frozenset({
     'קל', 'מד', 'סד', 'מט', 'קו', 'יט', 'כג', 'עה', 'נט', 'לט', 'יא', 'כא', 'פא',
-    'עא', 'עב', 'עז', 'מא', 'מב', 'טז', 'מז', 'קסד', 'לד'})
+    'עא', 'עב', 'עז', 'מא', 'מב', 'טז', 'מז', 'קסד'})
 # Of those, the ones that open a new clause after a place word: "במסכת שבת דע"ז
 # איתקש לנדה" (דעבודה זרה), "בש"ס פסחים דמ"ד" (דמאן דאמר).
 _FUSED_DAF_CLAUSE_OPENERS = frozenset({
-    'קל', 'מד', 'סד', 'מט', 'קו', 'יט', 'כג', 'עה', 'נט', 'לט', 'יא', 'כא', 'פא', 'עא', 'עז', 'לד'})
+    'קל', 'מד', 'סד', 'מט', 'קו', 'יט', 'כג', 'עה', 'נט', 'לט', 'יא', 'כא', 'פא', 'עא', 'עז'})
+# "ל"ד" is "לא דמי" when what follows is what it is compared to ("גם בשבת דל"ד
+# למוקצה", "דל"ד כלל"); else a daf ("הקשו מסוגיא דמנחות דל"ד", "בנדרים דל"ד דיש").
+_FUSED_DAF_NOT_ALIKE_RE = re.compile(r'[ \t]+(?:ל[א-ת]|כלל(?![א-ת])|מידי(?![א-ת]))')
 # A numbered or named chapter of the same tractate: "בפ"ק דחולין די"ג".
 _FUSED_DAF_CHAPTER_RE = re.compile(r'ו?[בדמל]?[רס]?פ"(?:ק|[א-ט]|י[א-ט]?|כ)|ו?[בדמל]?פ(?:רק|\')')
 # Writers, other works and self-reference that own a following tractate address.
@@ -11776,6 +11779,8 @@ def fused_daf_sites(content, books, in_range, chapter_ok=None):
             continue  # "במסכת שבת דע"ז" (דעבודה זרה) needs a quotation verb or an amud
         if _fused_daf_owned_after(content, end):
             continue
+        if side is None and letters == 'לד' and _FUSED_DAF_NOT_ALIKE_RE.match(content, end):
+            continue  # "גם בשבת דל"ד למוקצה": לא דמי
         if side is None and letters in _FUSED_DAF_RISKY and _fused_daf_repeated_phrase(
                 content, match.start('num'), match.end()):
             continue  # "היאך ס"ד דחמורות ... בהא דאמרו בזבחים דס"ד דחמורות": סלקא דעתך
@@ -13161,6 +13166,11 @@ _SK_COMMENTATORS = (
     ("Peleti on Shulchan Arukh, Yoreh De'ah", r'פלתי', False),
     ("Kereti on Shulchan Arukh, Yoreh De'ah", r'כרתי', False),
     ("Torat HaShlamim on Shulchan Arukh, Yoreh De'ah", r'תורת השלמים|תוה"ש', False),
+    # The Peri Megadim's two commentaries, each on Orach Chayim and Yoreh De'ah: its
+    # section must be printed, or be the resolver's when the source rivals neither
+    # (R. Akiva Eiger on Orach Chayim's "משבצות זהב סי' ק"ח סק"ח" is not Yoreh De'ah's).
+    ("Peri Megadim on Yoreh De'ah, Mishbezot Zahav", r'משבצות זהב|מש"ז', ("Orach Chayim", "Yoreh De'ah")),
+    ("Peri Megadim on Orach Chayim, Mishbezot Zahav", r'משבצות זהב|מש"ז', ("Orach Chayim", "Yoreh De'ah")),
 )
 # The writer's own earlier words or another work's: "מה שכתבתי סימן מ"ו סק"ג", "דרכי משה".
 _SK_OTHER_WRITING_RE = re.compile(
@@ -13169,6 +13179,13 @@ _SK_OTHER_WRITING_RE = re.compile(
 
 _SA_SPELLED_PARTS = {"אורח חיים": "Orach Chayim", "יורה דעה": "Yoreh De'ah", "אבן העזר": "Even HaEzer",
                      "אבן העזר": "Even HaEzer", "חושן משפט": "Choshen Mishpat", "חשן משפט": "Choshen Mishpat"}
+
+
+def _title_sa_part(title):
+    """The Shulchan Arukh section a commentary's title names ("... Choshen Mishpat",
+    "Peri Megadim on Yoreh De'ah, Mishbezot Zahav"), or None."""
+    found = re.search(r"(Orach Chayim|Yoreh De'ah|Even HaEzer|Choshen Mishpat)", title or "")
+    return found.group(1) if found else None
 
 
 def _sentence_before(content, start, limit=250):
@@ -13198,8 +13215,7 @@ def _sk_commentator_named(ref, anchor, before, strict=False) -> bool:
                                 plain[named[-1].end():]) for other in _SK_COMMENTATORS if other is not entry):
         return False  # another commentator named after it, closer to the note
     if entry[2]:
-        part = re.search(r"Shulchan Arukh, (Orach Chayim|Yoreh De'ah|Even HaEzer|Choshen Mishpat)$",
-                         title)
+        part = _title_sa_part(title)
         def parts_in(text):
             return {_SA_SPELLED_PARTS.get(m.group(1)) or _SA_PRINTED_PARTS[m.group(1)] for m in re.finditer(
                 rf'(?<![א-ת"\'])[ובדלמ]{{0,2}}({_SA_PART_RE}|{"|".join(_SA_SPELLED_PARTS)})(?![א-ת"\'])', text)}
@@ -13208,7 +13224,7 @@ def _sk_commentator_named(ref, anchor, before, strict=False) -> bool:
         lead = plain[:named[-1].start()]
         lead = lead[max(lead.rfind(mark) for mark in ".:;()[]") + 1:]
         printed = parts_in(plain[named[-1].start():]) or parts_in(lead)
-        if part is None or printed != {part.group(1)}:
+        if part is None or printed != {part}:
             return None  # its section is not printed: the resolver's, unless the source rivals it
     return True
 
@@ -13239,26 +13255,32 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before="", s
     if sections[-1] != 100 + note:
         return None
     rest = _plain_quotes(anchor).replace(notes[0].group(), " ")
-    named = _sk_commentator_named(ref, anchor, before)
+    title = str(getattr(ref.index, "title", ""))
+    own = str(getattr(getattr(source_ref, "index", None), "title", "")) == title
+    if own and any(title.startswith(e[0]) for e in _SK_COMMENTATORS):
+        # "לקמן סק"ז" in Sha'arei Teshuvah: the resolver read the commentary's own
+        # note, which needs no name.
+        named = True
+    else:
+        named = _sk_commentator_named(ref, anchor, before)
     if named is False and sentence:
         named = _sk_commentator_named(ref, anchor, sentence, strict=True)
     if named is False:
         return False  # Tur / Beit Yosef / a responsum's paragraph, or nothing names the commentator
-    title = str(getattr(ref.index, "title", ""))
     if named is None:
         # A commentator on several sections, none printed: the resolver's section stands
         # ("הש"ך סי' שי"ג סק"ב" in a responsum), unless the source comments on another
         # section that this commentator also covers, a rival reading of the same address.
         part, _own = _sa_source_part(source_ref)
         entry = next(e for e in _SK_COMMENTATORS if title.startswith(e[0]))
-        if part and part in entry[2] and not title.endswith(f"Shulchan Arukh, {part}"):
+        if part and part in entry[2] and _title_sa_part(title) != part:
             return False
     if not re.search(r'(?:סימן|סי\'|סי|ס"ס|ר"ס|סס"י|רס"י|יו"ד|חו"מ|או"ח|אה"ע|ח"מ|י"ד)\s*\(?\s*[א-ת]', rest):
         # No siman printed: only a commentary on the same Shulchan Arukh section, at that
         # very siman, places the note ("עש"ך סק"ח" in Netivot on 66). "שם" is history's.
         part, own_siman = _sa_source_part(source_ref)
         if (own_siman != sections[0] or re.search(r'(?<![א-ת])ו?שם(?![א-ת])', rest)
-                or not str(getattr(ref.index, "title", "")).endswith(f"Shulchan Arukh, {part}")):
+                or part is None or _title_sa_part(title) != part):
             return False
     normal = ref.normal()
     fixed = re.sub(r"\d+$", str(note), normal)
@@ -13567,8 +13589,22 @@ def split_folded_daf_list(rr, content, ref_factory):
     kinds = [part.type.name for part in raw.raw_ref_parts]
     if named_end is None or not folded_daf_list(rr, ref, content, start, end):
         return ()
-    lead_start = start
-    if kinds[0] != 'NAMED':
+    lead_start, chapter_lead = start, None
+    named_at = [i for i, kind in enumerate(kinds) if kind == 'NAMED']
+    if (kinds[0] == 'NAMED' and len(named_at) > 1
+            and not _names_tractate(content[start:named_end], ref.index)
+            and all(_CHAPTER_LEAD_RE.match(_alias_text(raw.raw_ref_parts[i].text)) for i in named_at[:-1])):
+        # "בפרק חלק (סנהדרין קב ב)": the chapter's name, then the bracket the tractate
+        # and its daf are printed in; the citation is rebuilt from the bracket, and
+        # each amud must be in that chapter.
+        lead_start = start + raw.raw_ref_parts[named_at[-1]].span.range[0]
+        between = content[start + raw.raw_ref_parts[named_at[-2]].span.range[1]:lead_start]
+        if not re.fullmatch(r'\s*[(\[]\s*', _QUOTE_HTML_TAG_RE.sub(' ', between)):
+            return ()
+        chapter_lead = content[start:start + raw.raw_ref_parts[named_at[-2]].span.range[1]]
+        if not re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*[)\]]", content[end:]):
+            return ()  # the bracket closes at the citation's end
+    elif kinds[0] != 'NAMED':
         # "כ"ז בב"ב דף ע"ו א'": "כ"ז" (כל זה) read as a number before the tractate,
         # and folded with its amud into 89a. One such word alone may lead the name;
         # the citation is rebuilt from the name on.
@@ -13621,6 +13657,11 @@ def split_folded_daf_list(rr, content, ref_factory):
                 or not target_has_text(target)):
             return ()
         targets.append(target)
+    if chapter_lead is not None:
+        spelled = chapter_lead_names(_alias_text(chapter_lead))
+        chapters = [whole for whole, names in _book_chapters(tractate) if spelled & names]
+        if len(chapters) != 1 or not all(chapters[0].contains(target) for target in targets):
+            return ()  # the chapter's name must place every printed amud
     from sefaria.model.linker.ref_part import RawRef
 
     result = []

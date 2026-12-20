@@ -258,6 +258,37 @@ class QaFollowUpTest(unittest.TestCase):
                 self.assertIs(lb.hundred_note_misread(wrong, anchor, NoteRef, None, other[-40:], sentence=sentence),
                               False)
 
+    def test_a_commentarys_own_note_and_the_peri_megadim(self):
+        ST = "Sha'arei Teshuvah on Shulchan Arukh, Orach Chayim"
+        MZ_YD, MZ_OC = "Peri Megadim on Yoreh De'ah, Mishbezot Zahav", "Peri Megadim on Orach Chayim, Mishbezot Zahav"
+        added = {ST, MZ_YD, MZ_OC}
+        notes = {f'{ST} 8:7', f'{MZ_YD} 43:9', f'{MZ_YD} 108:8'}
+        KNOWN_TITLES.update(added)
+        EXISTING.update(notes)
+        self.addCleanup(KNOWN_TITLES.difference_update, added)
+        self.addCleanup(EXISTING.difference_update, notes)
+
+        def misread(normal, note):
+            ref = NoteRef(normal)
+            ref.value = normal.rsplit(':', 1)[0] + f':{note}'
+            ref.sections = ref.toSections = [ref.sections[0], note]
+            return ref
+        # "לקמן סק"ז" in Sha'arei Teshuvah on 8: the resolver's own note of the source needs no name.
+        own = source(ST, ("Shulchan Arukh, Orach Chayim",), 8)
+        self.assertEqual(lb.hundred_note_misread(misread(f'{ST} 8:7', 107), 'לקמן סק"ז', NoteRef, own).normal(),
+                         f'{ST} 8:7')
+        # Another source's unnamed note stays dropped (a self-reference linked to another work).
+        self.assertIs(lb.hundred_note_misread(misread(f'{ST} 8:7', 107), 'לקמן סק"ז', NoteRef, source(siman=8)),
+                      False)
+        # The Peri Megadim: named, its section the resolver's when the source rivals it not.
+        self.assertEqual(lb.hundred_note_misread(misread(f'{MZ_YD} 43:9', 109), 'משבצות זהב סימן מ"ג סק"ט',
+                                                 NoteRef).normal(), f'{MZ_YD} 43:9')
+        rae_oc = source("Gilyon Maharsha on Shulchan Arukh, Orach Chayim", ("Shulchan Arukh, Orach Chayim",), 263)
+        self.assertIs(lb.hundred_note_misread(misread(f'{MZ_YD} 108:8', 108), 'משבצות זהב סי\' ק"ח סק"ח',
+                                              NoteRef, rae_oc), False)
+        self.assertEqual(lb.hundred_note_misread(misread(f'{MZ_YD} 108:8', 108), 'משבצות זהב יו"ד סי\' ק"ח סק"ח',
+                                                 NoteRef, rae_oc).normal(), f'{MZ_YD} 108:8')
+
     def test_a_note_misread_as_one_hundred_more(self):
         wrong = NoteRef(f'{SK_YD} 66:6')
         wrong.value, wrong.sections, wrong.toSections = f'{SK_YD} 66:106', [66, 106], [66, 106]

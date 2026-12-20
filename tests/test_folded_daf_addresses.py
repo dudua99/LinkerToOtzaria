@@ -190,6 +190,31 @@ class FoldedDafAddressTest(unittest.TestCase):
         parts = [('NUMBERED', 'סי\' כ"ז'), ('NAMED', 'בב"ב'), ('NUMBERED', 'דף ע"ו'), ('NUMBERED', "א'")]
         self.assertEqual(self.records(text, anchor, parts, ['Bava Batra 89a']), [])
 
+    def test_a_chapter_named_before_the_bracket(self):
+        # "בפרק חלק (סנהדרין קב ב)" read as 90b: rebuilt from the bracket when the chapter
+        # holds the printed amud, so that "שם (קג ב)" after it keeps its antecedent.
+        class Chapter:
+            def __init__(self, first, last):
+                self.first, self.last = first, last
+
+            def contains(self, ref):
+                return self.first <= ref.sections[0] and ref.toSections[0] <= self.last
+        chelek = (Chapter(2 * 90 - 1, 2 * 113), frozenset({'פרק חלק', 'חלק'}))
+        text = 'מה שאמרו בפרק חלק (סנהדרין קב ב) מנשה שנשה יה'
+        anchor = 'בפרק חלק (סנהדרין קב ב'
+        parts = [('NAMED', 'בפרק חלק'), ('NAMED', 'סנהדרין'), ('NUMBERED', 'קב'), ('NUMBERED', 'ב')]
+        with mock.patch.object(lb, '_book_chapters', return_value=(chelek,)):
+            self.assertEqual(self.records(text, anchor, parts, ['Sanhedrin 90b']),
+                             [('Sanhedrin 102b', 'סנהדרין קב ב')])
+            # An amud outside the named chapter: the printed address contradicts it.
+            text2, anchor2 = text.replace('קב ב', 'כב ב'), anchor.replace('קב ב', 'כב ב')
+            parts2 = parts[:2] + [('NUMBERED', 'כב'), ('NUMBERED', 'ב')]
+            self.assertEqual(self.records(text2, anchor2, parts2, ['Sanhedrin 90b']), [])
+            # Another word between the chapter and the bracket: dropped as before.
+            text3 = 'מה שאמרו בפרק חלק עיין (סנהדרין קב ב) מנשה'
+            anchor3 = 'בפרק חלק עיין (סנהדרין קב ב'
+            self.assertEqual(self.records(text3, anchor3, parts, ['Sanhedrin 90b']), [])
+
     def test_an_unsplittable_fold_is_dropped(self):
         for text, anchor, parts, wrong in (
             ('נזיר (י\', לז ב) פסחים', 'נזיר (י\', לז ב', [('NAMED', 'נזיר'), ('NUMBERED', "י'"),
