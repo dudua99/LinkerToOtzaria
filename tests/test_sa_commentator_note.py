@@ -233,7 +233,7 @@ class QaFollowUpTest(unittest.TestCase):
     def test_a_note_misread_as_one_hundred_more(self):
         wrong = NoteRef(f'{SK_YD} 66:6')
         wrong.value, wrong.sections, wrong.toSections = f'{SK_YD} 66:106', [66, 106], [66, 106]
-        fixed = lb.hundred_note_misread(wrong, 'בש"ך סי\' ס"ו סק"ו', NoteRef)
+        fixed = lb.hundred_note_misread(wrong, 'בש"ך יו"ד סי\' ס"ו סק"ו', NoteRef)
         self.assertEqual(fixed.normal(), f'{SK_YD} 66:6')
         self.assertIsNone(lb.hundred_note_misread(wrong, 'בש"ך סי\' ס"ו ס"ק ק"ו', NoteRef))  # printed 106
         self.assertIsNone(lb.hundred_note_misread(NoteRef(f'{SK_YD} 66:6'), 'סק"ו', NoteRef))
@@ -244,6 +244,19 @@ class QaFollowUpTest(unittest.TestCase):
         # Without a printed siman, only the source commentary's own siman places it.
         self.assertIs(lb.hundred_note_misread(wrong, 'עש"ך סק"ו', NoteRef, source(siman=67)), False)
         self.assertEqual(lb.hundred_note_misread(wrong, 'עש"ך סק"ו', NoteRef, source(siman=66)).normal(), f'{SK_YD} 66:6')
+        # Only a named se'if-katan commentator, its section printed or the source's own.
+        self.assertIs(lb.hundred_note_misread(wrong, 'בש"ך סי\' ס"ו סק"ו', NoteRef), False)
+        self.assertIs(lb.hundred_note_misread(wrong, 'סי\' ס"ו סק"ו', NoteRef, source(siman=66),
+                                              'ועיין מה שכתבתי '), False)
+        self.assertIs(lb.hundred_note_misread(wrong, 'בש"ך ובדרכי משה יו"ד סי\' ס"ו סק"ו', NoteRef), False)
+        # Its section spelled out, or printed before the commentator, counts.
+        self.assertEqual(lb.hundred_note_misread(wrong, 'בש"ך ליורה דעה סי\' ס"ו סק"ו', NoteRef).normal(), f'{SK_YD} 66:6')
+        self.assertEqual(lb.hundred_note_misread(wrong, 'ביו"ד סי\' ס"ו בש"ך סק"ו', NoteRef).normal(), f'{SK_YD} 66:6')
+        for title in ("Beit Yosef, Choshen Mishpat", "Tur, Yoreh De'ah", "Teshuvot HaRivash"):
+            other = NoteRef(f'{SK_YD} 66:6')
+            other.value, other.index = f'{title} 66:106', NS(title=title)
+            other.sections = other.toSections = [66, 106]
+            self.assertIs(lb.hundred_note_misread(other, 'ב"י חו"מ סי\' ס"ו סק"ו', NoteRef), False, title)
 
 
 class QuotedNeighbourTest(unittest.TestCase):
@@ -282,8 +295,11 @@ class QuotedNeighbourTest(unittest.TestCase):
         # A bracketed source note inside the prose: the words after it are the writer's own.
         self.assertEqual(self.found(f"וכן הסכימו האחרונים ({anchor}) רוצה להוכיח דלא מועיל", anchor),
                          f'{TZ_YD} 371:3')
-        # An unbracketed citation runs into the words of the note it cites.
+        # An unbracketed citation runs into the words of the note it cites: "וז"ל ..."
+        self.assertEqual(self.found(f"וכמ\"ש {anchor} וז\"ל רוצה להוכיח דלא מועיל", anchor), f'{TZ_YD} 371:4')
         self.assertEqual(self.found(f"וכמ\"ש {anchor} רוצה להוכיח דלא מועיל", anchor), f'{TZ_YD} 371:4')
+        # ... but the writer's own voice after it is no quotation (QA: מרכבת המשנה 9726).
+        self.assertEqual(self.found(f"וכמ\"ש {anchor} והא ודאי רוצה להוכיח", anchor), f'{TZ_YD} 371:3')
         self.printed_holds = True  # the printed note holds a run of the words itself
         self.assertEqual(self.found(text, anchor), f'{TZ_YD} 371:3')
         self.printed_holds = False
