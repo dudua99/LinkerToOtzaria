@@ -98,6 +98,21 @@ class ParenDafTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text), [])
 
+    def test_qa_shapes_a_commentator_owns(self):
+        for text in (
+            'אבל לשיטת התוס\' בבכורות (דף כ\') וקידושין (דף ל\') דאף במיעוט',  # the list's writer
+            'ומוסיף בתפארת יוסף מס\' שבת (פח:): ובעת',  # a book on the tractate
+            'ברפ"ק דכתובות (דף ד\') הקשו התוספת לרבא',  # a writer's verb after the address
+            'ובאסיפת זקנים בב"מ [נ"ח ע"א] כתב הריטב"א',
+            'מדברי התום\' במכות (דף ו\') משמע',  # OCR for התוס'
+            'כדאיתא סוף (פרק) מסכת ברכות [ה\' ע"א]. וליבון',  # not the last chapter
+            'כדאמרינן בשבת (דף כ"ב) [דף כ"ד] המפטיר',  # an editor's corrected page
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text), [])
+        self.assertEqual(self.cites('כדאיתא בבכורות (דף כ\') וקידושין (דף ל\') דאף'),
+                         [('וקידושין (דף ל\')', 'Kiddushin 30')])  # Bekhorot is not in this fixture
+
     def test_discourse_abbreviations_name_no_work(self):
         for text, expected in (
             ('ולפע"ד צ"ע טובא דהא מבואר בהדיא בסוגיא בב"ק (דף ק"ד) דהיכא', [('בב"ק (דף ק"ד)', 'Bava Kamma 104')]),
