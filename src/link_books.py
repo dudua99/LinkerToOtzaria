@@ -4962,6 +4962,7 @@ def _bare_anchor(anchor_text: str) -> str:
     return anchor_text.strip().strip("()").strip()
 
 
+
 def own_tractate_relative_ref(anchor_text: str, source_ref, ref_factory):
     """The (Ref, direction) of "לקמן גיטין דף כג:" cited from within Gittin or its commentary.
 
@@ -5964,6 +5965,75 @@ def chapter_quotation_clause(linker, words, target):
     return words
 
 
+_DISCUSSION_PREDICATES = ('פליגי', 'איפליגו', 'איפלגו')
+# Words that turn a following bare tractate name into a work/section locator.
+_TOPIC_NAME_GOVERNOR_RE = re.compile(
+    r"ו?[בכלמדש]?(?:מס['\"]?|מסכת|מסכתא|מסכתות|הל['\"]?|הלכות|הלכה|פרק|פ['\"]|עיין|ע['\"]|"
+    r"ראה|גמ['\"]?|גמרא|ש\"ס|בבלי|ירושלמי|ירוש['\"]?|תוספתא|תוספ?['\"]|תוספות|ספר|ספרי|"
+    r"רמב\"ם|טור|שו\"ע|דף|סוגיא|סוגיית|סוגיין|ריש|סוף|שלהי|שילהי|משנה|מתני['\"]?)")
+
+
+def _is_discussion_predicate(word):
+    native = _NATIVE_CITATION_VERB_RE.fullmatch(word)
+    return word in _DISCUSSION_PREDICATES or bool(native and not native['prefix'])
+
+
+def coordinated_discussion_tractates(scope, visible_prefix):
+    """Tractates whose coordinated citation governs the completed discussion in scope.
+
+    Either inside the scope ('ובגיטין פליגי ...') or, when the scope opens with
+    the discussion predicate, immediately before the parenthesized address
+    that closed the clause ('ובמס' נדרים (דף עד.) פליגי ...', Otzaria/otzaria#6778).
+    """
+    aliases = collections.defaultdict(set)
+    for title, names, _ in _bavli_chapter_books():
+        for name in names:
+            aliases[_plain_quotes(name)].add(title)
+
+    def named(words):
+        for size in (1, 2, 3):
+            if size > len(words):
+                break
+            phrase = ' '.join(words[-size:])
+            match = re.fullmatch(r"ו[במדל]?(?:(?:מס'|מסכת)\s+)?(.+)", phrase)
+            if match and match[1] in aliases:
+                return aliases[match[1]]
+        return set()
+
+    found = set()
+    for i in range(1, len(scope)):
+        if _is_discussion_predicate(scope[i]):
+            for size in (1, 2, 3):
+                if i - size >= 0 and scope[i - size].startswith('ו'):
+                    found |= named(scope[i - size:i])
+    if scope and _is_discussion_predicate(scope[0]):
+        text = _plain_quotes(visible_prefix).rstrip(' ([')
+        cut = max(text.rfind(mark) for mark in '.:;()[]')
+        if cut >= 0 and text[cut] == ')':
+            opening = text.rfind('(', 0, cut)
+            if opening >= 0 and re.fullmatch(
+                    r"\s*(?:דף\s+)?[א-ת]{1,3}['\"]?(?:[.:]|\s+ע[\"']?[אב]['\"]?)?\s*", text[opening + 1:cut]):
+                found |= named(text[:opening].split()[-3:])
+    return found
+
+
+def drop_coordinated_topic_mentions(words, tractates):
+    """Drop a bare, ungoverned repetition of the coordinated tractate's name.
+
+    Inside its own completed discussion such a word is subject matter ('להפרת
+    נדרים' after 'ובמס' נדרים (...) פליגי'), not a second locator. Prefixed or
+    governed forms ('בנדרים', 'מס' נדרים'), other tractates and the clause's
+    final word remain for the caller's foreign-work check.
+    """
+    if not tractates:
+        return words
+    names = {_plain_quotes(name) for title, aliases, _ in _bavli_chapter_books()
+             if title in tractates for name in aliases if ' ' not in name.strip()}
+    return [word for i, word in enumerate(words)
+            if not (word in names and i + 1 < len(words)
+                    and not (i and _TOPIC_NAME_GOVERNOR_RE.fullmatch(words[i - 1])))]
+
+
 def _sage_argument_abbreviation(word, previous_word):
     """A comparison to a sage, or an explicitly governed Beit Shammai/Hillel argument."""
     return bool(re.fullmatch(r'ו?[בלמשה]?כדר"[משיע]', word)
@@ -6071,6 +6141,8 @@ def relative_clause_is_clear(linker, rr, content, start, end, source_ref, target
         scope = prefix_words
         if len(scope) <= 64:
             prior = completed_tractate_discussion_clause(scope)
+            prior = drop_coordinated_topic_mentions(
+                prior, coordinated_discussion_tractates(scope, visible_prefix))
             if (not any(is_self_writing(w) or _CITED_WRITING_RE.fullmatch(w) for w in scope)
                     and not clause_names_elsewhere(linker, prior, target, target.index.title,
                         allow_discourse=True, extra_discourse=_OWN_CHAPTERS_DISCOURSE_ABBREVIATIONS)):
