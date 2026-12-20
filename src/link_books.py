@@ -2673,12 +2673,15 @@ def process_batch(
                     # A citation this book drops is not an antecedent for the next "שם".
                     last_ref = None
                 start, end = rr.raw_entity.span.range
+                misread_dropped = False
                 if ref is not None and alias_ref is None and not text_rebuilt:
                     # "סק"ט" read as ק"ט: note 109 instead of 9 (otzaria#7642 QA).
                     misread = hundred_note_misread(ref, content[start:end], context_ref_factory, relative_source)
                     if misread is False:
-                        continue
-                    if misread is not None:
+                        # Only a printed commentator's note may still place it (below).
+                        ref = original_ref = None
+                        misread_dropped = True
+                    elif misread is not None:
                         ref = original_ref = misread
                 if alias_ref is not None:
                     end = alias_address_end(rr, content, alias_ref)  # "(שמ"א ט, כ)"
@@ -2715,6 +2718,8 @@ def process_batch(
                     named_work = sa_commentator_note_ref(
                         content, start, end, relative_source, context_ref_factory, citation_starts)
                     sa_note = named_work is not None
+                if misread_dropped and named_work is None:
+                    continue
                 if named_work is not None:
                     ref, start, end = named_work[:3]
                     relative = False

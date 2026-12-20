@@ -16,7 +16,7 @@ SK_YD = "Siftei Kohen on Shulchan Arukh, Yoreh De'ah"
 EXISTING = {f'{TZ_YD} 371:3', f'{TZ_YD} 371:6', f'{TZ_YD} 123:5', f'{TZ_YD} 16:3', f'{TZ_YD} 371:16',
             f'{SK_YD} 371:5', f'{SK_YD} 320:3', f'{SK_YD} 189:13', f'{SK_YD} 36:12', f'{SK_YD} 66:6',
             'Turei Zahav on Shulchan Arukh, Orach Chayim 511:8', 'Turei Zahav on Shulchan Arukh, Orach Chayim 371:3',
-            'Siftei Kohen on Shulchan Arukh, Choshen Mishpat 25:1'}
+            'Siftei Kohen on Shulchan Arukh, Choshen Mishpat 25:1', 'Siftei Kohen on Shulchan Arukh, Choshen Mishpat 39:40'}
 KNOWN_TITLES = {TZ_YD, SK_YD, 'Turei Zahav on Shulchan Arukh, Orach Chayim',
                 'Siftei Kohen on Shulchan Arukh, Choshen Mishpat'}
 
@@ -362,6 +362,25 @@ class SaCommentatorNoteBookTest(unittest.TestCase):
         # A citation elsewhere in the line does not.
         self.assertIsNotNone(lb.sa_comment_opening_note(text, [(len(text) - 6, len(text) - 4)], source(), NoteRef))
         self.assertIsNone(lb.sa_comment_opening_note(text, [], None, NoteRef))
+
+    def test_a_dropped_misreading_still_reaches_the_printed_note(self):
+        sk_cm = 'Siftei Kohen on Shulchan Arukh, Choshen Mishpat'
+        text = "ועיין ח\"מ סי' ל\"ט וש\"ך סק\"מ. וקשיא לי"
+        wrong = NoteRef(f'{sk_cm} 39:40')
+        wrong.value, wrong.sections, wrong.toSections = f'{sk_cm} 41:140', [41, 140], [41, 140]
+        rr = citation(text, 'וש"ך סק"מ', [('NAMED', 'וש"ך'), ('NUMBERED', 'סק"מ')], [wrong])
+        resolver = NS(_ibid_history=NS(last_refs=[]), reset_ibid_history=lambda: None)
+        linker = NS(_ref_resolver=resolver, bulk_link=lambda texts, **_: [NS(resolved_refs=[rr])])
+        records, _ = lb.process_book(linker, lb.BookKey('Dicta', 'שו"ת'), [(0, text, None)],
+                                     lambda _: None, lambda: None, context_ref_factory=NoteRef)
+        self.assertEqual([(text[r.start:r.end], r.target_ref) for r in records], [('וש"ך סק"מ', f'{sk_cm} 39:40')])
+        # Without the printed siman nothing places it: the misreading is dropped.
+        text = "וקשיא לי ועיין בש\"ך סק\"מ שם"
+        rr = citation(text, 'בש"ך סק"מ', [('NAMED', 'בש"ך'), ('NUMBERED', 'סק"מ')], [wrong])
+        linker = NS(_ref_resolver=resolver, bulk_link=lambda texts, **_: [NS(resolved_refs=[rr])])
+        records, _ = lb.process_book(linker, lb.BookKey('Dicta', 'שו"ת'), [(0, text, None)],
+                                     lambda _: None, lambda: None, context_ref_factory=NoteRef)
+        self.assertEqual(records, [])
 
     def test_resolver_misreading_of_sq_is_replaced(self):
         # "סק"ג" read as ק"ג = 103: Sefaria's own reading has no text.
