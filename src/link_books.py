@@ -2606,6 +2606,7 @@ def process_batch(
         base_source = bool(_bavli_tractate_itself(getattr(relative_source, 'index', None)))
         targum_leads = None  # lazily scan this line once, shared by its Torah citations
         emitted = {}  # id(citation) -> (index in records, code-point end) of its first record
+        line_first_record = len(records)
         citations = list(recoverable_citations(linker, doc.resolved_refs, content, relative_source,
                                                context_ref_factory))
         citation_starts = sorted(rr.raw_entity.span.range[0] for rr in citations)
@@ -3185,6 +3186,19 @@ def process_batch(
                 skipped_log(f"{bk.source_name}\t{bk.canonical_he_title}\t{line_index}\tcit\t{type(ce).__name__}: {ce}")
                 raise RuntimeError(
                     f"citation on line {line_index} failed: {type(ce).__name__}: {ce}") from ce
+        # "ביבמות דל"ג" that the NER did not tag at all (Otzaria/otzaria#7720).
+        # Added after every NER citation of the line, outside all of their spans
+        # and records, and kept out of the "שם" history.
+        for start, end, ref in fused_daf_citations(
+                content, [rr.raw_entity.span.range for rr in doc.resolved_refs], context_ref_factory):
+            if has_non_bmp:
+                start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
+                end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
+            if any(record.start < end and start < record.end for record in records[line_first_record:]):
+                continue
+            records.append(LinkRecord(
+                book_key=bk, line_index=line_index, start=start, end=end,
+                target_ref=ref.normal(), source_hash=src_hash))
     if ibid_context is not None:
         ibid_context.last_emitted_ref = last_ref
         ibid_context.previous_citation = previous
@@ -10274,6 +10288,323 @@ def explicit_chapter_dapim(linker, rr, content, source_ref, ref_factory):
                  if left <= part.span.range[0] and part.span.range[1] <= right]
         result.append(_TextRebuiltCitation(RawRef(span, raw.lang, parts), target))
     return tuple(result)
+
+
+# "ביבמות דל"ג": a Bavli tractate, then "ד" fused to a gershayim daf numeral
+# (Otzaria/otzaria#7720). Sefaria's NER sometimes tags nothing there at all, so
+# the address is rebuilt from the text alone. Positive evidence is required:
+# a Gemara locator word (or an opening bracket, a chapter, or a list of such
+# addresses) introduces the tractate, and no writer, other work or Yerushalmi
+# owns the clause. "בכריתות דכ"מ" (דכל מקום), "שבת דק"ל" (the day, דקיימא לן)
+# and "התוס' בגיטין דל"ה ד"ה" therefore stay unlinked.
+_FUSED_DAF_QUOTE = '"״”'
+_FUSED_DAF_NUMERAL = rf'[א-ת]{{1,2}}[{_FUSED_DAF_QUOTE}][א-ת]'
+# Words that introduce a Gemara location; a leading "ו" is stripped first.
+_FUSED_DAF_LEADS = frozenset({
+    'עיין', "עי'", "ע'", "עיי'", 'ראה', 'וראה',
+    'כמבואר', 'מבואר', 'דמבואר', 'המבואר', 'כדמבואר', "כמבו'", "מבו'", "דמבו'",
+    'כמפורש', 'מפורש', 'דמפורש', 'מפורשת', 'להדיא', 'כדמוכח', 'מוכח', 'דמוכח',
+    'כדאיתא', 'דאיתא', 'איתא', "כדאי'", "דאי'", "אי'",
+    'כדאמרינן', 'דאמרינן', 'אמרינן', 'מדאמרינן', "כדאמרי'", "דאמרי'", "אמרי'", "מדאמרי'",
+    'כדתנן', 'דתנן', 'תנן', 'כדתניא', 'דתניא', 'תניא', 'שנינו', 'ששנינו',
+    'ברייתא', 'בברייתא', 'אמרו', 'שאמרו', 'דאמרו', 'כדאמרו', 'ילפינן', 'דילפינן',
+    'פריך', 'דפריך', 'מצינו', 'הובא', 'דהובא',
+    'בש"ס', 'הש"ס', 'מש"ס', 'דש"ס', 'דבש"ס', 'מהש"ס', 'כש"ס',
+    "גמ'", "בגמ'", "הגמ'", "מגמ'", "דבגמ'", "דגמ'", 'גמרא', 'בגמרא', 'הגמרא', 'מגמרא',
+    'סוגיא', 'בסוגיא', 'מסוגיא', 'הסוגיא', 'דסוגיא', "סוגי'", "בסוגי'", "מסוגי'",
+    'סוגית', 'בסוגית', 'סוגיית', 'בסוגיית', 'מסוגיית',
+    "מס'", "במס'", "למס'", "ממס'", "דמס'", 'מסכת', 'במסכת', 'למסכת', 'ממסכת', 'דמסכת', "במ'",
+    'הך', 'בהך', 'מהך', 'להך', 'כהך', 'ההיא', 'בההיא', 'מההיא', 'כההיא', 'מהא', 'כהא',
+    'חז"ל', 'דחז"ל', 'כדחז"ל',
+})
+# Place words: they name the Talmud, not a quotation from it. A discourse
+# abbreviation after them ("במסכת שבת דע"ז" = דעבודה זרה) still needs an amud.
+_FUSED_DAF_PLACE_LEADS = frozenset({
+    'בש"ס', 'הש"ס', 'מש"ס', 'דש"ס', 'דבש"ס', 'מהש"ס', 'כש"ס',
+    "גמ'", "בגמ'", "הגמ'", "מגמ'", "דבגמ'", "דגמ'", 'גמרא', 'בגמרא', 'הגמרא', 'מגמרא',
+    'סוגיא', 'בסוגיא', 'מסוגיא', 'הסוגיא', 'דסוגיא', "סוגי'", "בסוגי'", "מסוגי'",
+    'סוגית', 'בסוגית', 'סוגיית', 'בסוגיית', 'מסוגיית',
+    "מס'", "במס'", "למס'", "ממס'", "דמס'", 'מסכת', 'במסכת', 'למסכת', 'ממסכת', 'דמסכת', "במ'",
+    'הך', 'בהך', 'מהך', 'להך', 'כהך', 'ההיא', 'בההיא', 'מההיא', 'כההיא', 'מהא', 'כהא',
+    'חז"ל', 'דחז"ל', 'כדחז"ל',
+})
+# "דכ"ט ע"ג": the third/fourth column of a Yerushalmi folio.
+_FUSED_DAF_COLUMN_RE = re.compile(rf'[ \t]+[סר]?ע[{_FUSED_DAF_QUOTE}][גד](?![א-ת])')
+# Words that usually, not always, introduce a Gemara location ("הקושיא ביבמות").
+_FUSED_DAF_WEAK_LEADS = frozenset({
+    'כמ"ש', 'מ"ש', 'ממ"ש', 'למ"ש', 'במ"ש', 'ס"ל', 'דס"ל', 'סובר', 'דסובר', 'סבר', 'דסבר',
+    'הא', 'דהא', 'בהא', 'להא', 'התם', 'שם', 'לזה', 'הוא', 'היא', 'עוד', 'גם', 'כן',
+    'מחלוקת', 'פלוגתא', 'דפליגי', 'פליגי', 'קיי"ל', 'דקיי"ל', 'קי"ל', 'דקי"ל',
+    'אמר', 'דאמר', 'כדאמר', 'קאמר', 'דקאמר', 'משני', 'דמשני', 'מקשה', 'דמקשה', 'הקשה', 'קשה', 'להעיר',
+    'מייתי', 'דמייתי', 'דרשינן', 'דדרשינן', 'כדדרשינן', 'משמע', 'דמשמע', 'כדמשמע',
+    'גרסינן', 'דגרסינן', 'כדגרסינן', "גרסי'", "דגרסי'", "כדגרסי'", 'דבגמרא', 'בגמרא',
+    'קושיא', 'הקושיא', 'קושית', 'קושיית', 'הקושי', "קו'", "הקו'", "קושי'", "וקושי'",
+    'מימרא', 'המימרא', 'מימרת', 'שמעתא', 'בשמעתא', 'שמעתתא', 'עובדא', 'מעשה', 'המעשה',
+    'הברייתא', "הסוגי'", 'מהסוגיא', 'מסוגייא', 'בסוגייא', 'סוגייא',
+})
+# Discourse abbreviations that also spell a daf (קיימא לן, מאן דאמר, סלקא דעתך, מאי
+# טעמא, קל וחומר, יום טוב, כהן גדול / סנהדרין של כ"ג, עם הארץ, נותן טעם, ל"ט
+# מלאכות ...): after a weak lead they need a printed amud.
+_FUSED_DAF_RISKY = frozenset({
+    'קל', 'מד', 'סד', 'מט', 'קו', 'יט', 'כג', 'עה', 'נט', 'לט', 'יא', 'כא', 'פא',
+    'עא', 'עב', 'עז', 'מא', 'מב', 'טז', 'מז', 'קסד'})
+# Of those, the ones that open a new clause after a place word: "במסכת שבת דע"ז
+# איתקש לנדה" (דעבודה זרה), "בש"ס פסחים דמ"ד" (דמאן דאמר).
+_FUSED_DAF_CLAUSE_OPENERS = frozenset({
+    'קל', 'מד', 'סד', 'מט', 'קו', 'יט', 'כג', 'עה', 'נט', 'לט', 'יא', 'כא', 'פא', 'עא', 'עז'})
+# A numbered or named chapter of the same tractate: "בפ"ק דחולין די"ג".
+_FUSED_DAF_CHAPTER_RE = re.compile(r'ו?[בדמל]?[רס]?פ"(?:ק|[א-ט]|י[א-ט]?|כ)|ו?[בדמל]?פ(?:רק|\')')
+# Writers, other works and self-reference that own a following tractate address.
+_FUSED_DAF_OWNER_RE = re.compile(
+    r'ו?[בדלמכש]{0,2}ה?(?:'
+    r'רש"י|רש"ל|פרש"י|פירש"י|רשב"ם|פרשב"ם|פירשב"ם|רשב"א|ר"ן|רמב"ן|רמב"ם|רמב"ן|רא"ש|רי"ף|ר"ף|ריטב"א|רא"ה|ראב"ד|'
+    r'ר"ח|ר"ת|רי"ד|רמ"ה|ריב"א|ריצב"א|רז"ה|רבינו|רבנו|מאירי|מרדכי|מהרש"א|מהרש"ל|מהר"ם|'
+    r'נמוק"י|נ"י|נמ"י|פנ"י|צל"ח|שמ"ק|שטמ"ק|ש"מ|יש"ש|תוס[א-ת]*["\']?|תו\'|תו"ס|תוד"ה|'
+    r'קונטרס|קונט\'|פי\'|פירוש|פירושו|פירושם|פי\'|ביאור|באור|חי\'|חידושי|חדושי|חידושיו|חדושיו|'
+    r'חידושינו|חידושיהם|הגהות|הגה\'|הגהת|ספר|ס\'|ספרו|ז"ל|זצ"ל|נ"י|שליט"א|הגאון|גאון|מרן|'
+    r'ירושלמי|ירוש\'|ירושל\'|ירו\'|תוספתא|משנה|מתני\'|מתניתין|משנתנו|משניות|ספרא|ספרי|מכילתא|'
+    r'מדרש|מדרשו|זוהר|זהר|רמבם|הלכות|הלכ\'|הל\'|ה\'|שו"ת|תשובה|תשובות|כמש"כ|מש"כ|'
+    r'לעיל|לקמן|להלן|למעלה|למטה|'
+    r'רש"ש|רע"א|גליון|גליוני|גליונות|שיטה|מקובצת|נימוק"י|ריא"ז|שלטי|הגהו\'|הגהות|אשירי|הג"א|'
+    r'עט"א|טו"א|טורי|משור'
+    r')(?![א-ת"\'])')
+# "בא"ז", "בשטמ"ק": "in" an acronym-named work (not the Talmud, a chapter or its DH).
+_FUSED_DAF_IN_WORK_RE = re.compile(r'ו?[בל]ה?[א-ת]{1,4}"[א-ת]')
+_FUSED_DAF_ACRONYM_TRACTATES = frozenset({'ב"ק', 'ב"מ', 'ב"ב', 'ע"ז', 'ר"ה', 'מ"ק', 'מו"ק'})
+# "ביבמות דל"ג ע"ב", "דל"ג:" (amud b mid-line), "דל"ג סע"א".
+_FUSED_DAF_AMUD_RE = re.compile(rf'[ \t]+[סר]?ע[{_FUSED_DAF_QUOTE}](?P<side>[אב])(?![א-ת])|[ \t]*(?P<colon>:)')
+_FUSED_DAF_TAIL_RE = re.compile(rf'(?:[ \t]*(?:{_QUOTE_HTML_TAG}))*[ \t]*[,.;]?[ \t]*(?:ו?שם[ \t]+)?(?P<word>[^\s<]*)')
+
+
+@functools.lru_cache(maxsize=4)
+def _fused_daf_pattern(books):
+    """One regex over every tractate alias usable before a fused daf number."""
+    names = {}
+    for title, aliases in books:
+        for alias in aliases:
+            plain = _plain_quotes(alias)
+            letters = re.sub(r'[^א-ת]', '', plain)
+            if (_NIQQUD_RE.search(alias) or plain.startswith('מסכת') or plain == 'נזירות'
+                    or plain.endswith("'") and len(letters) < 5):
+                continue  # "עי'"=עיין, "שב'"; "נזירות" is the vow itself
+            names.setdefault(plain, set()).add(title)
+    names = {alias: titles.pop() for alias, titles in names.items() if len(titles) == 1}
+    def spelled(alias):
+        escaped = re.escape(alias).replace(r'\ ', r'[ \t]+').replace(r'\-', r'[ \t\-]+')
+        return escaped.replace('"', f'[{_FUSED_DAF_QUOTE}]').replace("'", "['׳]")
+    alternation = '|'.join(spelled(alias) for alias in sorted(names, key=len, reverse=True))
+    regex = re.compile(
+        rf'(?<![א-ת{_FUSED_DAF_QUOTE}\'׳])(?P<prefix>ו?[בדלמכ]?)(?P<name>{alternation})[ \t]+'
+        rf'(?:ד(?P<num>{_FUSED_DAF_NUMERAL})|(?P<page>דף|ד[\'׳])[ \t]*(?P<pnum>{_FUSED_DAF_NUMERAL}|[א-ת]{{1,3}}[\'׳]?))'
+        rf'(?![א-ת{_FUSED_DAF_QUOTE}\'׳])')
+    lookup = {re.sub(r'\s+', ' ', alias): title for alias, title in names.items()}
+    return regex, lookup
+
+
+_FUSED_DAF_PREFILTER_RE = re.compile(rf'[ \t]ד{_FUSED_DAF_NUMERAL}')
+
+
+def _fused_daf_words(text):
+    return _NIQQUD_RE.sub('', _plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', text))).replace('”', '"').split()
+
+
+def fused_daf_sites(content, books, in_range, chapter_ok=None):
+    """Code-point (start, end, title, daf, side) of every proven "ביבמות דל"ג".
+
+    ``books`` is ((title, aliases), ...); ``in_range(title, daf)`` says whether
+    the daf exists; ``chapter_ok(title, chapter, daf)``, when given, whether a
+    numbered chapter ("בפ"ג דברכות") contains it. ``side`` is 'א'/'ב' for a
+    printed amud, else None. Printed "דף" addresses only serve as list heads
+    ("ביבמות דף ל"ג ובשבת דמ"א").
+    """
+    if not _FUSED_DAF_PREFILTER_RE.search(content):
+        return []
+    regex, lookup = _fused_daf_pattern(books)
+    found = []
+    chain = {}  # end offset -> lead strength of a proven address
+    for match in regex.finditer(content):
+        title = lookup.get(re.sub(r'[\s\-]+', ' ', _plain_quotes(match['name'])).replace('”', '"'))
+        if title is None:
+            continue
+        number = match['num'] or match['pnum']
+        letters = re.sub(r'[^א-ת]', '', number)
+        if not _is_canonical_numeral(letters) or not in_range(title, _numeral(letters)):
+            continue
+        if _FUSED_DAF_COLUMN_RE.match(content, match.end()):
+            continue  # "דכ"ט ע"ג": a Yerushalmi column, not a Bavli amud
+        end, side = match.end(), None
+        amud = _FUSED_DAF_AMUD_RE.match(content, end)
+        if amud is not None and amud['side']:
+            end, side = amud.end(), amud['side']
+        elif amud is not None and _HTML_TAG_RE.sub('', content[amud.end():]).strip():
+            end, side = amud.end(), 'ב'  # a mid-line ":" marks amud b; a final ":" ends the line
+        lead = _fused_daf_lead(content, match.start(), match['prefix'], chain)
+        if isinstance(lead, tuple):  # a numbered chapter of the same tractate
+            if chapter_ok is not None and not chapter_ok(title, lead[1], _numeral(letters)):
+                continue
+            lead = 'quote'
+        if lead is None or side is None and (
+                lead == 'weak' and letters in _FUSED_DAF_RISKY
+                or lead == 'place' and letters in _FUSED_DAF_CLAUSE_OPENERS):
+            continue  # "במסכת שבת דע"ז" (דעבודה זרה) needs a quotation verb or an amud
+        if _fused_daf_owned_after(content, end):
+            continue
+        chain[end] = lead
+        if match['num']:
+            found.append((match.start(), end, title, _numeral(letters), side))
+    return found
+
+
+# A lead word is read within this many characters before the tractate.
+_FUSED_DAF_LEAD_WINDOW = 400
+
+
+def _fused_daf_lead(content, start, prefix, chain):
+    """The evidence that a Gemara location is introduced, or None.
+
+    'quote' (a quotation verb, a bracket or a chapter), 'place' (a place word:
+    "במסכת", "בש"ס", "בהך"), 'weak', or ('chapter', number) for a numbered
+    chapter of the same tractate whose range the caller may verify.
+    """
+    window = max(0, start - _FUSED_DAF_LEAD_WINDOW)
+    before = content[window:start]
+    words = _fused_daf_words(before)
+    if window and words:
+        words = words[1:]  # possibly cut in the middle
+    # The clause back to its punctuation, at most eight words. An opening
+    # bracket is transparent: "פרש"י (סנהדרין דכ"ג)" locates Rashi's words.
+    bare = words[:]
+    while bare and bare[-1] in ('(', '['):
+        bare.pop()
+    if bare and bare[-1].endswith(('(', '[')):
+        bare[-1] = bare[-1].rstrip('([')
+    clause = []
+    opened = None
+    for i in range(len(bare) - 1, max(-1, len(bare) - 9), -1):
+        word = bare[i]
+        if re.search(r'[.:;)\]]', word):
+            break  # the previous clause ended here
+        clause.append(word.strip('()[],'))
+        if re.match(r'[(\[]', word):
+            opened = i
+            break  # "[כרש"י פ"ו דסוטה": the bracket's own first word still counts
+    if any(_fused_daf_owner(word) for word in clause):
+        return None
+    if opened is not None:
+        # "בר"ן (פ"ב דכתובות דכ"ו)": the writer just before the bracket owns it.
+        for word in reversed(bare[max(0, opened - 2):opened]):
+            if re.search(r'[.:;)\]]', word):
+                break
+            if _fused_daf_owner(word.strip('()[],')):
+                return None
+    if _QUOTE_HTML_TAG_RE.sub(' ', before).rstrip().endswith(('(', '[')):
+        # "[כחולין דמ"ו]" is "as in the Gemara"; "ובדברי שאול (ב"מ דקי"ד)" instead
+        # locates the named book by the daf it comments on.
+        if 'כ' not in prefix and any(
+                re.match(r'ו?[בל]', word) and word not in _FUSED_DAF_LEADS
+                and word not in _FUSED_DAF_WEAK_LEADS and not _FUSED_DAF_CHAPTER_RE.fullmatch(word)
+                for word in clause[:3]):
+            return None
+        return 'quote'
+    # A list of proven addresses: "ביבמות דף ל"ג ובשבת דמ"א", "כתובות דנ"ז, ב"מ דצ"ו".
+    tail = re.search(r'[ \t]*(,?)[ \t]*$', before)
+    if window + tail.start() in chain and (prefix.startswith('ו') or tail[1]):
+        return chain[window + tail.start()]
+    if not words:
+        return None
+    last = words[-1]
+    if re.search(r'[.:;]$', last):
+        # A new sentence: "...טבל. בב"מ דפ"ח ואב"ע". A period after a number may
+        # instead be its amud mark inside a continuing list.
+        if prefix in ('ב', 'וב', 'מ', 'ומ') and not re.search(r'["\'\d]', last):
+            return 'weak'
+        return None
+    if re.search(r'[,)\]]$', last):
+        return None
+    stem = last[1:] if last.startswith('ו') and len(last) > 2 else last
+    if last in _FUSED_DAF_LEADS or stem in _FUSED_DAF_LEADS:
+        return 'place' if last in _FUSED_DAF_PLACE_LEADS or stem in _FUSED_DAF_PLACE_LEADS else 'quote'
+    # "בפ"ק דחולין די"ג", "בפרק הבונה דשבת דק"ד": the chapter's own tractate.
+    if prefix in ('', 'ד'):
+        for word in clause[:3]:
+            if _FUSED_DAF_CHAPTER_RE.fullmatch(word):
+                number = re.fullmatch(r'ו?[בדמל]?[רס]?פ"(ק|[א-ט]|י[א-ט]?|כ)', word)
+                if number is None:
+                    return 'quote'
+                return ('chapter', 1 if number[1] == 'ק' else _numeral(number[1]))
+    if last in _FUSED_DAF_WEAK_LEADS or stem in _FUSED_DAF_WEAK_LEADS:
+        return 'weak'
+    return None
+
+
+def _fused_daf_owner(word):
+    """A writer, another work or a self-reference named in the citation's clause."""
+    if _FUSED_DAF_OWNER_RE.fullmatch(word) or is_self_writing(word):
+        return True
+    return bool(_FUSED_DAF_IN_WORK_RE.fullmatch(word) and not _FUSED_DAF_CHAPTER_RE.fullmatch(word)
+                and word not in _FUSED_DAF_LEADS
+                and re.sub(r'^ו?[בל]ה?', '', word) not in _FUSED_DAF_ACRONYM_TRACTATES)
+
+
+def _fused_daf_owned_after(content, end):
+    """A following DH or (uncoordinated) writer owns the address: "דל"ג ברש"י ד"ה"."""
+    tail = _FUSED_DAF_TAIL_RE.match(content, end)
+    word = _plain_quotes(tail['word']).strip('(),;:.[]') if tail else ''
+    following = _fused_daf_words(content[end:end + 60])[:3]
+    if any(re.search(r'ד"ה|דיבור', _plain_quotes(w)) for w in following):
+        return True
+    return bool(word and not word.startswith('ו') and _FUSED_DAF_OWNER_RE.fullmatch(word))
+
+
+@functools.lru_cache(maxsize=1)
+def _fused_daf_books():
+    return tuple((title, aliases) for title, aliases, _ in _bavli_chapter_books())
+
+
+def _fused_daf_ref(title, daf, side, ref_factory):
+    """The printed amud, or the whole daf as Sefaria's NER prints it ("Yevamot 33")."""
+    if daf < 2:
+        return None
+    if side:
+        ref = _amud_ref(title, daf, side, ref_factory)
+    else:
+        try:
+            ref = ref_factory(f"{title} {daf}")
+        except Exception:
+            return None
+    if (ref is None or getattr(getattr(ref, 'index', None), 'title', None) != title
+            or not ref.sections or ref.sections[0] not in (2 * daf - 1, 2 * daf)
+            or ref.toSections[0] not in (2 * daf - 1, 2 * daf)):
+        return None
+    return ref if target_has_text(ref) else None
+
+
+def fused_daf_citations(content, taken, ref_factory):
+    """(start, end, Ref) of each proven "ביבמות דל"ג" the NER left untagged.
+
+    ``taken`` holds the code-point spans of every NER citation on the line,
+    including failed ones: a tagged citation keeps its own (possibly rejected)
+    reading, so this rule only adds addresses nothing else claimed. Rebuilt
+    addresses never enter the "שם" history.
+    """
+    if ref_factory is None or not _FUSED_DAF_PREFILTER_RE.search(content):
+        return []
+    def in_range(title, daf):
+        return _fused_daf_ref(title, daf, None, ref_factory) is not None
+    result = []
+    def chapter_ok(title, number, daf):
+        chapters = next((chapters for book, _, chapters in _bavli_chapter_books() if book == title), ())
+        ref = _fused_daf_ref(title, daf, None, ref_factory)
+        return (number <= len(chapters) and ref is not None
+                and bool(chapters[number - 1][0].overlaps(ref)))
+    for start, end, title, daf, side in fused_daf_sites(
+            content, _fused_daf_books(), in_range, chapter_ok):
+        if any(left < end and start < right for left, right in taken):
+            continue
+        ref = _fused_daf_ref(title, daf, side, ref_factory)
+        if ref is not None:
+            result.append((start, end, ref))
+    return result
 
 
 @functools.lru_cache(maxsize=1)
