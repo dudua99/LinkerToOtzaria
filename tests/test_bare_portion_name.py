@@ -370,6 +370,10 @@ class PortionIbidTest(unittest.TestCase):
         # Outside the portion's range: no continuation.
         self.assertIsNone(self.ibid("שם ו ב", [("IBID", "שם"), ("NUMBERED", "ו"), ("NUMBERED", "ב")],
                                     [Verse("Numbers 6:2")], behaalotecha, "בהעלותך"))
+        # "וירא בלק - ... (שם כב ב)": a lemma of several words must be in the verse.
+        vayera = portion("Genesis", [18, 1], [22, 24], "Genesis 18:1-22:24")
+        self.assertIsNone(self.ibid("שם כב ב", [("IBID", "שם"), ("NUMBERED", "כב"), ("NUMBERED", "ב")],
+                                    [Verse("Genesis 22:2")], vayera, "וירא", ("בלק",)))
 
     def test_same_chapter_or_bare_ibid_needs_the_lemma_in_the_verse(self):
         Verse = self.Verse

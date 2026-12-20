@@ -2991,8 +2991,11 @@ def process_batch(
                                 # "שם" after this word may reach back to it.
                                 last_ref, previous, recovered_citation = None, None, None
                             lemma_at_start = not _fp_plain(content[:start]).strip()
-                            portion_context = (ref, _fp_plain(content[start:end]).strip(" ,.:;"),
-                                               bare_lemma_words(content, end) if lemma_at_start else ())
+                            bare = _fp_plain(content[start:end]).strip(" ,.:;")
+                            # "נח) (שם)": a numbered paragraph names no portion to continue.
+                            numeral = re.fullmatch(r"[א-ת]+", bare) is not None and _is_canonical_numeral(bare)
+                            portion_context = None if numeral else (
+                                ref, bare, bare_lemma_words(content, end) if lemma_at_start else ())
                             if lemma_at_start:
                                 lemma_dropped = True
                         continue
@@ -10906,7 +10909,9 @@ def portion_ibid_ref(rr, portion, word, lemma_words):
     writer's "שם" continues the book of the portion it names. Sefaria's own reading is
     kept only when it is one verse inside that portion, and either the address prints
     its chapter ("(שם ח ב)") or the verse itself holds the lemma ("ויגש" in Genesis
-    44:18, not "וירא ה' כי שנואה לאה" in Genesis 18:31).
+    44:18, not "וירא ה' כי שנואה לאה" in Genesis 18:31). A lemma of several words
+    must be in the verse even then: "וירא בלק - ... (שם כב ב)" is Numbers 22:2, not
+    Genesis 22:2 in Vayera.
     """
     parts = _fp_parts(rr)
     if not parts or any(kind == "NAMED" for kind, _ in parts) or not any(kind == "IBID" for kind, _ in parts):
@@ -10922,7 +10927,7 @@ def portion_ibid_ref(rr, portion, word, lemma_words):
                 or len(verse) != 2 or list(getattr(ref, "toSections", ()) or ()) != verse
                 or not sections or not sections <= verse <= to_sections):
             continue
-        if not explicit and _bp_run_found(
+        if (not explicit or lemma_words) and _bp_run_found(
                 [word, *lemma_words], _bp_portion_text(ref.normal()), from_end=False) < 1 + len(lemma_words):
             continue
         found.append(ref)
