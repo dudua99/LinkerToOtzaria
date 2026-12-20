@@ -74,11 +74,16 @@ def _chapter(whole, *names, ordinal=None):
     return _Daf(whole), frozenset(spelled)
 
 
+_SEDER.update({"Gittin": "Seder Nashim", "Avodah Zarah": "Seder Nezikin"})
 _CHAPTERS = {
+    "Gittin": (_chapter("Gittin 77a-82a", "הזורק גט", ordinal="ח"),),
+    "Avodah Zarah": (_chapter("Avodah Zarah 49b-61b", "ר' ישמעאל", "רבי ישמעאל", ordinal="ד"),
+                     _chapter("Avodah Zarah 2a-22a", "לפני אידיהן", ordinal="א")),
     "Bava Batra": (_chapter("Bava Batra 28a-60b", "חזקת הבתים", ordinal="ג"),
                    _chapter("Bava Batra 61a-73a", "המוכר את הבית", "הבית", ordinal="ד"),
                    _chapter("Bava Batra 73a-91b", "המוכר את הספינה", "הספינה", ordinal="ה")),
     "Bava Metzia": (_chapter("Bava Metzia 44a-60b", "הזהב", ordinal="ד"),
+                    _chapter("Bava Metzia 60b-75b", "איזהו נשך", ordinal="ה"),
                     _chapter("Bava Metzia 75b-83a", "השוכר את האומנין", ordinal="ו"),
                     _chapter("Bava Metzia 103a-116a", "המקבל שדה מחבירו", ordinal="ט")),
     "Zevachim": (_chapter("Zevachim 36b-47a", "בית שמאי", ordinal="ד"),),
@@ -89,7 +94,8 @@ _CHAPTERS = {
     "Berakhot": (_chapter("Berakhot 2a-13a", "מאימתי", ordinal="א") + (),),
     "Kiddushin": (_chapter("Kiddushin 2a-41a", "האשה נקנית", ordinal="א"),),
     "Bava Kamma": (_chapter("Bava Kamma 36a-46a", "שור שנגח ד' וה'", "ארבעה וחמשה", ordinal="ד"),
-                   _chapter("Bava Kamma 46a-55a", "שור שנגח את הפרה", "הפרה", ordinal="ה")),
+                   _chapter("Bava Kamma 46a-55a", "שור שנגח את הפרה", "הפרה", ordinal="ה"),
+                   _chapter("Bava Kamma 93b-111a", "הגוזל עצים", "הגוזל קמא", ordinal="ט")),
 }
 # Berakhot's first chapter is "פ"ק" too.
 _CHAPTERS["Berakhot"] = ((_CHAPTERS["Berakhot"][0][0], _CHAPTERS["Berakhot"][0][1] | {'פ"ק'}),)
@@ -97,15 +103,26 @@ _KIDDUSHIN_1 = _CHAPTERS["Kiddushin"][0]
 _CHAPTERS["Kiddushin"] = ((_KIDDUSHIN_1[0], _KIDDUSHIN_1[1] | {'פ"ק'}),)
 _ALIASES = {"Bava Batra": ("ב\"ב", "בבא בתרא"), "Bava Metzia": ("ב\"מ", "בבא מציעא"), "Zevachim": ("זבחים",),
             "Sanhedrin": ("סנהדרין",), "Shabbat": ("שבת",), "Berakhot": ("ברכות",),
-            "Kiddushin": ("קידושין", "קדושין"), "Bava Kamma": ("ב\"ק", "בבא קמא")}
+            "Kiddushin": ("קידושין", "קדושין"), "Bava Kamma": ("ב\"ק", "בבא קמא"), "Gittin": ("גיטין", "גטין"),
+            "Avodah Zarah": ("ע\"ז", "עבודה זרה")}
 
 
-def _phrase(lead, target):
+def _phrase(lead, target, address=""):
     books = tuple((title, _ALIASES[title], chapters) for title, chapters in _CHAPTERS.items())
-    with mock.patch.object(link_books, "_bavli_chapter_books", lambda: books), \
-            mock.patch.object(link_books, "_book_chapters", lambda title: _CHAPTERS.get(title, ())):
-        found = link_books.chapter_phrase_chapters(lead, _Daf(target))
+    link_books._phrase_other_tractates.cache_clear()
+    try:
+        with mock.patch.object(link_books, "_bavli_chapter_books", lambda: books), \
+                mock.patch.object(link_books, "_book_chapters", lambda title: _CHAPTERS.get(title, ())):
+            found = link_books.chapter_phrase_chapters(lead, _Daf(target), address)
+    finally:
+        link_books._phrase_other_tractates.cache_clear()
     return None if found is None else [c.normal() for c in found]
+
+
+def _attributed(content, lead):
+    """_phrase_attributed for the citation that opens at ``lead`` in ``content``."""
+    start = content.index(lead)
+    return link_books._phrase_attributed(content, start, lead, content.find(")", start))
 
 
 class ChapterPhraseTest(unittest.TestCase):
@@ -175,6 +192,90 @@ class ChapterPhraseTest(unittest.TestCase):
 
     def test_a_whole_daf_is_one_address(self):
         self.assertEqual(_phrase("דבהמוכר בית ", "Bava Batra 66"), ["Bava Batra 61a-73a"])
+
+
+class QaFindingsTest(unittest.TestCase):
+    """Independent QA of the first version (v44): its wrong links and the right ones beside them."""
+
+    def test_a_list_governed_by_a_commentary_is_the_commentarys(self):
+        for content, lead in [
+            ("ועיין תוס' פ\"ק דב\"ק ד' י\"א ודמציעא פרק המפקיד (בבא מציעא דף לו:)", "ודמציעא פרק המפקיד "),
+            ("תוס' פ\"ק דקדושין דף ל\"ו. ודפ' האיש מקדש (קידושין נ\"ב.)", "ודפ' האיש מקדש "),
+            ("עיין תוס' פ' נערה דף מ\"ז ודפ' החובל (ב\"ק פ\"ז)", "ודפ' החובל "),
+            ("כמו שכתבו בתוספות דהכא ודפרק כירה (שבת מב:)", "ודפרק כירה "),
+            ("וכ\"ח בתוספות ודפרק המוכר פירות (בבא בתרא דף צ\"ג) ודפרק הנשרפין (סנהדרין דף ע\"ז:)", "ודפרק הנשרפין "),
+            ("כמו שכתב ר\"ת ודבפרק המוכר (ב\"ב צב:) כתב", "ודבפרק המוכר "),
+        ]:
+            with self.subTest(content=content):
+                self.assertTrue(_attributed(content, lead))
+        for content, lead in [
+            ("וכן מוכח מסוגיין דהכא ודפ' הספינה (ב\"ב פה.) דאמרינן", "ודפ' הספינה "),
+            ("כדמוכח בסוגיא דפ' חומר בקודש (חגיגה כ:) ודפ' הרואה (ברכות נז.)", "ודפ' הרואה "),
+            ("וכתב רש\"י פירוש אחר. וכן מוכח בסוגיא דהכא ודפ' הספינה (ב\"ב פה.)", "ודפ' הספינה "),
+            ("דגמ' דילן לא פליג אפסקא דירושלמי וסוגיין דהכא ודפ' הספינה (בבא בתרא דף פא)", "ודפ' הספינה "),
+        ]:
+            with self.subTest(content=content):
+                self.assertFalse(_attributed(content, lead))
+
+    def test_a_writer_just_outside_the_citation_owns_it(self):
+        for content, lead in [
+            ("כמו שפרש\"י בפרק ר\"י (עבודה זרה דף ס') וא\"כ", "בפרק ר\"י "),
+            ("וכן פירש\"י ז\"ל בפרק ר\"א דאורג (שבת קו:) דאמרינן", "בפרק ר\"א דאורג "),
+            ("ממ\"ש רש\"י במתניתין דפרק זה בורר (סנהדרין כט.) ע\"ש", "דפרק זה בורר "),
+            ("והמאירי בהגוזל (ב\"ק קיב:) כתב", "בהגוזל "),
+            ("ובשאילתות דרב אחאי בהמקבל (ב\"מ קז:)", "בהמקבל "),
+            ("כמו שכתבו ביבמות פ' ד' אחים (יבמות ל' ע\"ב) בד\"ה אשה", "ביבמות פ' ד' אחים "),
+        ]:
+            with self.subTest(content=content):
+                self.assertTrue(_attributed(content, lead))
+        for content, lead in [
+            ("הקשה ר\"ת דבריש הנזקין (גיטין מח:) אמרינן", "דבריש הנזקין "),
+            ("וכדאמרינן בפרק ר\"א דאורג (שבת קה:) גבי", "בפרק ר\"א דאורג "),
+            ("ואמר ריש לקיש (ע\"ז ג.) מאי דכתיב", "ריש לקיש "),
+            ("וקשה דבהמוכר בית (ב\"ב דף סו.) אומר", "דבהמוכר בית "),
+            ("והכי מוכח נמי בירושלמי והא דמשמע בפרק ראוהו ב\"ד (ר\"ה כו:) דבתענית", "בפרק ראוהו ב\"ד "),
+            ("שהקשה על רבינו מהסוגיא דבכורות פרק מעשר בהמה (בכורות דף נ\"ד) דמדפריך", "דבכורות פרק מעשר בהמה "),
+            ("ומ\"ש ובהא פי' דבפרק חזקת (בבא בתרא דף נ\"ו) פליגי", "דבפרק חזקת "),
+            ("תימה דאמר בגיטין בפ' הזורק (גיטין דף עז: ושם ד\"ה מה) גבי", "בגיטין בפ' הזורק "),
+            ("וכדמשמע נמי בפרק ר' עקיבא (שבת פד, ב וע\"ש ברש\"י ד\"ה ודין הוא), ושנינו", "בפרק ר' עקיבא "),
+        ]:
+            with self.subTest(content=content):
+                self.assertFalse(_attributed(content, lead))
+
+    def test_an_unknown_name_holding_a_work_or_another_tractate(self):
+        for lead, target in [("בפ' השואל במאירי ", "Bava Metzia 96a"), ("בפ' הזהב בעיטור ", "Bava Metzia 50a"),
+                             ("בפ' המפקיד בהשגות ", "Bava Metzia 40a"), ("בפ' הספינה בשאלתות ", "Bava Batra 84a"),
+                             ("בריש פרק הזורק בגיטין ", "Avodah Zarah 2b"), ("ובפרק האיש מקדש בהלכות ", "Kiddushin 20b")]:
+            with self.subTest(lead=lead):
+                self.assertIsNone(_phrase(lead, target))
+
+    def test_a_name_only_another_tractates_chapters_open_with(self):
+        self.assertIsNone(_phrase("דבפרק הגוזל ", "Bava Metzia 112a"))
+        self.assertIsNone(_phrase("בפרק המקבל ", "Bava Kamma 109a"))
+        self.assertIsNone(_phrase("ובפרק הזורק גט בתחילתו ", "Avodah Zarah 77a"))
+        self.assertEqual(_phrase("בפרק המוכר בית כור ", "Bava Batra 103b"), [])  # opens BB's own "המוכר"
+        self.assertEqual(_phrase("ריש לקיש ", "Avodah Zarah 3a"), [])
+        self.assertEqual(_phrase("פרק ר\"א דאורג ", "Shabbat 105b"), [])
+
+    def test_the_rifs_pages_or_a_caption_in_the_address(self):
+        self.assertIsNone(_phrase("ובפרק האיש מקדש ", "Kiddushin 20b", "קידושין כ: מדפי הרי\"ף"))
+        self.assertIsNone(_phrase("בפרק השולח ", "Gittin 36a", "גיטין דף לו. ד\"ה בזמן"))
+        self.assertIsNone(_phrase("בפרק הזורק ", "Gittin 77b", "גיטין דף עז: תוס' ד\"ה מה"))
+        self.assertEqual(_phrase("בפרק הזורק ", "Gittin 77b", "גיטין דף עז: ושם ד\"ה מה"), ["Gittin 77a-82a"])
+        self.assertIsNone(_phrase("בפרק הזורק ", "Avodah Zarah 1a", "ע\"ז ע\"א"))
+        self.assertEqual(_phrase("דבהמוכר בית ", "Bava Batra 66a", "ב\"ב דף סו."), ["Bava Batra 61a-73a"])
+
+    def test_an_acronym_alone_is_not_a_chapter(self):
+        for lead, target in [("ור\"י ", "Avodah Zarah 53b"), ("ר\"י ", "Avodah Zarah 53b"), ("ופ\"ה ", "Bava Metzia 62a"),
+                             ("ב\"ש ", "Zevachim 45b")]:
+            with self.subTest(lead=lead):
+                self.assertIsNone(_phrase(lead, target))
+        self.assertEqual(_phrase("בפ\"ה ", "Bava Metzia 62a"), ["Bava Metzia 60b-75b"])
+        self.assertEqual(_phrase("ורפ\"ה ", "Bava Metzia 62a"), ["Bava Metzia 60b-75b"])
+        self.assertEqual(_phrase("בח\"ה ", "Bava Batra 45a"), ["Bava Batra 28a-60b"])
+        self.assertEqual(_phrase("בפ\"ק ", "Berakhot 5a"), ["Berakhot 2a-13a"])
+        self.assertEqual(_phrase("פרק ר\"י ", "Avodah Zarah 53b"), ["Avodah Zarah 49b-61b"])
+        self.assertEqual(_phrase("בזבחים פ' ב\"ש ", "Zevachim 45b"), ["Zevachim 36b-47a"])
 
 
 class _Span:
