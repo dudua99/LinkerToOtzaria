@@ -2699,6 +2699,17 @@ def process_batch(
                         misread_dropped = True
                     elif misread is not None:
                         ref = original_ref = misread
+                if ref is not None and alias_ref is None and not text_rebuilt and not misread_dropped:
+                    # "(ב"ק ד' מ"א)" read as Mishnah 4:1 is daf 41; "זבחים (י"א א', י"ג ב')"
+                    # folded into Zevachim 17b prints no such amud (its members are split
+                    # in recoverable_citations when they can be).
+                    daf_reading = mishnah_daf_misread(rr, ref, content, start, end, context_ref_factory)
+                    if daf_reading is False or (daf_reading is None
+                                                and folded_daf_list(rr, ref, content, start, end)):
+                        ref = original_ref = None
+                        misread_dropped = True
+                    elif daf_reading is not None:
+                        ref = original_ref = daf_reading
                 if alias_ref is not None:
                     end = alias_address_end(rr, content, alias_ref)  # "(שמ"א ט, כ)"
                     if end > rr.raw_entity.span.range[1]:
@@ -4468,6 +4479,12 @@ def recoverable_citations(linker, citations, content, source_ref=None, ref_facto
             # the first split address owns it; later members are new citations.
             chapter_dapim[0].resets_emitted_history = not getattr(rr, "resolution_failed", False)
             yield from chapter_dapim
+            continue
+        folded = split_folded_daf_list(rr, content, ref_factory)
+        if folded:
+            # "זבחים (י"א א', י"ג ב')": its printed amudim, not the resolver's folded one.
+            folded[0].resets_emitted_history = True
+            yield from folded
             continue
         rebuilt = (split_explicit_verses(linker, rr, content)
                    or split_shared_chapter_verses(linker, rr, content, ref_factory)
@@ -12060,6 +12077,424 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None):
             or not target_has_text(candidate)):
         return False
     return candidate
+
+
+# ---------------------------------------------------------------------------
+# Bavli addresses the resolver misreads from its own NUMBERED parts.
+#
+# "(ב"ק ד' מ"א)": the parts NAMED ב"ק | NUMBERED ד' | NUMBERED מ"א read, without
+# ambiguity, as Mishnah Bava Kamma 4:1 (perek 4, mishnah 1). After a tractate
+# that has a Bavli, "ד'" is the printed "דף": the citation is Bava Kamma 41.
+# "זבחים (י"א א', י"ג ב')": a list of two amudim folds into one invented amud,
+# Zevachim 17b (11a + 13 amudim). Its printed members are separate citations.
+# ---------------------------------------------------------------------------
+_DAF_LIST_TOKEN_RE = re.compile(r"[א-ת\u0591-\u05c7\"'״׳”“]+|\S")
+_DAF_LIST_SIDE_RE = re.compile(r'[סר]?ע"([אב])')
+_DAF_LIST_NUMERAL_RE = re.compile(r"ו?([א-ת]{1,3}'?|[א-ת]{1,2}\"[א-ת])")
+# A chapter word: "פ'", "פרק", "פ"ד", "פי"א", "ר"פ", "ספ"ב", "ריש", "סוף".
+_DAF_LIST_CHAPTER_RE = re.compile(
+    r"ו?[בדמל]?(?:פרק|פ'|[רס]\"פ|[רס]?פ\"[א-ת]|[רס]?פ[א-ת]\"[א-ת]|ריש|סוף|שלהי|סו\"פ)")
+# A Mishnah word before the address: "ד'" may then be the mishnah's number.
+_MISHNAH_CUE_RE = re.compile(
+    r"(?<![א-ת])ו?[דכמבל]?ד?(?:תנן|מתני'?|מתניתין|משנה|משנתנו|שנינו|ששנינו|תנינן)(?![א-ת])")
+# ... or, in the cited work's name itself, a chapter or halakha word.
+_MISHNAH_NAMED_CUE_RE = re.compile(r"משנ|מתני|פרק|(?<![א-ת])ו?[בדמל]?[רס]?פ['\"]|הלכ|הל'")
+_MISHNAH_DAF_REST_RE = re.compile(
+    r"\s*,?\s*ד'\s*(?P<daf>[א-ת]{1,3}'?|[א-ת]{1,2}\"[א-ת])"
+    r"(?P<amud>\s*[.:]|\s*,\s*(?P<comma>[אב])'?|\s+[סר]?ע\"(?P<ayin>[אב])|\s+(?P<word>[אב])')?\s*")
+
+
+def _daf_list_norm(token):
+    return _NIQQUD_RE.sub('', token).replace('״', '"').replace('׳', "'").replace('”', '"').replace('“', '"')
+
+
+def _canonical_daf_numeral(token):
+    """The daf of a printed numeral token ("י"ג", "קנ"ב", "ז'", "וי"ג"), or None."""
+    match = _DAF_LIST_NUMERAL_RE.fullmatch(token)
+    if match is None:
+        return None
+    letters = re.sub(r"[^א-ת]", "", match[1])
+    if token.startswith("ו") and match[1] == token and _is_canonical_numeral(letters):
+        return _numeral(letters)  # "ו'" is six, not a conjunction
+    return _numeral(letters) if _is_canonical_numeral(letters) else None
+
+
+def printed_daf_members(text, names=frozenset()):
+    """The daf addresses printed in a citation's address text ("(י"א א', י"ג ב')").
+
+    Returns (members, numerals, clean, chapter). Each member is a dict with ``dafs``
+    (the dafim its numeral can be), ``side`` ('א'/'ב' or None), ``both`` (both amudim
+    printed), ``ambiguous`` (an amud letter that may be a daf, or "ד'" that may be
+    "דף") and its ``start``/``end`` in ``text``. ``numerals`` counts the printed
+    numbers the resolver may combine (a daf and an amud letter each count). ``clean``
+    is False when another word is printed among them; ``chapter`` when a chapter
+    word ("פ'", "פ"ד", "פרק", "ר"פ") is. ``names`` are the cited tractate's one-word
+    titles: "(ע"ז ב' ע"ב)" repeats "ע"ז", which is no daf 77.
+    """
+    members, numerals, clean, chapter, page_word = [], 0, True, False, False
+    tokens = [(m.start(), m.end(), _daf_list_norm(m.group())) for m in _DAF_LIST_TOKEN_RE.finditer(
+        _QUOTE_HTML_TAG_RE.sub(lambda tag: ' ' * len(tag.group()), text))]
+
+    def member(dafs, left, right, ambiguous=False):
+        members.append({'dafs': set(dafs), 'side': None, 'both': False, 'ambiguous': ambiguous,
+                        'start': left, 'end': right})
+    i = 0
+    while i < len(tokens):
+        left, right, token = tokens[i]
+        following = tokens[i + 1] if i + 1 < len(tokens) else (right, right, '')
+        last = members[-1] if members else None
+        i += 1
+        if token in ',;()[]':
+            page_word = False
+            if last is not None and token in '()[]':
+                last['sealed'] = True  # "(ע"ד:) ב": a bracket ends the member
+            continue
+        if token in '.:':
+            if (last is not None and last['side'] is None and last['end'] == left and not last['ambiguous']
+                    and not last.get('sealed')):
+                last['side'], last['end'] = ('א' if token == '.' else 'ב'), right
+                last['bare'] = False  # "ב:" is daf 2b
+                if following[0] == right and following[2] in ('א', 'ב'):
+                    # "יב:ב": the daf, a colon and its amud letter.
+                    last['side'], last['end'] = following[2], following[1]
+                    numerals += 1
+                    i += 1
+            continue
+        if token in names or (token[:1] in 'ובד' and token[1:] in names):
+            if last is not None:
+                last['sealed'] = True
+            page_word = False
+            continue
+        if token in ('עד', 'ועד', '-', '–', '—'):
+            clean, page_word = False, False  # a range: "דף ע"א ע"ב עד דף ע"ג"
+            continue
+        if not page_word and _DAF_LIST_CHAPTER_RE.fullmatch(token) and not (
+                re.fullmatch(r'פ"[א-ת]', token) and _canonical_daf_numeral(token)
+                and (following[2] in ('.', ':') and following[0] == right
+                     or re.fullmatch(r"[אב]'?|[סר]?ע\"[אב]", following[2]))):
+            # "פ"ה ב'" is daf 85b; "(פ"ד דף מ"ט ב)", "(פ' בא לו)" and "פ' א'" cite a chapter.
+            chapter, page_word = True, False
+            continue
+        if token in ('דף', 'ודף', 'בדף', 'דדף'):
+            page_word = True
+            continue
+        if token == "ד'" and not page_word:
+            numerals += 1
+            if following[2] in ('ע"א', 'ע"ב'):
+                # "ד' ע"ב": daf 4b, or "דף ע"ב" (daf 72).
+                member({4, 70 + _GEMATRIA[following[2][-1]]}, left, following[1], ambiguous=True)
+                i += 1
+                continue
+            if (_canonical_daf_numeral(following[2]) and not re.fullmatch(r"[אב]'?", following[2])
+                    and not _DAF_LIST_SIDE_RE.fullmatch(following[2])):
+                numerals -= 1
+                page_word = True  # "ד' מ"ט" is "דף מ"ט"
+                continue
+            if last is not None and last['side'] is not None and re.fullmatch(r"[אב]'?", following[2]):
+                # "(ג' ב' ד' ב')": after a complete amud, the next amud of daf 4.
+                member({4}, left, right)
+                continue
+            member({4}, left, right, ambiguous=True)  # "ד' ב'": daf 4b, or "דף ב'"
+            continue
+        if (re.fullmatch(r"ו(?:[אב]'?|[סר]?ע\"[אב])", token) and last is not None
+                and last['side'] not in (None, token[-1].rstrip("'")[-1]) and not last.get('sealed')):
+            last['both'] = True  # "מז א וב", "ע"א וע"ב": both amudim of the daf
+            numerals += 1
+            continue
+        side = _DAF_LIST_SIDE_RE.fullmatch(token)
+        if side is not None:
+            if page_word and token in ('ע"א', 'ע"ב'):
+                member({70 + _GEMATRIA[side[1]]}, left, right)  # "דף ע"א" is daf 71
+                numerals += 1
+                page_word = False
+            elif last is None or last['side'] is not None or last.get('sealed'):
+                if token not in ('ע"א', 'ע"ב'):
+                    clean = False
+                    continue
+                numerals += 1
+                if last is not None and not last.get('sealed') and last['side'] not in (None, side[1]):
+                    # "כ"ח ע"א, ע"ב": both amudim of daf 28, unless "ע"ב" is daf 72.
+                    last['both'] = True
+                    member({70 + _GEMATRIA[side[1]]}, left, right, ambiguous=True)
+                else:
+                    member({70 + _GEMATRIA[side[1]]}, left, right)  # "(ע"ב א' ב')": daf 72
+            else:
+                last['side'], last['end'] = side[1], right
+            continue
+        if re.fullmatch(r"[אב]'?", token) and last is not None and not page_word and not last.get('sealed'):
+            numerals += 1
+            if last['side'] is None and not last['ambiguous']:
+                last['side'], last['end'] = token[0], right
+                continue
+            if last['side'] is not None and last['side'] != token[0]:
+                last['both'] = True  # "קכ"ו א' ב'": both amudim, unless "ב'" is daf 2
+            member({_GEMATRIA[token[0]]}, left, right, ambiguous=True)
+            continue
+        daf = _canonical_daf_numeral(token)
+        if daf is None and re.fullmatch(r'ד[א-ת]{1,2}"[א-ת]', token):
+            daf = _canonical_daf_numeral(token[1:])  # "די"ח": "דף י"ח"
+        page_word = False
+        if daf is None:
+            clean = False
+            continue
+        numerals += 1
+        member({daf}, left, right)
+        members[-1]['bare'] = token in ('א', 'ב')  # an amud letter as often as daf 1 or 2
+    return members, numerals, clean, chapter
+
+
+def _daf_list_address(rr, start, end, *, single_name=False):
+    """Where a citation's address starts: after its last NAMED part, all later parts NUMBERED.
+
+    ``single_name`` requires the citation to be one NAMED part and its numbers.
+    """
+    parts = getattr(getattr(rr, 'raw_entity', None), 'raw_ref_parts', None) or ()
+    kinds = [getattr(getattr(part, 'type', None), 'name', None) for part in parts]
+    if 'NAMED' not in kinds or any(kind not in ('NAMED', 'NUMBERED') for kind in kinds):
+        return None
+    last_named = len(kinds) - 1 - kinds[::-1].index('NAMED')
+    if last_named == len(kinds) - 1 or (single_name and (kinds[0] != 'NAMED' or last_named != 0)):
+        return None
+    span = getattr(parts[last_named], 'span', None)
+    if span is None:
+        return None
+    named_end = start + span.range[1]
+    return named_end if start < named_end <= end else None
+
+
+def _tractate_word_titles(index):
+    """The tractate's one-word Hebrew titles ("ע"ז", "ב"ק", "שבת"), normalized."""
+    titles = set()
+    for getter in ('all_titles', 'get_title'):
+        try:
+            found = getattr(index, getter)('he')
+        except Exception as error:
+            if not isinstance(error, (AttributeError, TypeError, ValueError, KeyError)):
+                raise
+            continue
+        titles.update([found] if isinstance(found, str) else found or ())
+    return frozenset(_daf_list_norm(title) for title in titles if title and ' ' not in title.strip())
+
+
+def folded_daf_list(rr, ref, content, start, end) -> bool:
+    """Whether a resolved Bavli amud is none of the dafim its citation prints.
+
+    "זבחים (י"א א', י"ג ב')" resolves to Zevachim 17b and "תענית (ה:ב)" to Taanit 6a:
+    the resolver folds two printed numbers or more into one address. A target the
+    address prints (any member, each end of a range) is the resolver's own reading
+    and stays, and so does any chapter citation ("(פ' בא לו)", "(ר"פ ה)") or an
+    address with another word in it.
+    """
+    index = getattr(ref, 'index', None)
+    if not _bavli_tractate_itself(index) or not getattr(ref, 'sections', None):
+        return False
+    named_end = _daf_list_address(rr, start, end)
+    if named_end is None:
+        return False
+    members, numerals, clean, chapter = printed_daf_members(content[named_end:end],
+                                                           _tractate_word_titles(index))
+    if numerals < 2 or chapter or not clean or not members:
+        return False  # only an address of numbers alone is read here
+    first, last = ref.sections[0], ref.toSections[0]
+
+    def printed(amud, any_side=False):
+        daf, side = (amud + 1) // 2, 'א' if amud % 2 else 'ב'
+        return any(daf in member['dafs'] and (any_side or member['side'] in (None, side)
+                                              or member['both'] or member['ambiguous'])
+                   for member in members)
+    if first % 2 == 1 and last == first + 1:
+        return not printed(first, any_side=True)  # a whole daf
+    if last != first:
+        # A range ("Bekhorot 51b:12-52a:1", a mishnah across two amudim) folds
+        # nothing when an amud it covers is printed.
+        return not any(printed(amud) for amud in range(first, last + 1))
+    return not printed(first)
+
+
+# Words that name the Gemara before a tractate's name ("בגמרא מנחות", "במסכת ביצה").
+_DAF_LIST_LEAD_WORD_RE = re.compile(r"ו?[בדלמ]?ה?(?:מס'|מסכת|מסכתא|גמ'|גמרא|ש\"ס|בבלי)")
+
+
+def _names_tractate(named, index) -> bool:
+    """Whether a citation's name is the tractate's own title or its abbreviation ("מנחו'").
+
+    Gemara words before it ("בגמ'", "במסכת") and one proclitic are allowed; a writer,
+    a work or any other word is not.
+    """
+    words = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', named)).replace('(', ' ').replace('[', ' ').split()
+    while len(words) > 1 and _DAF_LIST_LEAD_WORD_RE.fullmatch(words[0]):
+        words = words[1:]
+    name = ' '.join(words)
+    titles = set()
+    for getter in ('all_titles', 'get_title'):
+        try:
+            found = getattr(index, getter)('he')
+        except Exception as error:
+            if not isinstance(error, (AttributeError, TypeError, ValueError, KeyError)):
+                raise
+            continue
+        titles.update([found] if isinstance(found, str) else found or ())
+    titles = {' '.join(_daf_list_norm(title).split()) for title in titles if title}
+    for candidate in (name, name[1:] if name[:1] in 'ובדלמכ' else None,
+                      name[2:] if name[:2] in ('וב', 'ומ', 'וד', 'ול', 'דב', 'מב', 'וכ') else None):
+        if not candidate:
+            continue
+        if candidate in titles:
+            return True
+        letters = candidate[:-1]
+        if (candidate.endswith("'") and len(letters) >= 3 and re.fullmatch(r'[א-ת]+', letters)
+                and any(title.startswith(letters) and ' ' not in title for title in titles)):
+            return True  # "מנחו'", "סנהדר'", "כתובו'"
+    return False
+
+
+def split_folded_daf_list(rr, content, ref_factory):
+    """One citation per printed amud of an address the resolver folded into another.
+
+    "זבחים (י"א א', י"ג ב')" cites Zevachim 11a and 13b, not the 17b it resolves to.
+    Only a citation of one tractate title and a complete list of explicit amudim
+    ("י"א א', י"ג ב'", "סד, ב. צ, ב", "ח' סע"ב. ל"ד ב'", "יב:ב") is rebuilt; each
+    member must be an amud of that tractate with text. A writer, a commentary
+    qualifier, a chapter word, an amud-less or ambiguous member, a range or any
+    other word keeps it whole, and the guard in process_batch then drops it.
+    """
+    if (ref_factory is None or getattr(rr, 'resolution_failed', False) or getattr(rr, 'is_ambiguous', False)
+            or getattr(rr, 'text_rebuilt', False)):
+        return ()
+    ref = getattr(rr, 'ref', None)
+    if ref is None or getattr(getattr(rr, 'context_type', None), 'name', None) is not None:
+        return ()
+    raw = rr.raw_entity
+    start, end = raw.span.range
+    named_end = _daf_list_address(rr, start, end)
+    kinds = [part.type.name for part in raw.raw_ref_parts]
+    if (named_end is None or kinds[0] != 'NAMED'
+            or not folded_daf_list(rr, ref, content, start, end)):
+        return ()
+    if not _names_tractate(content[start:named_end], ref.index):
+        return ()  # "בגמ' (סנהדרין" may lead it; "ובהלכותיו (עירובין" or a writer may not
+    address = content[named_end:end]
+    members, _numerals, clean, chapter = printed_daf_members(address, _tractate_word_titles(ref.index))
+    visible = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', address))
+    if (not clean or chapter or not members or len(members) > 6
+            or any(member['side'] is None or member['both'] or member['ambiguous']
+                   or member.get('bare') for member in members)
+            or re.search(r"[-–—]|(?<![א-ת])עד(?![א-ת])", visible)):
+        return ()
+    lead = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', content[start:named_end + members[0]['start']]))
+    opened = re.search(r"[(\[][^()\[\]]*$", lead)
+    closed = re.search(r"[)\]]", visible)
+    if opened is not None:
+        # The whole bracket is the list: it closes at the span's end, or right after it.
+        if closed is not None:
+            if visible[closed.end():].strip():
+                return ()
+        elif not re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*[)\]]", content[end:]):
+            return ()
+    elif closed is not None or re.match(
+            r"\s*(?:[א-ת]{1,3}['׳]|[א-ת]{1,2}[\"״][א-ת]|[סר]?ע[\"״][אב])(?![א-ת])",
+            _QUOTE_HTML_TAG_RE.sub(' ', content[end:])):
+        return ()  # an unbracketed list must end where the citation ends
+    if (citation_local_attribution(content, start, end) or commentary_qualifier_after(content, end)
+            or postfix_interpretation_qualifier(content, end)):
+        return ()
+    tractate = ref.index.title
+    targets, seen = [], set()
+    for member in members:
+        (daf,) = member['dafs']
+        if (daf, member['side']) in seen:
+            return ()
+        seen.add((daf, member['side']))
+        target = _amud_ref(tractate, daf, member['side'], ref_factory)
+        if (target is None or getattr(target.index, 'title', None) != tractate
+                or not target_has_text(target)):
+            return ()
+        targets.append(target)
+    from sefaria.model.linker.ref_part import RawRef
+
+    result = []
+    offset = named_end - start
+    for i, (target, member) in enumerate(zip(targets, members)):
+        left = 0 if i == 0 else offset + member['start']
+        right = offset + member['end']
+        span = raw.span.doc.subspan(slice(start + left, start + right))
+        parts = [part.realign_to_new_raw_ref(raw.span, span) for part in raw.raw_ref_parts
+                 if left <= part.span.range[0] and part.span.range[1] <= right]
+        result.append(_TextRebuiltCitation(RawRef(span, raw.lang, parts), target))
+    return tuple(result)
+
+
+@functools.lru_cache(maxsize=64)
+def _first_bavli_daf(tractate, ref_factory):
+    try:
+        first = ref_factory(tractate).first_available_section_ref()
+        return (first.sections[0] + 1) // 2 if first is not None and first.sections else None
+    except Exception as error:
+        if isinstance(error, (ValueError, IndexError, KeyError, AttributeError, TypeError)) or _is_catalog_miss(error):
+            return None
+        raise
+
+
+def mishnah_daf_misread(rr, ref, content, start, end, ref_factory):
+    """The Bavli daf of "<tractate> ד' <numeral>" that the resolver read as a Mishnah.
+
+    "(ב"ק ד' מ"א)", "בב"ק ד' פ"ח", "בכתו' ד' י"ב" resolve to Mishnah Bava Kamma 4:1,
+    8:4 and Ketubot 4:12: "ד'" read as perek (or mishnah) 4. After the name of a
+    tractate that has a Bavli it is "דף". Returns the Bavli Ref (its printed amud,
+    else the whole daf), False when that daf has no text (the Mishnah reading is
+    wrong all the same), or None when the citation is not this shape: a Mishnah
+    word ("משנה ב"ק ד' מ"א", "דתנן", "פרק"), "ד' מ' א'" (mishnah 1), a Mishnah-only
+    tractate, or Tamid's Mishnah chapters before its Bavli begins.
+    """
+    title = getattr(getattr(ref, 'index', None), 'title', '') or ''
+    if ref_factory is None or not title.startswith('Mishnah '):
+        return None
+    named_end = _daf_list_address(rr, start, end, single_name=True)
+    if named_end is None:
+        return None
+    named = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', content[start:named_end]))
+    rest = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', content[named_end:end]))
+    match = _MISHNAH_DAF_REST_RE.fullmatch(rest)
+    if match is None or _MISHNAH_CUE_RE.search(named) or _MISHNAH_NAMED_CUE_RE.search(named):
+        return None
+    before = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', content[max(0, start - 40):start]))
+    if _MISHNAH_CUE_RE.search(' '.join(before.split()[-4:])):
+        return None
+    letters = re.sub(r"[^א-ת]", "", match['daf'])
+    if not _is_canonical_numeral(letters):
+        return False
+    after = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', content[end:end + 12]))
+    if letters in ('מ', 'ה') and (match['word'] or re.match(r"\s*[א-ת]{1,2}['\"]", after)):
+        return None  # "ד' מ' א'": perek 4, mishnah (halakha) 1
+    if match['amud'] is None and re.match(r"\s*(?:[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}')(?![א-ת])", after):
+        return None  # the address continues past the span: not one daf
+    tractate = title[len('Mishnah '):]
+    try:
+        bavli = ref_factory(tractate)
+    except Exception as error:
+        if isinstance(error, (ValueError, IndexError, KeyError, AttributeError, TypeError)) or _is_catalog_miss(error):
+            return None
+        raise
+    if not _bavli_tractate_itself(getattr(bavli, 'index', None)):
+        return None
+    tractate = bavli.index.title  # "Mishnah Ta'anit" is the Bavli's "Taanit"
+    daf = _numeral(letters)
+    side = (_PUNCT_SIDE[match['amud'].strip()] if match['amud'] and match['amud'].strip() in _PUNCT_SIDE
+            else match['comma'] or match['ayin'] or match['word'])
+    target = None
+    if side:
+        target = _amud_ref(tractate, daf, side, ref_factory)
+    else:
+        try:
+            target = ref_factory(f"{tractate} {daf}")
+        except Exception as error:
+            if not (isinstance(error, (ValueError, IndexError, KeyError, AttributeError, TypeError))
+                    or _is_catalog_miss(error) or _is_input_error(error)):
+                raise
+    if target is not None and getattr(target.index, 'title', None) == tractate and target_has_text(target):
+        return target
+    first = _first_bavli_daf(tractate, ref_factory)
+    return None if first is not None and daf < first else False
 
 
 def sa_comment_opening_note(content, spans, source_ref, ref_factory):
