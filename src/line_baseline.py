@@ -103,23 +103,43 @@ _HEADING_TAG_RE = re.compile(r"<[^>]*>")
 _HEADING_NIQQUD_RE = re.compile(r"[\u0591-\u05c7]")
 
 
+# A plain line "תלמוד ירושלמי:" opens that work's section in an anthology whose other
+# sections of the same work have a tagged heading (אספקלריה). Only these works' names.
+_PLAIN_SECTION_WORKS = frozenset({"תלמוד ירושלמי", "ירושלמי", "תלמוד בבלי", "משנה תורה", "תוספתא"})
+
+
+def _heading_text(text: str) -> str:
+    return (_HEADING_NIQQUD_RE.sub("", _HEADING_TAG_RE.sub("", text))
+            .replace("\u05f3", "'").replace("\u05f4", '"').strip())
+
+
 def recurring_heading_labels(lines) -> dict:
     """{line index: heading} for each line whose nearest heading above recurs three times or more in the book.
 
     A heading anywhere in the book can make or unmake every label, so the planner
     folds each line's label into its fingerprint: the line is then re-resolved
     whenever its label changes, as a clean run of the whole book would see it.
+    A plain "<work>:" line (one of _PLAIN_SECTION_WORKS) is a heading too, when that
+    work's tagged heading recurs in the book.
     """
+    lines = list(lines)
     counts = Counter()
+    for _line_index, content, _context_ref in lines:
+        match = _HEADING_TEXT_RE.fullmatch(content or "")
+        if match:
+            counts[_heading_text(match.group(2))] += 1
     under = {}
     heading = None
     for line_index, content, _context_ref in lines:
         match = _HEADING_TEXT_RE.fullmatch(content or "")
         if match:
-            heading = (_HEADING_NIQQUD_RE.sub("", _HEADING_TAG_RE.sub("", match.group(2)))
-                       .replace("\u05f3", "'").replace("\u05f4", '"').strip())
-            counts[heading] += 1
-        elif heading:
+            heading = _heading_text(match.group(2))
+            continue
+        plain = _heading_text(content or "") if len(content or "") < 40 else ""
+        if plain.endswith(":") and plain[:-1].strip() in _PLAIN_SECTION_WORKS and counts[plain[:-1].strip()] >= 3:
+            heading = plain[:-1].strip()
+            continue
+        if heading:
             under[line_index] = heading
     return {line_index: heading for line_index, heading in under.items() if counts[heading] >= 3}
 

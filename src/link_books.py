@@ -2665,7 +2665,8 @@ def process_batch(
                 # reset the "שם" antecedent.
                 failed = getattr(rr, "resolution_failed", False)
                 text_rebuilt = getattr(rr, "text_rebuilt", False)
-                relative = has_raw_part_type(rr, "RELATIVE") and not avodah_zarah_misread_relative(rr, content)
+                relative = has_raw_part_type(rr, "RELATIVE") and not avodah_zarah_misread_relative(
+                    rr, content, heading_labels.get(line_index) if heading_labels else None)
                 ref = None if failed else _pick_ref(rr, last_ref)
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
@@ -3185,6 +3186,9 @@ def process_batch(
                         target_ref = onkelos.normal()
                 if display_ref is not None:
                     target_ref = display_ref.normal()  # the verse stays the "שם" antecedent
+                if heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
+                                            context_ref_factory, _bracket_lead(content, start)):
+                    continue  # "(ברכות לג א)" under "תלמוד ירושלמי" is the Yerushalmi's Vilna daf
                 if (target_ref == ref.normal()
                         and rr.raw_entity.raw_ref_parts
                         and all(part.type.name == 'NAMED' for part in rr.raw_entity.raw_ref_parts)
@@ -3263,7 +3267,9 @@ def process_batch(
             if has_non_bmp:
                 start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
                 end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
-            if not any(r.line_index == line_index and r.start < end and start < r.end for r in records):
+            if not any(r.line_index == line_index and r.start < end and start < r.end for r in records) and (
+                    not heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
+                                                 context_ref_factory, _bracket_lead(content, start))):
                 records.append(LinkRecord(
                     book_key=bk, line_index=line_index, start=start, end=end, target_ref=ref.normal(),
                     source_hash=src_hash, context_ref=None, relative_direction=None,
@@ -3277,6 +3283,9 @@ def process_batch(
                 start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
                 end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
             if any(record.start < end and start < record.end for record in records[line_first_record:]):
+                continue
+            if heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
+                                        context_ref_factory, _bracket_lead(content, start)):
                 continue
             records.append(LinkRecord(
                 book_key=bk, line_index=line_index, start=start, end=end,
@@ -4039,16 +4048,68 @@ def has_raw_part_type(rr, type_name: str) -> bool:
     return any(getattr(getattr(part, "type", None), "name", None) == type_name for part in parts)
 
 
+# An anthology's section headed by one of these works ("<h4>תלמוד ירושלמי</h4>" in
+# אספקלריה) cites it by its own numbering: "(ברכות לג א)" is the Yerushalmi's Vilna daf,
+# "(שבת ה כא)" Hilkhot Shabbat 5:21, "(כלאים פרק ה)" the Tosefta's chapter. A Talmud or
+# Mishnah reading of them is another work; nothing maps those numbers back safely.
+_HEADING_WORKS = {"תלמוד ירושלמי": "Jerusalem Talmud ", "ירושלמי": "Jerusalem Talmud ",
+                  "משנה תורה": "Mishneh Torah, ", 'רמב"ם': "Mishneh Torah, ", "תוספתא": "Tosefta "}
+
+
+def heading_work_contradicts(label, ref, ref_factory=None, lead="") -> bool:
+    """Whether a Talmud/Mishnah/Tosefta target contradicts the work its section heading names.
+
+    A tractate the heading's work does not have ("(נגעים יב ה)" under "תלמוד ירושלמי")
+    is that tractate's own Mishnah, and a cross-reference ("ראה גם ר' יוסי שבת קיח ב")
+    may point anywhere: both keep their link. ``lead`` is the bracket's text before
+    the citation.
+    """
+    prefix = _HEADING_WORKS.get((label or "").strip())
+    index = getattr(ref, "index", None)
+    if prefix is None or index is None:
+        return False
+    title = getattr(index, "title", "") or ""
+    if title.startswith(prefix) or _top_category(index) not in ("Talmud", "Mishnah", "Tosefta"):
+        return False
+    if re.search(r"(?:^|[\s,(\[])ו?(?:ראה|עיין|עי'|ע')(?:\s|$)", _plain_quotes(lead)):
+        return False
+    if prefix != "Mishneh Torah, " and ref_factory is not None:
+        tractate = re.sub(r"^(?:Mishnah |Tosefta )", "", title)
+        try:
+            ref_factory(prefix + tractate)
+        except Exception as error:
+            if isinstance(error, (ValueError, IndexError, KeyError, AttributeError, TypeError)) or _is_catalog_miss(error):
+                return False  # the heading's work has no such tractate
+            raise
+    return True
+
+
+def _bracket_lead(content: str, start: int) -> str:
+    """The text a citation's bracket holds before it ("" outside brackets)."""
+    opening = max(content.rfind("(", 0, start), content.rfind("[", 0, start))
+    closing = max(content.rfind(")", 0, start), content.rfind("]", 0, start))
+    return content[opening + 1:start] if opening > closing else ""
+
+
 # "ע"ז" abbreviates Avodah Zarah, but the NER's part tagger can type it RELATIVE
 # (as if it were "על זה"): "ואמרו ז"ל (ע"ז כד.)".
 _AVODAH_ZARAH_RELATIVE_RE = re.compile(r'[בד]?ע"ז')
 _AVODAH_ZARAH_TITLES = frozenset({"Avodah Zarah", "Mishnah Avodah Zarah"})
+# "(ע"ז ה ג)" is the Mishnah only after a Mishnah word; otherwise Rambam, Rosh or Yerushalmi
+# use the same chapter-and-halakha shape.
+_AZ_MISHNAH_OPENER_RE = re.compile(r'(?:^|\s)(?:[ודכ]{0,3}תנן|ו?ב?משנה|[ודכב]{0,3}מתני\'?|[ודכ]{0,2}מתניתין|ו?שנינו)(?=\s|$)')
 # A citation, not "על זה ב' דברים": a "דף" word or an amud mark ("כד.", "י"ג ע"א", "יח, ב", "יב א").
 _AZ_DAF_FORM_RE = re.compile(r'^דף\s|(?<!\')[.:]$|\sע"[אב]$|[\s,][אב]\'?$')
 _AZ_LOOK_WORD = r'(?:ו?(?:עיין|עי\'|ע\'|ראה)|כמ"ש|כדאיתא)'
 # "ואו"ש (ע"ז ח)", "(הל' ע"ז ח)": Hilkhot Avodah Zarah of Mishneh Torah or a code, not the tractate.
 _AZ_CODE_WORDS = frozenset({"הל'", "הלכות", "הלכה", 'או"ש', 'כ"מ', 'כס"מ', 'מ"מ', 'לח"מ', 'מל"מ', 'ראב"ד',
-                            "השגות", 'רמב"ם', "טור", 'ב"י', 'שו"ע', 'ש"ע', 'יו"ד', 'סמ"ג'})
+                            "השגות", 'רמב"ם', "טור", 'ב"י', 'שו"ע', 'ש"ע', 'יו"ד', 'סמ"ג',
+                            "ירושלמי", "ירוש'", "ירו'", "תוספתא", 'רא"ש', 'אשר"י', 'גרי"ז', 'פר"ח', 'תוי"ט'})
+# Words that introduce a source: "ועי' ע"ז מ"ד ע"ב", "וכדאמרו ע"ז י' ב'".
+_AZ_SOURCE_WORDS = frozenset({"עי'", "עיין", "ע'", "ראה", "איתא", "אי'", "מבואר", "אמר", "אמרו", "אמרינן", "אמרי'",
+                              "כזה", 'מ"ש', "תניא", "גרסינן"})
+# A heading over the line that names another work: "(ע"ז יח ב)" under "תלמוד ירושלמי" is its Vilna daf.
+_AZ_OTHER_WORK_LABEL_RE = re.compile(r'ירושלמי|משנה תורה|רמב"ם|תוספתא')
 
 
 def _az_plain(text: str) -> str:
@@ -4056,7 +4117,7 @@ def _az_plain(text: str) -> str:
         "\u201d", '"').replace("\u201c", '"').split())
 
 
-def avodah_zarah_misread_relative(rr, content: str) -> bool:
+def avodah_zarah_misread_relative(rr, content: str, label=None) -> bool:
     """"(ע"ז כד.)": the NER typed the tractate's abbreviation RELATIVE.
 
     The resolver still read Avodah Zarah, so the citation is named, not relative.
@@ -4064,9 +4125,13 @@ def avodah_zarah_misread_relative(rr, content: str) -> bool:
     be the tractate (or its Mishnah), and the printed number must be its daf (or
     chapter). "ד' ע"ב" may be daf 72 as well as 4b, so it stays unread. The words
     must be a citation's: inside brackets ("(ע"ז יח)", "(עי' ע"ז יח)"), or with
-    a "דף" word or an amud mark. After a code or a Mishneh Torah commentary
-    ("ואו"ש (ע"ז ח)", "הל' ע"ז") it is Hilkhot Avodah Zarah, not the tractate.
+    a "דף" word or an amud mark. After a code, a Mishneh Torah commentary or another
+    work ("ואו"ש (ע"ז ח)", "הל' ע"ז", "והכסף משנה [ע"ז ג ו]"), or under a heading
+    ``label`` of the Yerushalmi, Mishneh Torah or Tosefta, it is not the tractate. A
+    Mishnah candidate needs a Mishnah word before it ("כדתנן (ע"ז ב ג)").
     """
+    if label and _AZ_OTHER_WORK_LABEL_RE.search(label):
+        return False
     if getattr(rr, "resolution_failed", False) or getattr(rr, "text_rebuilt", False):
         return False
     parts = _fp_parts(rr)
@@ -4079,6 +4144,14 @@ def avodah_zarah_misread_relative(rr, content: str) -> bool:
                              for ref in candidates):
         return False
     start, end = rr.raw_entity.span.range
+    before = _az_plain(content[max(0, start - 40):start])
+    words = [word.strip(".,:;") for word in before.replace("(", " ").replace("[", " ").split()[-3:]]
+    if (any(form in _AZ_CODE_WORDS for word in words for form in _fp_prefixless(word))
+            or re.search(r'(?:^|\s)ו?ה?כסף משנה$', " ".join(words))):
+        return False
+    if any(ref.index.title != "Avodah Zarah" for ref in candidates) and not _AZ_MISHNAH_OPENER_RE.search(
+            " ".join(re.split(r'[.:;]', before)[-1].split()[-6:])):
+        return False
     address = _az_plain(" ".join(text for _, text in parts[1:]))
     tokens = [token for token in (token.strip(".:,") for token in address.split()) if token]
     if tokens and tokens[0] == "דף":
@@ -4097,14 +4170,14 @@ def avodah_zarah_misread_relative(rr, content: str) -> bool:
             return False
     # An amud mark printed right after the span: "ע"ז כד." (not the full stop after "ב'").
     attached = re.match(r'[.:]', content[end:end + 1]) and not address.endswith("'")
-    before = _az_plain(content[max(0, start - 40):start])
-    if any(form in _AZ_CODE_WORDS for word in before.replace("(", " ").replace("[", " ").split()[-3:]
-           for form in _fp_prefixless(word.strip(".,:;"))):
-        return False
+    opened = re.search(rf'[(\[]\s*(?:{_AZ_LOOK_WORD}\s*)?$', before)
     if _AZ_DAF_FORM_RE.search(address) or attached:
-        return True
+        # Outside brackets "ותירץ ע"ז כ"ה ע"א" may still be "על זה": a "דף" word, a word
+        # that introduces a source, or the start of a clause must precede it.
+        return bool(opened or address.startswith("דף ") or not before or before[-1] in ".:;,)]"
+                    or any(form in _AZ_SOURCE_WORDS for form in _fp_prefixless(before.split()[-1])))
     after = _az_plain(content[end:end + 12])
-    return bool(re.search(rf'[(\[]\s*(?:{_AZ_LOOK_WORD}\s*)?$', before)) and after[:1] in (")", "]")
+    return bool(opened) and after[:1] in (")", "]")
 
 
 # RELATIVE parts that point nowhere: "ע"פ"/"עפ"י" (according to), "ע"ע" (see further),
