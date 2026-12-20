@@ -488,6 +488,30 @@ class PortionIbidBatchTest(unittest.TestCase):
             with self.subTest(lemma=lemma):
                 self.assertEqual([(r.line_index, r.target_ref) for r in records], expected)
 
+    def test_a_named_citation_after_a_lemma_is_not_its_ibid(self):
+        # ילקוט מעם לועז - שמות 99, נתיבות המשפט קעו נה: a line-opening lemma ("וירא ה' כי
+        # סר", "נשא ונתן") dropped lines before does not make "בפרשת לך לך", "ברא' מו",
+        # "(סמ"ע)" or a printed "(ג, ז)" an ibid that must reach the lemma's verse.
+        from unittest import mock
+        from test_recovery_evidence import Verse, VERSES, citation
+        for span, parts in (("בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")]),
+                            ("מח ח", [("NUMBERED", "מח"), ("NUMBERED", "ח")])):
+            lines = ["וירא ה' כי שנואה - ועוד בזה", f"ועוד כמו שראינו ({span})", "ועוד בזה (שם שם יג)"]
+            docs = [types.SimpleNamespace(resolved_refs=[citation(lines[0], "וירא", [("NAMED", "וירא")], refs=[
+                        self.portion("Genesis", (18, 1), (22, 24), "Genesis 18:1-22:24")])]),
+                    types.SimpleNamespace(resolved_refs=[citation(lines[1], span, parts, refs=[Verse("Genesis 48:8")])]),
+                    types.SimpleNamespace(resolved_refs=[citation(lines[2], "שם שם יג", [
+                        ("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יג")], refs=[Verse("Genesis 48:13")])])]
+            linker = types.SimpleNamespace(bulk_link=lambda *_a, docs=docs, **_k: docs)
+            with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False), \
+                    mock.patch.object(link_books, "_bp_portion_text",
+                                      lambda n: link_books.bare_portion_words(VERSES.get(n, ""))):
+                records, _ = link_books.process_batch(
+                    linker, link_books.BookKey("Sefaria", "ספר"), [(i, line, None) for i, line in enumerate(lines)],
+                    lambda _: None, context_ref_factory=Verse)
+            with self.subTest(span=span):
+                self.assertEqual([(r.line_index, r.target_ref) for r in records],
+                                 [(1, "Genesis 48:8"), (2, "Genesis 48:13")])
 
 class RestoredHistoryStopsAtUnplacedAddressTest(unittest.TestCase):
     def test_unplaced_daf_after_a_restore_ends_the_chain(self):

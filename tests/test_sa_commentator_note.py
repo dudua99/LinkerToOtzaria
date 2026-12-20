@@ -30,7 +30,8 @@ class NoteRef:
         if title not in KNOWN_TITLES:
             raise ValueError(normal)
         self.value = normal
-        self.index = NS(title=title)
+        # Sefaria's Peri Megadim is one index per section; Mishbezot Zahav is its node.
+        self.index = NS(title=title.split(', ')[0] if title.startswith('Peri Megadim on ') else title)
         self.sections = self.toSections = [int(siman), int(note)]
 
     def normal(self):
@@ -211,14 +212,21 @@ class QaFollowUpTest(unittest.TestCase):
     def test_two_letter_notes_with_a_hundred_twin_need_the_quotation(self):
         text = "וכמ\"ש בש\"ך סקי\"ג דלוה עני בשעת מכירה"
         anchor = "בש\"ך סקי\"ג"
-        proving = set()
+        proving, holding = set(), set()
         with mock.patch.object(lb, 'quote_evidence', lambda tokens, ref, **_: NS(
-                proves=ref.normal() in proving, score=3 if ref.normal() in proving else 0)), \
-                mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: ref.normal() in proving):
-            self.assertIs(find(text, anchor), False)  # 13 or 113: nothing chooses
+                proves=ref.normal() in proving, score=3 if ref.normal() in proving | holding else 0)), \
+                mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: ref.normal() in proving | holding):
+            # 13 or 113 and nothing chooses: the printed 13 stands ("עש"ך סקי"ב" in Netivot on 46).
+            self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:13')
             proving.add(f'{SK_YD} 371:113')
             self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:113')
             proving.clear()
+            # The words hold a run of 113 and none of 13, short of proving it: nothing is linked.
+            holding.add(f'{SK_YD} 371:113')
+            self.assertIs(find(text, anchor), False)
+            holding.add(f'{SK_YD} 371:13')
+            self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:13')
+            holding.clear()
             # No note 114 in the siman: "סקי"ד" is 14.
             self.assertEqual(find("וכמ\"ש בש\"ך סקי\"ד דלוה", "בש\"ך סקי\"ד")[0].normal(), f'{SK_YD} 371:14')
             # A single letter stays as printed: "סק"ג" is 3.
@@ -229,6 +237,58 @@ class QaFollowUpTest(unittest.TestCase):
         code.value, code.index = "Shulchan Arukh, Choshen Mishpat 25:106", NS(title="Shulchan Arukh, Choshen Mishpat")
         code.sections = code.toSections = [25, 106]
         self.assertIsNone(lb.hundred_note_misread(code, 'בחו"מ סי\' כ"ה סק"ו', NoteRef))
+
+    def test_a_commentator_named_earlier_in_the_sentence(self):
+        # "גם השערי תשובה (...) הביא ... והדר תבריה לגזיזיה (בסימן תקפ"ב (סק"ה)": the
+        # resolver's commentator, from context, is the sentence's subject.
+        wrong = NoteRef(f'{SK_YD} 66:6')
+        wrong.value, wrong.sections, wrong.toSections = f'{SK_YD} 66:106', [66, 106], [66, 106]
+        anchor = 'בסימן ס"ו (סק"ו'
+        lead = 'גם הש"ך (סוף סימן רס"ח [סקי"ג]) הביא להלכה דברי החיד"א, והדר תבריה לגזיזיה ('
+        self.assertIs(lb.hundred_note_misread(wrong, anchor, NoteRef, None, lead[-40:]), False)
+        sentence = lb._sentence_before(lead + anchor, len(lead))
+        self.assertEqual(lb.hundred_note_misread(wrong, anchor, NoteRef, None, lead[-40:], sentence=sentence).normal(),
+                         f'{SK_YD} 66:6')
+        # Another commentator or writing named after it, or a sentence's end, keeps it dropped.
+        for other in ('גם הש"ך הביא דברי הט"ז להלכה ולמעשה, והדר תבריה לגזיזיה (',
+                      'גם הש"ך הביא דברי הב"י להלכה ולמעשה, והדר תבריה לגזיזיה (',
+                      'גם הש"ך הביא כך. ועוד יש לעיין בזה מאד מאד בכל מקום (', ):
+            self.assertNotIn('ש"ך', other[-40:])
+            sentence = lb._sentence_before(other + anchor, len(other))
+            with self.subTest(other=other):
+                self.assertIs(lb.hundred_note_misread(wrong, anchor, NoteRef, None, other[-40:], sentence=sentence),
+                              False)
+
+    def test_a_commentarys_own_note_and_the_peri_megadim(self):
+        ST = "Sha'arei Teshuvah on Shulchan Arukh, Orach Chayim"
+        MZ_YD, MZ_OC = "Peri Megadim on Yoreh De'ah, Mishbezot Zahav", "Peri Megadim on Orach Chayim, Mishbezot Zahav"
+        added = {ST, MZ_YD, MZ_OC}
+        notes = {f'{ST} 8:7', f'{MZ_YD} 43:9', f'{MZ_YD} 108:8'}
+        KNOWN_TITLES.update(added)
+        EXISTING.update(notes)
+        self.addCleanup(KNOWN_TITLES.difference_update, added)
+        self.addCleanup(EXISTING.difference_update, notes)
+
+        def misread(normal, note):
+            ref = NoteRef(normal)
+            ref.value = normal.rsplit(':', 1)[0] + f':{note}'
+            ref.sections = ref.toSections = [ref.sections[0], note]
+            return ref
+        # "לקמן סק"ז" in Sha'arei Teshuvah on 8: the resolver's own note of the source needs no name.
+        own = source(ST, ("Shulchan Arukh, Orach Chayim",), 8)
+        self.assertEqual(lb.hundred_note_misread(misread(f'{ST} 8:7', 107), 'לקמן סק"ז', NoteRef, own).normal(),
+                         f'{ST} 8:7')
+        # Another source's unnamed note stays dropped (a self-reference linked to another work).
+        self.assertIs(lb.hundred_note_misread(misread(f'{ST} 8:7', 107), 'לקמן סק"ז', NoteRef, source(siman=8)),
+                      False)
+        # The Peri Megadim: named, its section the resolver's when the source rivals it not.
+        self.assertEqual(lb.hundred_note_misread(misread(f'{MZ_YD} 43:9', 109), 'משבצות זהב סימן מ"ג סק"ט',
+                                                 NoteRef).normal(), f'{MZ_YD} 43:9')
+        rae_oc = source("Gilyon Maharsha on Shulchan Arukh, Orach Chayim", ("Shulchan Arukh, Orach Chayim",), 263)
+        self.assertIs(lb.hundred_note_misread(misread(f'{MZ_YD} 108:8', 108), 'משבצות זהב סי\' ק"ח סק"ח',
+                                              NoteRef, rae_oc), False)
+        self.assertEqual(lb.hundred_note_misread(misread(f'{MZ_YD} 108:8', 108), 'משבצות זהב יו"ד סי\' ק"ח סק"ח',
+                                                 NoteRef, rae_oc).normal(), f'{MZ_YD} 108:8')
 
     def test_a_note_misread_as_one_hundred_more(self):
         wrong = NoteRef(f'{SK_YD} 66:6')
@@ -244,19 +304,45 @@ class QaFollowUpTest(unittest.TestCase):
         # Without a printed siman, only the source commentary's own siman places it.
         self.assertIs(lb.hundred_note_misread(wrong, 'עש"ך סק"ו', NoteRef, source(siman=67)), False)
         self.assertEqual(lb.hundred_note_misread(wrong, 'עש"ך סק"ו', NoteRef, source(siman=66)).normal(), f'{SK_YD} 66:6')
-        # Only a named se'if-katan commentator, its section printed or the source's own.
-        self.assertIs(lb.hundred_note_misread(wrong, 'בש"ך סי\' ס"ו סק"ו', NoteRef), False)
+        # Only a named se'if-katan commentator: its section printed, the source's own, or
+        # else the resolver's, unless the source comments on another section it covers.
+        self.assertEqual(lb.hundred_note_misread(wrong, 'בש"ך סי\' ס"ו סק"ו', NoteRef).normal(), f'{SK_YD} 66:6')
         self.assertIs(lb.hundred_note_misread(wrong, 'סי\' ס"ו סק"ו', NoteRef, source(siman=66),
                                               'ועיין מה שכתבתי '), False)
         self.assertIs(lb.hundred_note_misread(wrong, 'בש"ך ובדרכי משה יו"ד סי\' ס"ו סק"ו', NoteRef), False)
         # Its section spelled out, or printed before the commentator, counts.
         self.assertEqual(lb.hundred_note_misread(wrong, 'בש"ך ליורה דעה סי\' ס"ו סק"ו', NoteRef).normal(), f'{SK_YD} 66:6')
         self.assertEqual(lb.hundred_note_misread(wrong, 'ביו"ד סי\' ס"ו בש"ך סק"ו', NoteRef).normal(), f'{SK_YD} 66:6')
+        sma = source("Me'irat Einayim on Shulchan Arukh, Choshen Mishpat", ("Shulchan Arukh, Choshen Mishpat",), 25)
+        self.assertEqual(lb.hundred_note_misread(wrong, 'ביו"ד סי\' ס"ו בש"ך סק"ו', NoteRef, sma).normal(),
+                         f'{SK_YD} 66:6')
         for title in ("Beit Yosef, Choshen Mishpat", "Tur, Yoreh De'ah", "Teshuvot HaRivash"):
             other = NoteRef(f'{SK_YD} 66:6')
             other.value, other.index = f'{title} 66:106', NS(title=title)
             other.sections = other.toSections = [66, 106]
             self.assertIs(lb.hundred_note_misread(other, 'ב"י חו"מ סי\' ס"ו סק"ו', NoteRef), False, title)
+
+
+    def test_an_unprinted_section_is_the_resolvers_unless_the_source_rivals_it(self):
+        # "הש"ך סי' שי"ג סק"ב" in a responsum, "בש"ך סק"ב" after "מיו"ד סימן שפ"ח ס"ב וסימן ת"ב"
+        # in the Mishnah Berurah (QA of removed links, cards 27 and 55).
+        wrong = NoteRef(f'{SK_YD} 66:6')
+        wrong.value, wrong.sections, wrong.toSections = f'{SK_YD} 66:106', [66, 106], [66, 106]
+        responsum = NS(index=NS(title="Divrei Yissachar", base_text_titles=[]), index_node=None, sections=[3])
+        mishnah_berurah = source("Mishnah Berurah", ("Shulchan Arukh, Orach Chayim",), 38)
+        sma = source("Me'irat Einayim on Shulchan Arukh, Choshen Mishpat", ("Shulchan Arukh, Choshen Mishpat",), 25)
+        for src in (None, responsum, mishnah_berurah):  # no Shakh on Orach Chayim: no rival reading
+            self.assertEqual(lb.hundred_note_misread(wrong, 'הש"ך סי\' ס"ו סק"ו', NoteRef, src).normal(),
+                             f'{SK_YD} 66:6', src)
+        # The Shakh on Choshen Mishpat, the source's own section, is as good a reading.
+        self.assertIs(lb.hundred_note_misread(wrong, 'הש"ך סי\' ס"ו סק"ו', NoteRef, sma), False)
+        # The section printed just before the siman, with a "מ" prefix, settles it.
+        self.assertEqual(lb.hundred_note_misread(wrong, 'וסימן ס"ו בש"ך סק"ו', NoteRef, sma,
+                                                 'כדמוכח מיו"ד סימן שפ"ח ס"ב ').normal(), f'{SK_YD} 66:6')
+        # The other guards stand: the writer's own words, another writing, "שם".
+        self.assertIs(lb.hundred_note_misread(wrong, 'סי\' ס"ו סק"ו', NoteRef, None, 'ועיין מה שכתבתי '), False)
+        self.assertIs(lb.hundred_note_misread(wrong, 'בש"ך ובב"י סי\' ס"ו סק"ו', NoteRef), False)
+        self.assertIs(lb.hundred_note_misread(wrong, 'הש"ך שם סק"ו', NoteRef), False)
 
 
 class QuotedNeighbourTest(unittest.TestCase):

@@ -96,8 +96,10 @@ class FoldedDafAddressTest(unittest.TestCase):
         self.linker = NS(_ref_resolver=NS(get_ref_part_title_trie=lambda: NS(
             get_continuations=lambda *_a, **_k: (None, None))))
 
-    def records(self, text, anchor, parts, refs, source='דבר אליהו', context=None):
+    def records(self, text, anchor, parts, refs, source='דבר אליהו', context=None, contextual=False):
         rr = citation(text, anchor, parts, [Ref(r) for r in refs])
+        if contextual:
+            rr.context_type = NS(name='CURRENT_BOOK')  # the resolver's reading came from context
         self.linker.bulk_link = lambda *_a, **_k: [NS(resolved_refs=[rr])]
         rows = lb.process_batch(self.linker, lb.BookKey('DictaToOtzaria', source), [(3, text, context)],
                                 self.fail, context_ref_factory=Ref)[0]
@@ -176,6 +178,49 @@ class FoldedDafAddressTest(unittest.TestCase):
             with self.subTest(anchor=anchor):
                 self.assertEqual(self.records(text, anchor, parts, [wrong]), expected)
 
+    def test_a_word_read_as_a_number_before_the_tractate(self):
+        # "כ"ז" (כל זה) folded with the printed amud into 89a: the citation is rebuilt
+        # from the tractate's name, and a following "שם" has its antecedent again.
+        text = 'וזה פשוט כ"ז בב"ב דף ע"ו א\' ועוד צידדו'
+        anchor = 'כ"ז בב"ב דף ע"ו א\''
+        parts = [('NUMBERED', 'כ"ז'), ('NAMED', 'בב"ב'), ('NUMBERED', 'דף ע"ו'), ('NUMBERED', "א'")]
+        self.assertEqual(self.records(text, anchor, parts, ['Bava Batra 89a']),
+                         [('Bava Batra 76a', 'בב"ב דף ע"ו א\'')])
+        # Two words before the name ("סי' כ"ז") are not one stray word: dropped as before.
+        text = 'עיין סי\' כ"ז בב"ב דף ע"ו א\' ועוד'
+        anchor = 'סי\' כ"ז בב"ב דף ע"ו א\''
+        parts = [('NUMBERED', 'סי\' כ"ז'), ('NAMED', 'בב"ב'), ('NUMBERED', 'דף ע"ו'), ('NUMBERED', "א'")]
+        self.assertEqual(self.records(text, anchor, parts, ['Bava Batra 89a']), [])
+
+    def test_a_chapter_named_before_the_bracket(self):
+        # "בפרק חלק (סנהדרין קב ב)" read as 90b: rebuilt from the bracket when the chapter
+        # holds the printed amud, so that "שם (קג ב)" after it keeps its antecedent.
+        class Chapter:
+            def __init__(self, first, last):
+                self.first, self.last = first, last
+
+            def contains(self, ref):
+                return self.first <= ref.sections[0] and ref.toSections[0] <= self.last
+        chelek = (Chapter(2 * 90 - 1, 2 * 113), frozenset({'פרק חלק', 'חלק'}))
+        text = 'מה שאמרו בפרק חלק (סנהדרין קב ב) מנשה שנשה יה'
+        anchor = 'בפרק חלק (סנהדרין קב ב'
+        parts = [('NAMED', 'בפרק חלק'), ('NAMED', 'סנהדרין'), ('NUMBERED', 'קב'), ('NUMBERED', 'ב')]
+        with mock.patch.object(lb, '_book_chapters', return_value=(chelek,)):
+            for contextual in (False, True):  # the resolver reached 90b through the line's context
+                self.assertEqual(self.records(text, anchor, parts, ['Sanhedrin 90b'], contextual=contextual),
+                                 [('Sanhedrin 102b', 'סנהדרין קב ב')], contextual)
+            # Without a chapter's name a context's reading is not rebuilt.
+            plain, plain_anchor = 'מה שאמרו (סנהדרין קב ב) מנשה', 'סנהדרין קב ב'
+            self.assertEqual(self.records(plain, plain_anchor, parts[1:], ['Sanhedrin 90b'], contextual=True), [])
+            # An amud outside the named chapter: the printed address contradicts it.
+            text2, anchor2 = text.replace('קב ב', 'כב ב'), anchor.replace('קב ב', 'כב ב')
+            parts2 = parts[:2] + [('NUMBERED', 'כב'), ('NUMBERED', 'ב')]
+            self.assertEqual(self.records(text2, anchor2, parts2, ['Sanhedrin 90b']), [])
+            # Another word between the chapter and the bracket: dropped as before.
+            text3 = 'מה שאמרו בפרק חלק עיין (סנהדרין קב ב) מנשה'
+            anchor3 = 'בפרק חלק עיין (סנהדרין קב ב'
+            self.assertEqual(self.records(text3, anchor3, parts, ['Sanhedrin 90b']), [])
+
     def test_an_unsplittable_fold_is_dropped(self):
         for text, anchor, parts, wrong in (
             ('נזיר (י\', לז ב) פסחים', 'נזיר (י\', לז ב', [('NAMED', 'נזיר'), ('NUMBERED', "י'"),
@@ -187,6 +232,11 @@ class FoldedDafAddressTest(unittest.TestCase):
             ('תוס\' זבחים (י"א א\', י"ג ב\') כתבו', 'תוס\' זבחים (י"א א\', י"ג ב\'',
              [('NAMED', "תוס'"), ('NAMED', 'זבחים'), ('NUMBERED', 'י"א א\''), ('NUMBERED', 'י"ג ב\'')],
              'Zevachim 17b'),
+            # A bracket opened inside the list is a note on it (the Rif's page), not a member.
+            ('ובבעל המאור בבבא קמא לו ב [דף יח א מדפי הרי"ף] ועוד', 'בבבא קמא לו ב [דף יח א',
+             [('NAMED', 'בבבא קמא'), ('NUMBERED', 'לו ב'), ('NUMBERED', 'דף יח א')], 'Bava Kamma 35b'),
+            ('ובבבא קמא לו ב (יח א) ועוד', 'בבבא קמא לו ב (יח א',
+             [('NAMED', 'בבבא קמא'), ('NUMBERED', 'לו ב'), ('NUMBERED', 'יח א')], 'Bava Kamma 35b'),
             # "ד' ב'" may be daf 4b or "דף ב'".
             ('ר"ה (ד\' ב\', י"ד א\') ברכות', 'ר"ה (ד\' ב\', י"ד א\'',
              [('NAMED', 'ר"ה'), ('NUMBERED', "ד' ב'"), ('NUMBERED', 'י"ד א\'')], 'Rosh Hashanah 8b'),

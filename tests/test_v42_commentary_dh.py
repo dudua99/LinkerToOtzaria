@@ -276,6 +276,25 @@ class CommentaryDhTest(unittest.TestCase):
                              [('Tosafot on Niddah 18b', address),
                               ('Tosafot on Niddah 18a:2:1', 'בתוס\' ד"ה שליא בבית')], prefix)
 
+    def test_an_emitted_commentary_amud_is_narrowed_by_its_own_dh(self):
+        # "להדיא ברש"י בבא מציעא (ק"ב, א) ד"ה קרי כאן": the failed citation was read
+        # without "להדיא" as Rashi's amud; its DH right after the address narrows that link.
+        anchor = 'להדיא ברש"י נדה (דף י"ח ע"א'
+        parts = [('RELATIVE', 'להדיא'), ('NAMED', 'ברש"י'), ('NAMED', 'נדה'), ('NUMBERED', 'דף י"ח ע"א')]
+        address = 'ברש"י נדה (דף י"ח ע"א'
+        for prefix in ('', '𝔸𝔸𝔸 '):
+            text = prefix + 'וכן הוא להדיא ברש"י נדה (דף י"ח ע"א) ד"ה הבית טמא, וז"ל'
+            self.assertEqual(self.utf16_rows(text, anchor, parts, 'Rashi on Niddah 18a', address),
+                             [('Rashi on Niddah 18a:1:1', address + ') ד"ה הבית טמא')], prefix)
+            # The Gemara's amud is not narrowed into Rashi; another amud of Rashi is not either.
+            for emitted in ('Niddah 18a', 'Rashi on Niddah 18b'):
+                rows = self.utf16_rows(text, anchor, parts, emitted, address)
+                self.assertEqual(rows[0], (emitted, address), (prefix, emitted))
+        # Words between the address and the DH: a separate citation's, not narrowed.
+        text = 'וכן הוא להדיא ברש"י נדה (דף י"ח ע"א) ועיין עוד ד"ה הבית טמא'
+        rows = self.utf16_rows(text, anchor, parts, 'Rashi on Niddah 18a', address)
+        self.assertEqual(rows[0], ('Rashi on Niddah 18a', address))
+
     def test_a_resolved_citation_is_never_changed(self):
         text = 'ועיין תוס\' נדה דף י"ח ע"א ד"ה שליא'
         anchor = text[len('ועיין '):]

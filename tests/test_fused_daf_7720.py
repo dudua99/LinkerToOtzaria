@@ -225,6 +225,11 @@ class FusedDafTest(unittest.TestCase):
                          [('בגיטין דל"א ע"א', 'Gittin 31a')])
         self.assertEqual(self.sites('מלשון הגמ\' ברכות דט"ז אלא'), [('ברכות דט"ז', 'Berakhot 16')])
         self.assertEqual(self.sites('בש"ס פסחים דמ"ד האספו'), [])
+        # ... unless a quotation verb introduces the place word (שו"ת משנה הלכות ד 2636).
+        self.assertEqual(self.sites('טהור כמבואר בש"ס שבת דל"ד מה דינו'), [('שבת דל"ד', 'Shabbat 34')])
+        self.assertEqual(self.sites('ועיין בש"ס פסחים דמ"ד האספו'), [('פסחים דמ"ד', 'Pesachim 44')])
+        # "ל"ד" is "לא דמי" only before what it compares (below): here it is the daf.
+        self.assertEqual(self.sites('טהור, בש"ס שבת דל"ד מה דינו'), [('שבת דל"ד', 'Shabbat 34')])
         # D4: a writer just before a bracket opened by a chapter.
         for text in ('כמ"ש בירושלמי [פ"ג דסוטה די"ט א\']', 'וכ"כ בר"ן (פ"ב דכתובות דכ"ו)',
                      'והרא"ש (פ"ק דחולין די"ד)', 'בחידושי הרשב"א (רפ"ג דברכות דכ"א ע"א)'):
@@ -235,6 +240,14 @@ class FusedDafTest(unittest.TestCase):
         # "דל"ד" = דלא דמי after a weak lead; "ס"ד" = סלקא דעתך repeated in the line.
         self.assertEqual(self.sites('שפיר י"ל דאין גוזרין כלל גם בשבת דל"ד למוקצה דרגיל'), [])
         self.assertEqual(self.sites('גם בשבת דל"ד ע"ב למוקצה'), [('בשבת דל"ד ע"ב', 'Shabbat 34b')])
+        self.assertEqual(self.sites('ואין זה דומה לשבת דל"ד כלל'), [])
+        # v44 QA 3: daf 34 after a tractate, unless "לא דמי" compares (whole-library diff: 9 of 10 were dafim).
+        for text, anchor, ref in (('וע"ז הקשו מסוגיא דפסחים דל"ד וכמש"כ', 'דפסחים דל"ד', 'Pesachim 34'),
+                                  ('א"כ בנדר דקיי"ל בכתובות דל"ד דיש מעילה', 'בכתובות דל"ד', 'Ketubot 34'),
+                                  ('שכיחי כמ"ש כמציעא דל"ד ובתוס\' שם', 'כמציעא דל"ד', 'Bava Metzia 34'),
+                                  ('וא"כ תקשה עליו הגמ\' דיבמות דל"ד דמוכח שם', 'דיבמות דל"ד', 'Yevamot 34')):
+            with self.subTest(text=text):
+                self.assertEqual(self.sites(text), [(anchor, ref)])
         text = ('היאך ס"ד דחמורות על הקלות במיתה. ומה שנראה לי קשה בהא דאמרו '
                 'בזבחים דס"ד דחמורות על הקלות במיתה')
         self.assertEqual(self.sites(text.replace('בזבחים', 'בפסחים')), [])
