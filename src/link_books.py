@@ -3108,6 +3108,11 @@ def process_batch(
                     # A rejected citation is not a book/address antecedent, even
                     # when Sefaria kept it in its private resolver history.
                     continue
+                if (lemma_dropped and portion_continued is None and portion_context is not None
+                        and portion_context[2] and not lemma_ibid_agrees(rr, ref, *portion_context[1:])):
+                    # "וירא ה' - ... (שם שם ה)": the same chapter is the lemma's, not the
+                    # older citation's ("(בראשית יא ד)") the restored history continues.
+                    continue
                 history_ref = (None if local_target_ref is not None or named_work is not None else
                                antecedent if own_ibid else None if ownership_base_repaired else ref)
                 if tanakh_relative is not None:
@@ -10900,6 +10905,22 @@ def bare_lemma_words(content: str, end: int) -> tuple:
     tail = _fp_plain(content[end:end + 120])
     lemma = re.split(r"\s[-–—]|[-–—]\s|[:.,;()\[\]]", tail, maxsplit=1)[0]
     return tuple(_bp_quote_words(lemma)[:4])
+
+
+def lemma_ibid_agrees(rr, ref, word, lemma_words) -> bool:
+    """Whether a "(שם שם ה)" after a dropped lemma of several words lands on that lemma's verse.
+
+    An ibid that prints its chapter stands on its own; one that inherits the chapter
+    ("שם שם", a bare "שם") must reach the verse the lemma quotes: "וירא ה' כי שנואה
+    לאה - ... (שם שם לא)" is Genesis 29:31, the history's chapter.
+    """
+    parts = _fp_parts(rr)
+    if sum(kind == "IBID" for kind, _ in parts) == 1 and sum(kind == "NUMBERED" for kind, _ in parts) >= 2:
+        return True
+    verse = list(getattr(ref, "sections", ()) or ())
+    if len(verse) != 2 or list(getattr(ref, "toSections", ()) or ()) != verse:
+        return False
+    return _bp_run_found([word, *lemma_words], _bp_portion_text(ref.normal()), from_end=False) == 1 + len(lemma_words)
 
 
 def portion_ibid_ref(rr, portion, word, lemma_words):

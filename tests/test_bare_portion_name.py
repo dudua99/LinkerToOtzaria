@@ -458,3 +458,27 @@ class PortionIbidBatchTest(unittest.TestCase):
         # Without the heading the restored history still links it.
         lines[1] = "ועוד דברים"
         self.assertEqual(self.run_lines(lines, docs), [(0, "Genesis 48:8"), (3, "Genesis 48:8")])
+
+    def test_same_chapter_ibid_after_a_lemma_must_reach_its_verse(self):
+        # Aspaklaria 52114: "וירא ה' - ... (שם שם ה)" after a misprinted "(בראשית יא ד)".
+        from unittest import mock
+        from test_recovery_evidence import Verse, VERSES, citation
+        for lemma, expected in (("ויקח יוסף את שניהם", [(0, "Genesis 48:8"), (1, "Genesis 48:13")]),
+                                ("וירא ה' כי שנואה", [(0, "Genesis 48:8")])):
+            lines = ["וירא ישראל את בני יוסף (בראשית מח ח)", lemma + " - ועוד בזה (שם שם יג)"]
+            ibid = citation(lines[1], "שם שם יג", [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יג")],
+                            refs=[Verse("Genesis 48:13"), Verse("Genesis 1:5")])
+            docs = [types.SimpleNamespace(resolved_refs=[citation(lines[0], "בראשית מח ח", [
+                        ("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")], refs=[Verse("Genesis 48:8")])]),
+                    types.SimpleNamespace(resolved_refs=[
+                        citation(lines[1], lemma.split()[0], [("NAMED", lemma.split()[0])], refs=[
+                            self.portion("Genesis", (47, 28), (50, 26), "Genesis 47:28-50:26")]), ibid])]
+            linker = types.SimpleNamespace(bulk_link=lambda *_a, docs=docs, **_k: docs)
+            with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False), \
+                    mock.patch.object(link_books, "_bp_portion_text",
+                                      lambda n: link_books.bare_portion_words(VERSES.get(n, ""))):
+                records, _ = link_books.process_batch(
+                    linker, link_books.BookKey("Sefaria", "ספר"), [(i, line, None) for i, line in enumerate(lines)],
+                    lambda _: None, context_ref_factory=Verse)
+            with self.subTest(lemma=lemma):
+                self.assertEqual([(r.line_index, r.target_ref) for r in records], expected)
