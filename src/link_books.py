@@ -2683,6 +2683,16 @@ def process_batch(
                     # A citation this book drops is not an antecedent for the next "שם".
                     last_ref = None
                 start, end = rr.raw_entity.span.range
+                misread_dropped = False
+                if ref is not None and alias_ref is None and not text_rebuilt:
+                    # "סק"ט" read as ק"ט: note 109 instead of 9 (otzaria#7642 QA).
+                    misread = hundred_note_misread(ref, content[start:end], context_ref_factory, relative_source)
+                    if misread is False:
+                        # Only a printed commentator's note may still place it (below).
+                        ref = original_ref = None
+                        misread_dropped = True
+                    elif misread is not None:
+                        ref = original_ref = misread
                 if alias_ref is not None:
                     end = alias_address_end(rr, content, alias_ref)  # "(שמ"א ט, כ)"
                     if end > rr.raw_entity.span.range[1]:
@@ -2710,6 +2720,16 @@ def process_batch(
                     named_work = yam_shel_shelomoh_ref(content, start, end, context_ref_factory)
                     if named_work is False:
                         continue  # Yam shel Shelomoh's own address with no linkable target
+                sa_note = False
+                if named_work is None:
+                    # "(סימן שע"א בט"ז ס"ק ג')": a Taz/Shakh se'if katan (Otzaria/otzaria#7642).
+                    # Its writer and numbers are printed (or its siman is the source's own):
+                    # a "שם" in it is not Sefaria's history, which the ibid guards below check.
+                    named_work = sa_commentator_note_ref(
+                        content, start, end, relative_source, context_ref_factory, citation_starts)
+                    sa_note = named_work is not None
+                if misread_dropped and named_work is None:
+                    continue
                 if named_work is not None:
                     ref, start, end = named_work[:3]
                     relative = False
@@ -2835,7 +2855,8 @@ def process_batch(
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
                 bavli_display = None  # the Bavli chapter a Mishnah chapter reading is shown as
-                quote_proven = False  # the quoted words, not ibid history, proved this work
+                # The quoted words (or a printed commentator's note), not ibid history, proved this work.
+                quote_proven = sa_note
                 if (ref is not None and context_ref_factory is not None and not text_rebuilt
                         and (ref is original_ref or ref is contextual)):
                     if quote_untitled_address(rr) and _quote_family(ref.index):
@@ -3222,6 +3243,21 @@ def process_batch(
                 skipped_log(f"{bk.source_name}\t{bk.canonical_he_title}\t{line_index}\tcit\t{type(ce).__name__}: {ce}")
                 raise RuntimeError(
                     f"citation on line {line_index} failed: {type(ce).__name__}: {ce}") from ce
+        # "(סימן שע"א בט"ז ס"ק ג') רוצה להוכיח ...": a comment's opening note address that
+        # the model left untagged (Otzaria/otzaria#7642). Only where no citation of the
+        # model touches it; it enters no "שם" history.
+        opening = sa_comment_opening_note(content, [rr.raw_entity.span.range for rr in citations],
+                                          relative_source, context_ref_factory)
+        if opening is not None:
+            ref, start, end = opening
+            if has_non_bmp:
+                start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
+                end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
+            if not any(r.line_index == line_index and r.start < end and start < r.end for r in records):
+                records.append(LinkRecord(
+                    book_key=bk, line_index=line_index, start=start, end=end, target_ref=ref.normal(),
+                    source_hash=src_hash, context_ref=None, relative_direction=None,
+                ))
         # "ביבמות דל"ג" that the NER did not tag at all (Otzaria/otzaria#7720).
         # Added after every NER citation of the line, outside all of their spans
         # and records, and kept out of the "שם" history.
@@ -11022,6 +11058,400 @@ def explicit_code_commentary_ref(ref, content, start, end, ref_factory):
     return candidate
 
 
+# --- A Shulchan Arukh commentator's own se'if katan (Otzaria/otzaria#7642) ----------
+# "(סימן שע"א בט"ז ס"ק ג')", "ועיין בט"ז ס"ק ה'", "הש"ך יו"ד סי' קי"א ס"ק ה'": the
+# commentator, the se'if katan and the siman are printed (or the siman is the source's
+# own); the Shulchan Arukh section is printed or is the source commentary's own.
+_SA_PARTS = ("Orach Chayim", "Yoreh De'ah", "Even HaEzer", "Choshen Mishpat")
+_SA_NOTE_WORKS = {
+    'ט"ז': ("Turei Zahav on Shulchan Arukh, {part}", _SA_PARTS),
+    'ש"ך': ("Siftei Kohen on Shulchan Arukh, {part}", ("Yoreh De'ah", "Choshen Mishpat")),
+}
+_SA_PRINTED_PARTS = {
+    'או"ח': "Orach Chayim", 'א"ח': "Orach Chayim",
+    'יו"ד': "Yoreh De'ah", 'י"ד': "Yoreh De'ah",
+    'אה"ע': "Even HaEzer", 'אבה"ע': "Even HaEzer", 'אע"ז': "Even HaEzer",
+    'חו"מ': "Choshen Mishpat", 'ח"מ': "Choshen Mishpat",
+}
+_SA_NUM = r'[א-ת]{1,4}(?:"[א-ת]|\')?'
+_SA_PART_RE = r'(?:' + '|'.join(sorted(map(re.escape, _SA_PRINTED_PARTS), key=len, reverse=True)) + r')'
+# "סי' X", and its end or opening: "סס"י ל"ו", "ר"ס X", "סוף סימן X".
+# The abbreviations take a numeral that is marked as one: "ס"ס דלמא" is ספק ספיקא.
+_SA_SIMAN_RE = (rf'[ובלד]{{0,2}}(?:(?:ב?(?:סוף|ריש)\s+)?(?:סימן|סי\'|סי)\s*'
+                rf'|(?:סס"י|רס"י|ס"ס|ר"ס)\s*(?=[א-ת]{{1,3}}"[א-ת]|[א-ת]\'))'
+                rf'(?P<siman>{_SA_NUM})(?![א-ת"\'])')
+# The se'if katan: "ס"ק ג'", "סק"ג", "סקי"א", "סעיף קטן ד", optionally "סוף/ריש ס"ק".
+_SA_NOTE_RE = (r'(?:(?:ב?(?:סוף|ריש)|ר"ס|ס"ס)\s+)?'
+               rf'(?:ס"ק\s*(?P<n1>{_SA_NUM})|סק"(?P<n2>[א-ת])|סק(?P<n3>[א-ת]{{1,2}}"[א-ת])'
+               rf'|סעיף\s+קטן\s+(?P<n4>{_SA_NUM}))(?![א-ת"\'])')
+_SA_AUTHOR_RE = re.compile(r'(?<![א-ת"\'])(?P<prefix>[ובדכלמהעש]{0,3})(?P<author>ט"ז|ש"ך)(?:\s+ז"ל)?')
+_SA_AFTER_AUTHOR_RE = re.compile(
+    rf'(?:\s+(?:ב?(?P<part>{_SA_PART_RE})\s+)?{_SA_SIMAN_RE})?\s*{_SA_NOTE_RE}')
+_SA_SIMAN_BEFORE_RE = re.compile(rf'(?:[ובד]{{0,2}}(?P<part>{_SA_PART_RE})\s+)?{_SA_SIMAN_RE}\s+')
+# The same siman right before a span that starts at the writer ("ביו"ד סי' פ"ד | וש"ך ס"ק ל"ה").
+_SA_SIMAN_ENDING_RE = re.compile(
+    rf'(?<![א-ת"\'])(?:[ובד]{{0,2}}(?P<part>{_SA_PART_RE})\s+)?(?<![א-ת"\']){_SA_SIMAN_RE}\s+$')
+# What may stand between the model's span start and the commentator's address.
+_SA_LEAD_RE = re.compile(r'(?:[\s(\[]|ו?(?:שם|לעיל|לקמן|עיין|עי\'|עיי\'|ע\'|ראה)(?![א-ת"\']))*')
+# Words before "סימן X" that leave the siman the Shulchan Arukh's own ("ועיין לעיל סי' ...").
+_SA_SIMAN_LEADS = frozenset({
+    'עיין', 'ועיין', "עי'", "ועי'", "ע'", "וע'", "עיי'", "ועיי'", 'ראה', 'וראה', 'לעיל', 'ולעיל',
+    'לקמן', 'ולקמן', 'וכן', 'כמ"ש', 'וכמ"ש', 'אבל', 'אמנם', 'ומ"ש', 'מ"ש', 'וכ"כ', 'כ"כ', 'והנה',
+    'ועוד', 'גם', 'וגם', 'ע"ש', 'ועמש"כ', 'עמש"כ', 'ועמ"ש', 'עמ"ש'})
+# A number's own label: "סימן ט"ז ס"ק ג" is se'if katan 3 of siman 16, not the Taz.
+_SA_NUMBER_LABELS = frozenset({
+    'סימן', "סי'", 'סי', 'בסימן', "בסי'", 'ובסימן', "ובסי'", 'סעיף', "סעי'", "ס'", 'בסעיף', 'ס"ס',
+    'דף', 'פרק', "פ'", 'אות', "או'", 'באות', 'הלכה', "ה'", 'כלל', 'דין', 'שער', 'חלק', "ח'",
+    'עמוד', "עמ'", 'מצוה', 'שורש', 'תשובה', 'ס"ק', 'סק', 'שאלה', 'גליון', 'פסקא', 'מאמר',
+    'פסוק', 'משנה', 'סעיפים', 'סימנים', 'דפים', 'אותיות', 'ענף', 'עיקר', 'קונטרס', 'פרט'})
+_SA_CLAUSE_STOP = ".:;()[]"
+
+
+def _sa_number(letters: str) -> int | None:
+    """A canonical Hebrew numeral below 1000 ("תקי"א" = 511), else None."""
+    hundreds = re.match(r'(?:תת|תש|תר|תק|ת|ש|ר|ק)?', letters)[0]
+    rest = letters[len(hundreds):]
+    if rest and not _is_canonical_numeral(rest):
+        return None
+    value = sum(_GEMATRIA[c] for c in hundreds) + (_numeral(rest) if rest else 0)
+    return value or None
+
+
+def _sa_source_part(source_ref):
+    """(Shulchan Arukh section, siman) of a source commentary laid out by its simanim.
+
+    The section is the one every Shulchan Arukh base text of the source commentary
+    names (Sefaria's base_text_titles, or its own "X on Shulchan Arukh, <section>"
+    title). The siman is its context's first section when that is a Siman.
+    """
+    index = getattr(source_ref, "index", None)
+    if index is None:
+        return None, None
+    names = [str(t).replace("_", " ") for t in (getattr(index, "base_text_titles", None) or ())]
+    names.append(str(getattr(index, "title", "")))
+    parts = {m[1] for name in names
+             for m in [re.search(r"(?:^| on )Shulchan Arukh, (Orach Chayim|Yoreh De'ah|Even HaEzer|Choshen Mishpat)$",
+                                 name)] if m}
+    if len(parts) != 1:
+        return None, None
+    siman = None
+    node_names = list(getattr(getattr(source_ref, "index_node", None), "sectionNames", None) or ())
+    sections = list(getattr(source_ref, "sections", None) or ())
+    if node_names[:1] == ["Siman"] and sections:
+        siman = sections[0]
+    return parts.pop(), siman
+
+
+def _sa_lemma_word_matches(word, target):
+    """A lemma word against a target word; "הדלק'" abbreviates "הדלקה"."""
+    if word == target:
+        return True
+    return word.endswith("'") and len(word) > 2 and target.startswith(word[:-1])
+
+
+def _sa_note_opens_lemma(content, end, candidate) -> bool:
+    """Whether the printed note holds the two words that open the lemma after its address.
+
+    Abbreviated words count by their prefix, so the printed note keeps a lemma like
+    "ועסי' רס"ג" that the quotation tokens skip as abbreviations.
+    """
+    read = getattr(candidate, "text", None)
+    if not callable(read):
+        return False
+    lemma = re.findall(r"[א-ת][א-ת\"']*", _plain_quotes(_QUOTE_HTML_TAG_RE.sub(" ", content[end:end + 120])))[:2]
+    if len(lemma) < 2:
+        return False
+    try:
+        text = read("he").text
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError, AttributeError))):
+            raise
+        return False
+    def flat(item):
+        return " ".join(flat(x) for x in item) if isinstance(item, list) else (item or "")
+    words = re.findall(r"[א-ת][א-ת\"']*", _plain_quotes(_NIQQUD_RE.sub("", _QUOTE_HTML_TAG_RE.sub(" ", flat(text)))))
+    return any(_sa_lemma_word_matches(lemma[0], words[k]) and _sa_lemma_word_matches(lemma[1], words[k + 1])
+               for k in range(len(words) - 1))
+
+
+def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_factory, stop=None,
+                              heading=False):
+    """The se'if katan next to the printed one (at most two away) that the adjoining quotation proves.
+
+    Editions number a commentator's notes differently ("(סימן קי"ח בט"ז ס"ק י"א) וז"ל
+    ..." quoting Sefaria's 118:12). Only words that follow the citation in the same
+    sentence count: a comment's opening lemma, or the words an unbracketed citation
+    runs into ("הש"ך סי' ל"ז ס"ק ט' גבי נוגע בעדות"); after a bracketed source note
+    ("... [ש"ך סק"ט] וזה שכתב") the writer goes on in his own words. The printed note
+    must hold no run of them, and exactly one neighbour must hold the proving run.
+    Otherwise None: the printed note stands.
+    """
+    lead = re.match(rf"(?:\s|{_QUOTE_HTML_TAG}|[)\],'\"])*", content[end:])
+    if re.match(r"[.:;(\[]", content[end + lead.end():end + lead.end() + 1] or "."):
+        return None  # the words after the citation are another sentence's
+    if not heading and re.search(r"[)\]]", _QUOTE_HTML_TAG_RE.sub("", lead.group())):
+        return None  # a bracketed source note: the words after it are the writer's own
+    tokens = quote_after_citation(content, end, stop)
+    if not _qe_may_prove(tokens) or _qe_holds_run(tokens, candidate) or _sa_note_opens_lemma(content, end, candidate):
+        return None
+    try:
+        siman_ref = ref_factory(f"{title} {siman}")
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+            raise
+        return None
+    # A comment's lemma must prove it from its own opening words (first or second):
+    # "(ט"ז סק"א) ועסי' רס"ג כו' ר"ל ... הדלקה עושה מצוה" quotes 675:1's last words and
+    # then argues in words that 675:2 happens to hold. In prose the writer may first
+    # say "כתב בשם ..." before the words he quotes.
+    match = quote_evidence(tokens, siman_ref, anchored="lemma" if heading else "start")
+    narrowed = quote_narrowed_ref(match, siman_ref, ref_factory)
+    if narrowed is None:
+        return None
+    first, last = list(narrowed.sections)[:2], list(narrowed.toSections)[:2]
+    if first != last or len(first) != 2 or first[0] != siman or first[1] == note or abs(first[1] - note) > 2:
+        return None
+    try:
+        neighbour = ref_factory(f"{title} {siman}:{first[1]}")
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+            raise
+        return None
+    return neighbour if target_has_text(neighbour) else None
+
+
+_SA_UNNAMED_NOTE_RE = re.compile(rf'(?:שם\s+)?{_SA_NOTE_RE}(?=\s*[)\]])')
+
+
+def _sa_unnamed_heading_note(content, start, end, source_ref, ref_factory, starts=()):
+    """(Ref, start, end) of a comment opening "(שם ס"ק ה') <quotation>" without its writer.
+
+    Only in a commentary on one Shulchan Arukh section laid out by its simanim: the
+    note is the Taz's or the Shakh's on the comment's own siman, and the quotation
+    that opens the comment must prove exactly one of them while the other holds no
+    run of it. "שם" names no writer: the previous comment's may not be this one's.
+    """
+    if not re.search(r'ס[״"]ק|סק[״"]|סעיף\s+קטן', content[start:end]):
+        return None
+    part, siman = _sa_source_part(source_ref)
+    if part is None or siman is None:
+        return None
+    text, offsets = _visible_with_offsets(content)
+    vs = _visible_at(offsets, start)
+    if text[:vs].strip(" ([\u00a0"):
+        return None  # a comment's opening address only
+    found = _SA_UNNAMED_NOTE_RE.match(text, vs)
+    if found is None:
+        return None
+    letters = re.sub(r'[^א-ת]', '', next(found[k] for k in ("n1", "n2", "n3", "n4") if found[k]))
+    note = _numeral(letters) if _is_canonical_numeral(letters) else None
+    if not note:
+        return None
+    new_end = offsets[found.end() - 1] + 1
+    tokens = quote_after_citation(content, new_end, next((at for at in starts if at >= new_end), None))
+    if not _qe_may_prove(tokens):
+        return None
+    candidates = []
+    for pattern, parts in _SA_NOTE_WORKS.values():
+        if part not in parts:
+            continue
+        title = pattern.format(part=part)
+        try:
+            candidate = ref_factory(f"{title} {siman}:{note}")
+        except Exception as error:
+            if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+                raise
+            continue
+        if (candidate.index.title == title and list(candidate.sections) == [siman, note]
+                and target_has_text(candidate)):
+            candidates.append(candidate)
+    proven = [candidate for candidate in candidates if quote_evidence(tokens, candidate).proves]
+    if len(proven) != 1 or any(_qe_holds_run(tokens, candidate) for candidate in candidates
+                               if candidate is not proven[0]):
+        return None
+    return proven[0], start, new_end
+
+
+def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts=()):
+    """(Ref, start, end) of a Taz/Shakh se'if katan cited with its siman and section.
+
+    The siman is printed before ("סימן שע"א בט"ז ס"ק ג'") or after the writer
+    ("הט"ז סי' קכ"ג ס"ק ה'"), or, when nothing in the clause places it elsewhere,
+    it is the source commentary's own siman ("ועיין בט"ז ס"ק ה'"). The section is
+    printed (יו"ד / או"ח ...) or is the source commentary's single Shulchan Arukh
+    section. A printed number's label ("סימן ט"ז ס"ק ג'") means ט"ז / ש"ך is a
+    numeral. The se'if katan must exist with text. Otherwise None: the ordinary
+    paths decide.
+    """
+    if ref_factory is None:
+        return None
+    if not re.search(r'[טש][״"][זך]', content[start:end]):
+        return _sa_unnamed_heading_note(content, start, end, source_ref, ref_factory, starts)
+    text, offsets = _visible_with_offsets(content)
+    vs, ve = _visible_at(offsets, start), _visible_at(offsets, end)
+    lead = _SA_LEAD_RE.match(text, vs).end()
+    author = _SA_AUTHOR_RE.match(text, lead)
+    siman_before = None
+    if author is None:
+        siman_before = _SA_SIMAN_BEFORE_RE.match(text, lead)
+        if siman_before is None:
+            return None
+        author = _SA_AUTHOR_RE.match(text, siman_before.end())
+        if author is None:
+            return None
+    if author.start() >= ve:
+        return None
+    after = _SA_AFTER_AUTHOR_RE.match(text, author.end())
+    if after is None:
+        return None
+    if siman_before is None and lead == author.start() and not after["siman"]:
+        # The model's span starts at the writer; its siman may be printed just before.
+        siman_before = _SA_SIMAN_ENDING_RE.search(text, max(0, lead - 60), lead)
+        if siman_before is not None and author["prefix"] == "ו" and author["author"] == 'ט"ז':
+            return None  # "סימן קט"ו וט"ז": simanim 115 and 16 as well
+    if siman_before is not None and after["siman"]:
+        return None  # two simanim
+    before = text[:lead if siman_before is None else siman_before.start()]
+    clause = before[max(before.rfind(mark) for mark in _SA_CLAUSE_STOP) + 1:]
+    words = clause.split()
+    lead_words = text[vs:lead].replace("(", " ").replace("[", " ").split()
+    at_heading = not text[:vs].strip(" ([\u00a0")
+    if any(w.lstrip("ו") == "שם" for w in lead_words) and not at_heading:
+        return None  # "שם" continues an earlier citation's siman or section
+    if siman_before is not None and words and words[-1] not in _SA_SIMAN_LEADS:
+        return None  # "רש"ל פ"ק דחולין סי' ב' ט"ז סק"ז": the siman is another work's
+    def labelled(word):
+        return any(word[cut:] in _SA_NUMBER_LABELS for cut in (0, 1, 2))
+    # "ובט"ז יו"ד סי' קכ"ג ס"ק ה'" after "סי' רנ"ג": "in the Taz" with its own siman is no numeral.
+    own_address = "ב" in author["prefix"] and after["siman"]
+    if siman_before is None and words and not own_address and (
+            labelled(words[-1]) or len(words) > 1 and labelled(words[-2])):
+        return None  # "סימן ט"ז ס"ק ג'", "דין ג' ט"ז סק"ו": the writer's abbreviation is a number
+    letters_note = next(after[k] for k in ("n1", "n2", "n3", "n4") if after[k])
+    printed_part = (siman_before["part"] if siman_before is not None else after["part"])
+    siman_token = siman_before["siman"] if siman_before is not None else after["siman"]
+    tail = text[after.end():after.end() + 40]
+    if re.match(rf'\s*(?:,\s*)?(?:[ובד]{{0,2}}{_SA_PART_RE}(?![א-ת])|ד?(?:לעיל|לקמן|להלן)(?![א-ת]))', tail) or (
+            siman_token is None and re.match(rf'\s*(?:,\s*)?{_SA_SIMAN_RE}', tail)):
+        return None  # the siman or section follows: "ט"ז ס"ק ה' בסי' קכ"ג"
+    if not printed_part and re.search(rf'(?<![א-ת"\'])[ובד]{{0,2}}{_SA_PART_RE}(?![א-ת"\'])', clause):
+        return None  # another section is named in the clause (unless the citation prints its own)
+    book_part, own_siman = _sa_source_part(source_ref)
+    part = _SA_PRINTED_PARTS[printed_part] if printed_part else book_part
+    if part is None:
+        return None
+    if siman_token is None:
+        # The source's own siman, unless the clause names another place.
+        if printed_part or own_siman is None or re.search(
+                rf'(?<![א-ת"\']){_SA_SIMAN_RE}|(?<![א-ת])ד?(?:לעיל|לקמן|להלן|הנ"ל)(?![א-ת])'
+                rf'|(?<![א-ת])[ובל]{{0,2}}(?:סימן|סי\'|סי)\s+(?:הקודם|הבא|שלפניו|שלאחריו|שאחריו|שאח"ז|שלפ"ז)(?![א-ת])',
+                clause + " " + " ".join(lead_words)):
+            return None
+        if not at_heading and re.match(r'\s*(?:,\s*)?ד?שם(?![א-ת])', tail):
+            return None  # "בט"ז ס"ק ה' שם": there, in a siman cited before
+        siman = own_siman
+    else:
+        siman = _sa_number(re.sub(r'[^א-ת]', '', siman_token))
+        if at_heading and not printed_part and own_siman is not None and siman != own_siman:
+            return None  # a comment's opening siman is its own: "(סימן ט"ז בט"ז ...)" under siman 47 is a misprint
+    note_letters = re.sub(r'[^א-ת]', '', letters_note)
+    note = _numeral(note_letters) if _is_canonical_numeral(note_letters) else None
+    if not siman or not note:
+        return None
+    pattern, parts = _SA_NOTE_WORKS[author["author"]]
+    if part not in parts:
+        return None
+    title = pattern.format(part=part)
+    try:
+        candidate = ref_factory(f"{title} {siman}:{note}")
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+            raise
+        return None
+    if (candidate.index.title != title or list(candidate.sections) != [siman, note]
+            or list(candidate.toSections) != [siman, note] or not target_has_text(candidate)):
+        return None
+    new_end = offsets[after.end() - 1] + 1
+    neighbour = _sa_note_quoted_neighbour(content, new_end, candidate, title, siman, note, ref_factory,
+                                          next((at for at in starts if at >= new_end), None), at_heading)
+    return neighbour or candidate, start, new_end
+
+
+_HUNDRED_NOTE_RE = re.compile(r'(?<![א-ת])[ובדל]?(?:סק"(?P<a>[אבגדהוזחטיכלמנסעפצ])|ס"ק\s*(?P<b>[אבגדהוזחטיכלמנסעפצ])\'?)(?![א-ת"\'])')
+
+
+def hundred_note_misread(ref, anchor, ref_factory, source_ref=None):
+    """The note a resolver misread as one hundred more: "סק"ט" as ק"ט (109).
+
+    When the anchor prints exactly one single-letter note X and the resolved last
+    section is 100 + X, the printed note is X: its Ref when that note has text,
+    else False (drop the citation). None when the anchor says nothing of the kind.
+    """
+    sections = list(getattr(ref, "sections", None) or ())
+    if ref_factory is None or not sections or sections[-1] < 100 or list(ref.toSections) != sections:
+        return None
+    notes = list(_HUNDRED_NOTE_RE.finditer(_plain_quotes(anchor)))
+    if len(notes) != 1:
+        return None
+    note = _GEMATRIA[notes[0]["a"] or notes[0]["b"]]
+    if sections[-1] != 100 + note:
+        return None
+    rest = _plain_quotes(anchor).replace(notes[0].group(), " ")
+    if not re.search(r'(?:סימן|סי\'|סי|ס"ס|ר"ס|סס"י|רס"י|יו"ד|חו"מ|או"ח|אה"ע|ח"מ|י"ד)\s*\(?\s*[א-ת]', rest):
+        # No siman printed: only a commentary on the same Shulchan Arukh section, at that
+        # very siman, places the note ("עש"ך סק"ח" in Netivot on 66). "שם" is history's.
+        part, own_siman = _sa_source_part(source_ref)
+        if (own_siman != sections[0] or re.search(r'(?<![א-ת])ו?שם(?![א-ת])', rest)
+                or not str(getattr(ref.index, "title", "")).endswith(f"Shulchan Arukh, {part}")):
+            return False
+    normal = ref.normal()
+    normal = ref.normal()
+    fixed = re.sub(r"\d+$", str(note), normal)
+    if fixed == normal:
+        return None
+    try:
+        candidate = ref_factory(fixed)
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+            raise
+        return False
+    if (candidate.index.title != ref.index.title or list(candidate.sections) != sections[:-1] + [note]
+            or not target_has_text(candidate)):
+        return False
+    return candidate
+
+
+def sa_comment_opening_note(content, spans, source_ref, ref_factory):
+    """(Ref, start, end) of a comment that opens with its note's bracketed address alone.
+
+    "(סימן שע"א בט"ז ס"ק ג') רוצה להוכיח ..." in a commentary on one Shulchan Arukh
+    section: the brackets hold nothing but the address sa_commentator_note_ref reads.
+    None when any of the model's citations (``spans``) touches the brackets: its own
+    path decided.
+    """
+    if (source_ref is None or ref_factory is None
+            or not re.match(r'\s*(?:<[^>]*>\s*)*[(\[]', content)
+            or not re.search(r'ס[״"]ק|סק[״"]|סעיף\s+קטן', content[:300])):
+        return None
+    text, offsets = _visible_with_offsets(content)
+    found = re.match(r'\s*[(\[]\s*', text)
+    if found is None:
+        return None
+    close = re.compile(r'[)\]]').search(text, found.end(), found.end() + 60)
+    if close is None:
+        return None
+    start, end = offsets[found.end()], offsets[close.start() - 1] + 1
+    while end > start and content[end - 1].isspace():
+        end -= 1
+    if any(a < close.start() + 1 and found.start() < b for a, b in
+           ((_visible_at(offsets, a), _visible_at(offsets, b)) for a, b in spans)):
+        return None
+    note = sa_commentator_note_ref(content, start, end, source_ref, ref_factory)
+    if note is None or note[2] != end:
+        return None  # the brackets hold more than the address
+    return note
+
+
 def has_unproven_code_number(rr, ref) -> bool:
     """Do not turn common prose/halakhot abbreviations into Rambam segments.
 
@@ -11712,6 +12142,7 @@ _QE_LEMMA_WORDS = 12      # words of an opening bold heading read as the lemma
 _QE_SOURCE_GAP = 6        # the writer's own words inserted inside a quotation
 _QE_TARGET_GAP = 2        # words of the target he leaves out
 _QE_START_WITHIN = 4      # a quotation begins within the first words after the address
+_QE_LEMMA_START_WITHIN = 2  # ... a commentator's lemma (anchored="lemma") within the first two
 _QE_PROOF = 3             # content words in the run that prove a target
 _QE_PROOF_LONG = 1        # of them, words of four consonants in every reading (_qe_long)
 _QE_SEGMENT_LIMIT = 4000  # no evidence is read from a larger target
@@ -12163,7 +12594,8 @@ def _qe_runs(tokens, target, anchored):
     best = {}
     runs = []
     words = [i for i, token in enumerate(tokens) if token is not None]
-    opening = set(words[:_QE_START_WITHIN])
+    # "lemma": a comment's lemma opens with the first words after its address.
+    opening = set(words[:_QE_LEMMA_START_WITHIN if anchored == "lemma" else _QE_START_WITHIN])
     for i in words:
         forms, content = tokens[i][:2]
         long = bool(content) and _qe_long(forms)
@@ -12186,7 +12618,7 @@ def _qe_runs(tokens, target, anchored):
                     if run is None or candidate[:2] > run[:2]:
                         run = candidate
             if run is None:
-                if anchored == "start" and i not in opening:
+                if anchored in ("start", "lemma") and i not in opening:
                     continue
                 run = (int(content), 0, i, j, 1, int(long), False)
             best[(i, j)] = run
@@ -12232,7 +12664,8 @@ def quote_match(tokens, target, *, anchored="start"):
         return QuoteMatch((score, tight, target.segments[first], target.segments[last], rival, long_words,
                            flipped))
     others = runs if anchored == "free" else _qe_runs(tokens, target, "free")
-    anchored_starts = {(run[2], run[3]) for run, _j, _i in runs} if anchored == "start" else None
+    anchored_starts = ({(run[2], run[3]) for run, _j, _i in runs} if anchored in ("start", "lemma")
+                       else None)
     by_segment = {}
     continued = {}
     for run, _j, _i in others:
@@ -12252,7 +12685,7 @@ def quote_match(tokens, target, *, anchored="start"):
             by_segment[segment] = max(by_segment.get(segment, 0), value)
     rival = max(by_segment.values(), default=0)
     goes_on = max(continued.values(), default=0) if last == first and rival < score - 1 else 0
-    if anchored == "start" and rival < score - 1:
+    if anchored in ("start", "lemma") and rival < score - 1:
         # The quotation's opening words are the previous segment's ("ל"ש אלא שנטמא הסכין
         # בטמא מת כו'" from 79a:15 before "דמעיקרא ..." in 79a:16): the quotation starts
         # there, unless the chosen segment holds those words as well ("מיין ושכר יזיר"
