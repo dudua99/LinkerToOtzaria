@@ -3191,9 +3191,14 @@ def process_batch(
                     # when Sefaria kept it in its private resolver history.
                     continue
                 if (lemma_dropped and portion_continued is None and portion_context is not None
-                        and portion_context[2] and not lemma_ibid_agrees(rr, ref, *portion_context[1:])):
+                        and portion_context[2] and has_raw_part_type(rr, "IBID")
+                        and not has_raw_part_type(rr, "NAMED")
+                        and not lemma_ibid_agrees(rr, ref, *portion_context[1:])):
                     # "וירא ה' - ... (שם שם ה)": the same chapter is the lemma's, not the
                     # older citation's ("(בראשית יא ד)") the restored history continues.
+                    # Only a "שם" is continued from that history: a citation that names its
+                    # own work ("בפרשת ויגש", "(סמ"ע)") or prints its own address ("(ג, ז)")
+                    # is not, however many lines after the lemma it comes.
                     continue
                 history_ref = (None if local_target_ref is not None or named_work is not None else
                                antecedent if own_ibid else None if ownership_base_repaired else ref)
