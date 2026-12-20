@@ -2596,7 +2596,14 @@ def process_batch(
     # A line opened with a bare portion word we dropped ("מקץ - ..."), and no citation
     # has been emitted since: a bare "(שם)" now means that lemma's verse.
     lemma_dropped = False
+    # (portion ref, word, lemma words) of the last bare portion word dropped, until a
+    # citation is emitted or a heading starts a new source: a following "(שם ...)" may
+    # still continue its book (see portion_ibid_ref).
+    portion_context = None
+    heading_line = None  # the last <hN> line: a "שם" never reaches back across it
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
+        if _BP_HEADING_LINE_RE.match(content or ""):
+            heading_line, portion_context = line_index, None
         # Digest the exact content the offsets index, so the build can drop this line's
         # links if the source book changed before Phase-2 applies them (cross-cycle drift).
         src_hash = content_hash(content)
@@ -2667,7 +2674,13 @@ def process_batch(
                 # Restored when the "citation" proves to be no citation at all (an
                 # emendation's old reading, a bare word spelling a portion's name).
                 history_before = (last_ref, previous, recovered_citation)
-                if (lemma_dropped and dh_retry is None and rr.raw_entity.raw_ref_parts
+                portion_continued = None
+                if portion_context is not None and dh_retry is None and not failed:
+                    portion_continued = portion_ibid_ref(rr, *portion_context)
+                    if portion_continued is not None:
+                        ref = portion_continued
+                if (portion_continued is None and lemma_dropped and dh_retry is None
+                        and rr.raw_entity.raw_ref_parts
                         and all(part.type.name == 'IBID' for part in rr.raw_entity.raw_ref_parts)):
                     continue  # "מקץ - ... (שם)": the lemma's own verse, which nothing printed names
                 recovered_chain = recovered_citation
@@ -2699,6 +2712,8 @@ def process_batch(
                     else "" if previous[0] == line_index else None,
                     previous[2], previous[3])
                 antecedent = None if previous is None else previous[4]
+                if portion_continued is not None:
+                    antecedent = portion_context[0]  # the dropped portion's book, proven above
                 if dh_retry is None:  # the retried citation's history is already recorded
                     previous = (line_index, end, failed, [] if failed else candidate_refs(rr), None)
                 # A named commentary's own address that the resolver dropped or misread:
@@ -2969,8 +2984,17 @@ def process_batch(
                         # Not a citation: transparent to the "שם" history, so the next
                         # "(שם ...)" keeps the citation before it.
                         last_ref, previous, recovered_citation = history_before
-                        if bare_word and not _fp_plain(content[:start]).strip():
-                            lemma_dropped = True
+                        if bare_word:
+                            if (previous is not None and heading_line is not None
+                                    and previous[0] < heading_line):
+                                # The older history belongs to another source: no
+                                # "שם" after this word may reach back to it.
+                                last_ref, previous, recovered_citation = None, None, None
+                            lemma_at_start = not _fp_plain(content[:start]).strip()
+                            portion_context = (ref, _fp_plain(content[start:end]).strip(" ,.:;"),
+                                               bare_lemma_words(content, end) if lemma_at_start else ())
+                            if lemma_at_start:
+                                lemma_dropped = True
                         continue
                     owner = parenthesis_owner_ref(rr, ref, content, start, end, context_ref_factory)
                     if owner is None:
@@ -3194,6 +3218,7 @@ def process_batch(
                 ))
                 emitted.setdefault(id(rr), (len(records) - 1, code_point_end))
                 lemma_dropped = False
+                portion_context = None
                 if passed_rebase is not None:
                     quote_rebase = passed_rebase
                 # A display upgrade preserves the resolver's proven base
@@ -10677,7 +10702,8 @@ def _bp_proves(run) -> bool:
 
 
 def _bp_near_run(words, portion: str, *, from_end: bool) -> bool:
-    """A quotation of four words or more with one word changed ("על"/"אל", "ובמועדיכם").
+    """A quotation of four words or more with one word changed, added or left out
+    ("על"/"אל", "ובמועדיכם", "אשר לו יעדה" for "אשר לא [לו] יעדה").
 
     The run starts at the quotation's edge, its last word matches, and at least three
     distinctive words (not a divine name, not "ויאמר ... משה") match the portion.
@@ -10686,24 +10712,31 @@ def _bp_near_run(words, portion: str, *, from_end: bool) -> bool:
     tokens = portion.split()
     if from_end:
         keys, words, tokens = keys[::-1], list(words)[::-1], tokens[::-1]
-    best = 0
+    if len(keys) < 4:
+        return False
     for at, token in enumerate(tokens):
-        if not keys or token != keys[0]:
+        if token != keys[0]:
             continue
-        missed, size, matched = None, 0, 0
-        while size < len(keys) and at + size < len(tokens):
-            if tokens[at + size] != keys[size]:
-                if missed is not None:
-                    break
-                missed = size
+        i, j, edited, matched = 0, at, False, []
+        while i < len(keys) and j < len(tokens):
+            if tokens[j] == keys[i]:
+                matched.append(i)
+                i, j = i + 1, j + 1
+                continue
+            if edited:
+                break
+            edited = True
+            if j + 1 < len(tokens) and tokens[j + 1] == keys[i]:
+                j += 1  # a word the quotation leaves out
+            elif i + 1 < len(keys) and keys[i + 1] == tokens[j]:
+                i += 1  # a word the writer adds
             else:
-                matched = size + 1
-            size += 1
-        if matched >= 4 and (missed is None or missed < matched):
-            distinctive = sum(1 for i in range(matched) if i != missed and _bp_content(words[i]))
-            if distinctive >= 3:
-                best = max(best, matched)
-    return best >= 4
+                i, j = i + 1, j + 1  # one word changed
+        if not matched or len(matched) + (1 if edited else 0) < 4 or matched[-1] < 3:
+            continue
+        if sum(1 for i in matched if _bp_content(words[i])) >= 3:
+            return True
+    return False
 
 
 def _bp_quoted_verse(content: str, start: int, end: int, portion: str, word: str = "") -> bool:
@@ -10719,7 +10752,14 @@ def _bp_quoted_verse(content: str, start: int, end: int, portion: str, word: str
     tail = content[end:]
     close = re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*[)\]]", tail)
     if close is None:
-        return False
+        # "(תרומה. "אבני שהם" [כ"ה, ז'])": the verse quoted in the same parenthesis.
+        inner = re.match(r'\s*[.,:]\s*["\u05f4\u201c\u201d]([^"\u05f4\u201c\u201d()]{3,80})["\u05f4\u201c\u201d]',
+                         _plain_quotes(_QUOTE_HTML_TAG_RE.sub(" ", tail[:200])))
+        if inner is None:
+            return False
+        quoted = _bp_quote_words(inner[1])
+        return (len(quoted) >= 2 and _bp_run_found(quoted, portion, from_end=False) == len(quoted)
+                and _bp_proves(quoted))
     after_text = tail[close.end():close.end() + 300]
     if re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*[\[(]", after_text):
         return False  # "(לך) [לי]": an emendation or a second parenthesis, not a quotation
@@ -10739,8 +10779,15 @@ def _bp_quoted_verse(content: str, start: int, end: int, portion: str, word: str
         return False  # "וגם נתתי (לך) ממנה": a word of the quotation itself, set off by the editor
     while before and before[-1] in _BP_QUOTE_TAIL:
         before.pop()
+    # "שנאמר (משפטים) והפדה:", "(קדושים) בפסוק קדושים תהיו": the quotation is announced.
+    announced = bool(before) and before[-1] in _BP_QUOTE_INTRO
+    if after and after[0] in _BP_QUOTE_INTRO | {"פסוק", "עהפ", "עפ"}:
+        after, announced = after[1:], True
     found = _bp_run_found(after, portion, from_end=False)
     if found >= 3 and _bp_proves(after[:found]):
+        return True
+    if announced and (found >= 2 and _bp_proves(after[:2]) or found == len(after) == 1 and stop is not None
+                      and len(after[0]) >= 4 and _bp_content(after[0])):
         return True
     # A complete two-word quotation: the clause ends, or "וגו'" / "שם בארנו" goes on.
     if found == 2 and _bp_proves(after[:2]) and (
@@ -10749,8 +10796,10 @@ def _bp_quoted_verse(content: str, start: int, end: int, portion: str, word: str
     found = _bp_run_found(before, portion, from_end=True)
     if found >= 3 and _bp_proves(before[-found:]):
         return True
-    if found == 2 and len(before) >= 3 and before[-3] in _BP_QUOTE_INTRO and _bp_proves(before[-2:]):
-        return True
+    if found == 2 and _bp_proves(before[-2:]) and (
+            len(before) >= 3 and before[-3] in _BP_QUOTE_INTRO
+            or all(len(w) >= 4 and _bp_content(w) for w in before[-2:])):
+        return True  # "כתיב עתה ידעתי (וירא)", "וחיית ורבית (נצבים)"
     return _bp_near_run(after, portion, from_end=False) or _bp_near_run(before, portion, from_end=True)
 
 
@@ -10789,19 +10838,30 @@ def bare_portion_name_misread(ref, content: str, start: int, end: int, portion_t
     if _PARASHA_ANCHOR_RE.match(word):
         return False  # "בפרשת־נח": the marker is printed inside the anchor
     before = _fp_plain(content[:start])
+    def owned(words_before, span=1):
+        """"בתו"כ", "ובמכילתא", "מהר"ם אלשיך", "בליקוטי תורה": a work arranged by the portions.
+
+        A portion marker may follow a two-word title ("מהר"ם אלשיך פרשת"); a bare
+        parenthesis only its owner's last word ("רש"י שנאמר (X)" is Scripture).
+        """
+        return any(form in _BP_WORK_OWNERS or form in ("ליקוטי", "לקוטי")
+                   for word_before in words_before[-span:] for form in _fp_prefixless(word_before))
+
+    corrected = re.search(r"\([^()\[\]]{1,40}\)\s*\[\s*$", before)
+    if corrected is not None:
+        # "פרשת (לך לך) [וירא]": the editor's corrected portion after its marker.
+        marked = before[:corrected.start()].split()
+        return not (marked and _PORTION_MARKER_RE.fullmatch(marked[-1])) or owned(marked[:-1], 2)
     parenthesized = re.search(r"\(\s*$", before) is not None
     previous = [w.lstrip("([") for w in before.rstrip(" ([").split()]
     after_line = _fp_plain(content[end:]).strip(" .:,;\u00a0")
     vocalized = bool(_NIQQUD_RE.search(raw_anchor))
 
-    def owned(words_before):
-        return bool(words_before) and any(form in _BP_WORK_OWNERS for form in _fp_prefixless(words_before[-1]))
-
     if previous and (_PORTION_MARKER_RE.fullmatch(previous[-1]) or len(previous) > 1 and (
             previous[-1] in _BP_THIS_WEEK and _PORTION_MARKER_RE.fullmatch(previous[-2]))):
         # "התו"כ פר' (בהר)": the portion of another work.
         marker_at = -1 if _PORTION_MARKER_RE.fullmatch(previous[-1]) else -2
-        return parenthesized and owned(previous[:marker_at])
+        return parenthesized and owned(previous[:marker_at], 2)
     position = re.search(r"\((?:\s*(?P<see>\S+)\s+)?\s*(?P<at>\S+)\s*$", before)
     if (position is not None and position["at"] in _BP_POSITION_WORDS
             and (position["see"] is None or position["see"] in _BP_SEE_WORDS)):
@@ -10827,6 +10887,46 @@ def bare_portion_name_misread(ref, content: str, start: int, end: int, portion_t
     portion = (portion_text(ref) if portion_text is not None
                else _bp_portion_text(ref.normal()))
     return not _bp_quoted_verse(content, start, end, portion, word)
+
+
+_BP_HEADING_LINE_RE = re.compile(r"\s*<h[1-6][\s>]", re.I)
+
+
+def bare_lemma_words(content: str, end: int) -> tuple:
+    """The words after a line-opening lemma word, up to its dash or punctuation ("וירא ה' כי שנואה לאה -")."""
+    tail = _fp_plain(content[end:end + 120])
+    lemma = re.split(r"\s[-–—]|[-–—]\s|[:.,;()\[\]]", tail, maxsplit=1)[0]
+    return tuple(_bp_quote_words(lemma)[:4])
+
+
+def portion_ibid_ref(rr, portion, word, lemma_words):
+    """The verse a "(שם ...)" continues from a dropped bare portion word, or None.
+
+    "בהעלותך - ... (שם ח ב)", "ויגש - ... (שם שם יח)": the word was no citation, yet the
+    writer's "שם" continues the book of the portion it names. Sefaria's own reading is
+    kept only when it is one verse inside that portion, and either the address prints
+    its chapter ("(שם ח ב)") or the verse itself holds the lemma ("ויגש" in Genesis
+    44:18, not "וירא ה' כי שנואה לאה" in Genesis 18:31).
+    """
+    parts = _fp_parts(rr)
+    if not parts or any(kind == "NAMED" for kind, _ in parts) or not any(kind == "IBID" for kind, _ in parts):
+        return None
+    sections, to_sections = list(getattr(portion, "sections", ()) or ()), list(getattr(portion, "toSections", ()) or ())
+    candidates = [rr.ref] if getattr(rr, "ref", None) is not None else [
+        r.ref for r in getattr(rr, "resolved_raw_refs", ()) or () if getattr(r, "ref", None) is not None]
+    explicit = sum(kind == "IBID" for kind, _ in parts) == 1 and sum(kind == "NUMBERED" for kind, _ in parts) >= 2
+    found = []
+    for ref in candidates:
+        verse = list(getattr(ref, "sections", ()) or ())
+        if (getattr(getattr(ref, "index", None), "title", None) != getattr(portion.index, "title", None)
+                or len(verse) != 2 or list(getattr(ref, "toSections", ()) or ()) != verse
+                or not sections or not sections <= verse <= to_sections):
+            continue
+        if not explicit and _bp_run_found(
+                [word, *lemma_words], _bp_portion_text(ref.normal()), from_end=False) < 1 + len(lemma_words):
+            continue
+        found.append(ref)
+    return found[0] if len(found) == 1 else None
 
 
 def parenthesized_emendation(content: str, start: int, end: int) -> bool:
