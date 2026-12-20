@@ -158,6 +158,9 @@ class QuotedBavliReadingTest(unittest.TestCase):
         # Words quoted after it that the daf does not hold: a misprinted address.
         text = "ואמרו (ברכות ו'.) המקדים תפלתו לתפלת חבירו נענש בגלגול"
         self.assertIsNone(self.read(text, "ברכות ו'", parts, [Mishnah("Mishnah Berakhot 9"), WholeDaf("Berakhot 6")]))
+        # ... even when none of them is a long word ("צדיק נכוה מחופתו של חברו").
+        text = "ואמרו (ברכות ו'.) אין לך צדיק וצדיק שאינו נכוה מחופתו של חברו"
+        self.assertIsNone(self.read(text, "ברכות ו'", parts, [Mishnah("Mishnah Berakhot 9"), WholeDaf("Berakhot 6")]))
         text = "ואמרו (ברכות ו'.) כל אדם שיש בו יראת שמים דבריו נשמעין"
         self.assertEqual(self.read(text, "ברכות ו'", parts, refs), "Berakhot 6")
         # An amud letter after the numeral is a mishnah number as well: no mark evidence.

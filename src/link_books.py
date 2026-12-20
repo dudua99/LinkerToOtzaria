@@ -3928,7 +3928,8 @@ def quoted_bavli_reading(rr, content, citation_starts=(), source_ref=None, sourc
         return bavli
     if (_amud_marked_numeral(rr, content) and _WHOLE_DAF_RE.match(bavli.normal())
             and len(getattr(mishnah, "sections", ()) or ()) == 1
-            and (not _qe_may_prove(after) or _qe_holds_run(after, bavli))):
+            and (sum(1 for token in after if token is not None and token[1]) < _QE_PROOF
+                 or _qe_holds_run(after, bavli))):
         # "[חולין ו'.]": the whole daf. Words quoted after it that the daf does not
         # hold contradict the printed address ("(ב"ב ה'.) אין לך צדיק וצדיק שאינו
         # נכוה מחופתו של חברו" is 75a): then nothing is linked.
