@@ -3884,7 +3884,8 @@ def quoted_bavli_reading(rr, content, citation_starts=(), source_ref=None, sourc
     before it (a run ending at the citation, _qe_before_proves), or an amud mark on a
     lone daf numeral inside its bracket ("[חולין ו'.]", _amud_marked_numeral). A Mishnah that holds
     a run of either quotation, a chapter-shaped address ("(פ' ט')"), a clause or a
-    source that names the Mishnah, the Yerushalmi or the Tosefta, an "שם", a
+    source that names the Mishnah, the Yerushalmi or the Tosefta, a writer who owns
+    the address (citation_local_attribution), an "שם", a
     relative word or a third reading all leave it ambiguous (dropped, as before).
     """
     if not getattr(rr, "is_ambiguous", False) or getattr(rr, "resolution_failed", False):
@@ -3914,6 +3915,10 @@ def quoted_bavli_reading(rr, content, citation_starts=(), source_ref=None, sourc
         return None
     if _mishnah_based_source(source_ref, source_title):
         return None
+    if citation_local_attribution(content, start, end):
+        # "ופי' התוס' וראשונים בשט"מ (כתובות ג')": a named writer's place, which a
+        # new recovery never turns into a Gemara link (as for text-rebuilt citations).
+        return None
     stop = next((at for at in citation_starts if at >= end), None)
     after = quote_after_citation(content, end, stop)
     before = quote_before_citation(content, start)
@@ -3922,8 +3927,12 @@ def quoted_bavli_reading(rr, content, citation_starts=(), source_ref=None, sourc
     if quote_chooses(after, mishnah, [bavli]) is not None or _qe_before_proves(before, bavli):
         return bavli
     if (_amud_marked_numeral(rr, content) and _WHOLE_DAF_RE.match(bavli.normal())
-            and len(getattr(mishnah, "sections", ()) or ()) == 1):
-        return bavli  # "[חולין ו'.]": the whole daf; its amud is narrowed downstream (amud_marked_daf)
+            and len(getattr(mishnah, "sections", ()) or ()) == 1
+            and (not _qe_may_prove(after) or _qe_holds_run(after, bavli))):
+        # "[חולין ו'.]": the whole daf. Words quoted after it that the daf does not
+        # hold contradict the printed address ("(ב"ב ה'.) אין לך צדיק וצדיק שאינו
+        # נכוה מחופתו של חברו" is 75a): then nothing is linked.
+        return bavli
     return None
 
 

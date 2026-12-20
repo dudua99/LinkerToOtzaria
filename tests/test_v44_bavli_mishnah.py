@@ -32,6 +32,7 @@ MISHNAH_BERAKHOT_9_2 = [
 ]
 TEXTS = {"Berakhot 6b": BERAKHOT_6B, "Mishnah Berakhot 6:2": MISHNAH_BERAKHOT_6_2,
          "Berakhot 6": BERAKHOT_6B, "Mishnah Berakhot 6": MISHNAH_BERAKHOT_6_2,
+         "Mishnah Berakhot 9": MISHNAH_BERAKHOT_9_2,
          "Berakhot 9b": BERAKHOT_9B, "Mishnah Berakhot 9:2": MISHNAH_BERAKHOT_9_2}
 
 
@@ -154,6 +155,11 @@ class QuotedBavliReadingTest(unittest.TestCase):
                      "ובמשנה (ברכות ו'.) דבר אחר"):  # the clause names the Mishnah
             with self.subTest(text=text):
                 self.assertIsNone(self.read(text, "ברכות ו'", parts, refs))
+        # Words quoted after it that the daf does not hold: a misprinted address.
+        text = "ואמרו (ברכות ו'.) המקדים תפלתו לתפלת חבירו נענש בגלגול"
+        self.assertIsNone(self.read(text, "ברכות ו'", parts, [Mishnah("Mishnah Berakhot 9"), WholeDaf("Berakhot 6")]))
+        text = "ואמרו (ברכות ו'.) כל אדם שיש בו יראת שמים דבריו נשמעין"
+        self.assertEqual(self.read(text, "ברכות ו'", parts, refs), "Berakhot 6")
         # An amud letter after the numeral is a mishnah number as well: no mark evidence.
         text = "ונודע אומרם (ברכות ו, ב.) דבר אחר לגמרי"
         self.assertIsNone(self.read(text))
@@ -163,6 +169,19 @@ class QuotedBavliReadingTest(unittest.TestCase):
             with self.subTest(lead=lead):
                 text = f"{lead} (ברכות ו, ב) כל אדם שיש בו יראת שמים, דבריו נשמעין."
                 self.assertIsNone(self.read(text))
+
+    def test_a_writer_who_owns_the_address(self):
+        # A writer named after the address ("(ברכות ו, ב) פרש\"י ...") or a "פירוש" owning it.
+        for text in ("אמרו (ברכות ו, ב) פרש\"י כל אדם שיש בו יראת שמים, דבריו נשמעין.",
+                     "וזהו פירוש (ברכות ו, ב) כל אדם שיש בו יראת שמים, דבריו נשמעין."):
+            with self.subTest(text=text):
+                self.assertIsNone(self.read(text))
+        # A commentary named before it ("ופי' התוס' ... (כתובות ג')"): its place, not the Gemara's.
+        text = "ופי' התוס' (ברכות ו, ב) כל אדם שיש בו יראת שמים, דבריו נשמעין."
+        with mock.patch.object(lb, "citation_prefix_commentary", return_value=None):
+            self.assertEqual(self.read(text), "Berakhot 6b")  # no such commentary: the Gemara
+        with mock.patch.object(lb, "citation_prefix_commentary", return_value=object()):
+            self.assertIsNone(self.read(text))
 
     def test_a_mishnah_commentary_numbers_mishnayot(self):
         text = "ה' שהרי אמרו (ברכות ו, ב) כל אדם שיש בו יראת שמים, דבריו נשמעין."
