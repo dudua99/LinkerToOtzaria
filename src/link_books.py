@@ -2600,6 +2600,11 @@ def process_batch(
         # Digest the exact content the offsets index, so the build can drop this line's
         # links if the source book changed before Phase-2 applies them (cross-cycle drift).
         src_hash = content_hash(content)
+        if bk.source_name == "Sefaria":
+            # Only Sefaria's Bavli commentaries: in KSK compilations and books
+            # placed by headings (e.g. Chavruta) a bracket often cites another
+            # rishon or the book's own note. Offsets/hash stay the original's.
+            content = bracketed_relative_as_parenthesized(content)
         # spaCy spans are Python code-point offsets; the Kotlin consumer indexes the
         # SAME content string in UTF-16 units. They diverge only past a non-BMP char
         # (each adds one extra UTF-16 unit) — convert exactly, on the rare lines only.
@@ -5042,10 +5047,40 @@ _DAF_ADDRESS = (
 _UNTITLED_RELATIVE_RE = re.compile(
     rf"{_RELATIVE_WORD}(?:{_DAF_ADDRESS}|ע[\"״](?P<only>[אב]))")
 _PUNCT_SIDE = {".": "א", ":": "ב"}
+# An editor's square bracket around a relative address: "לקמן [דף נג.]",
+# "דלעיל [מ"ה ע"ב]", "[לעיל דף ה.]" (Otzaria/otzaria#6778).
+_BRACKETED_RELATIVE_RES = (
+    re.compile(rf"(?<![א-ת])[וד]?(?:לקמן|לעיל|להלן)(?:\s+בסמוך)?\s*(?P<open>\[)\s*{_DAF_ADDRESS}\s*(?P<close>\])"),
+    re.compile(rf"(?P<open>\[)\s*[וד]?(?:לקמן|לעיל|להלן)(?:\s+בסמוך)?\s+{_DAF_ADDRESS}\s*(?P<close>\])"),
+)
+
+
+def bracketed_relative_as_parenthesized(content: str) -> str:
+    """Read an editor's bracketed relative address exactly like a parenthesized one.
+
+    Only the two bracket characters of a complete relative daf address are
+    replaced, one character for one, so every NER/UTF-16 offset is unchanged
+    and every parenthesis-based position, direction, ownership and DH guard
+    applies to it unchanged. Other brackets (corrections, "[שם]", "[ד"ה ...]")
+    keep their meaning.
+    """
+    if "[" not in content:
+        return content
+    chars = None
+    for regex in _BRACKETED_RELATIVE_RES:
+        for match in regex.finditer(content):
+            # A daf numeral, not "[ריש ע"א]", "[סוף ע"ב]", "[שם]" or "[ד"כ]" (= דף כ).
+            letters = re.sub(r"[^א-ת]", "", match["daf"])
+            if letters == "שם" or not _is_canonical_numeral(letters):
+                continue
+            chars = chars or list(content)
+            chars[match.start("open")], chars[match.end("close") - 1] = "(", ")"
+    return content if chars is None else "".join(chars)
 
 
 def _bare_anchor(anchor_text: str) -> str:
     return anchor_text.strip().strip("()").strip()
+
 
 
 def own_tractate_relative_ref(anchor_text: str, source_ref, ref_factory):
@@ -6050,6 +6085,75 @@ def chapter_quotation_clause(linker, words, target):
     return words
 
 
+_DISCUSSION_PREDICATES = ('פליגי', 'איפליגו', 'איפלגו')
+# Words that turn a following bare tractate name into a work/section locator.
+_TOPIC_NAME_GOVERNOR_RE = re.compile(
+    r"ו?[בכלמדש]?(?:מס['\"]?|מסכת|מסכתא|מסכתות|הל['\"]?|הלכות|הלכה|פרק|פ['\"]|עיין|ע['\"]|"
+    r"ראה|גמ['\"]?|גמרא|ש\"ס|בבלי|ירושלמי|ירוש['\"]?|תוספתא|תוספ?['\"]|תוספות|ספר|ספרי|"
+    r"רמב\"ם|טור|שו\"ע|דף|סוגיא|סוגיית|סוגיין|ריש|סוף|שלהי|שילהי|משנה|מתני['\"]?)")
+
+
+def _is_discussion_predicate(word):
+    native = _NATIVE_CITATION_VERB_RE.fullmatch(word)
+    return word in _DISCUSSION_PREDICATES or bool(native and not native['prefix'])
+
+
+def coordinated_discussion_tractates(scope, visible_prefix):
+    """Tractates whose coordinated citation governs the completed discussion in scope.
+
+    Either inside the scope ('ובגיטין פליגי ...') or, when the scope opens with
+    the discussion predicate, immediately before the parenthesized address
+    that closed the clause ('ובמס' נדרים (דף עד.) פליגי ...', Otzaria/otzaria#6778).
+    """
+    aliases = collections.defaultdict(set)
+    for title, names, _ in _bavli_chapter_books():
+        for name in names:
+            aliases[_plain_quotes(name)].add(title)
+
+    def named(words):
+        for size in (1, 2, 3):
+            if size > len(words):
+                break
+            phrase = ' '.join(words[-size:])
+            match = re.fullmatch(r"ו[במדל]?(?:(?:מס'|מסכת)\s+)?(.+)", phrase)
+            if match and match[1] in aliases:
+                return aliases[match[1]]
+        return set()
+
+    found = set()
+    for i in range(1, len(scope)):
+        if _is_discussion_predicate(scope[i]):
+            for size in (1, 2, 3):
+                if i - size >= 0 and scope[i - size].startswith('ו'):
+                    found |= named(scope[i - size:i])
+    if scope and _is_discussion_predicate(scope[0]):
+        text = _plain_quotes(visible_prefix).rstrip(' ([')
+        cut = max(text.rfind(mark) for mark in '.:;()[]')
+        if cut >= 0 and text[cut] == ')':
+            opening = text.rfind('(', 0, cut)
+            if opening >= 0 and re.fullmatch(
+                    r"\s*(?:דף\s+)?[א-ת]{1,3}['\"]?(?:[.:]|\s+ע[\"']?[אב]['\"]?)?\s*", text[opening + 1:cut]):
+                found |= named(text[:opening].split()[-3:])
+    return found
+
+
+def drop_coordinated_topic_mentions(words, tractates):
+    """Drop a bare, ungoverned repetition of the coordinated tractate's name.
+
+    Inside its own completed discussion such a word is subject matter ('להפרת
+    נדרים' after 'ובמס' נדרים (...) פליגי'), not a second locator. Prefixed or
+    governed forms ('בנדרים', 'מס' נדרים'), other tractates and the clause's
+    final word remain for the caller's foreign-work check.
+    """
+    if not tractates:
+        return words
+    names = {_plain_quotes(name) for title, aliases, _ in _bavli_chapter_books()
+             if title in tractates for name in aliases if ' ' not in name.strip()}
+    return [word for i, word in enumerate(words)
+            if not (word in names and i + 1 < len(words)
+                    and not (i and _TOPIC_NAME_GOVERNOR_RE.fullmatch(words[i - 1])))]
+
+
 def _sage_argument_abbreviation(word, previous_word):
     """A comparison to a sage, or an explicitly governed Beit Shammai/Hillel argument."""
     return bool(re.fullmatch(r'ו?[בלמשה]?כדר"[משיע]', word)
@@ -6157,6 +6261,8 @@ def relative_clause_is_clear(linker, rr, content, start, end, source_ref, target
         scope = prefix_words
         if len(scope) <= 64:
             prior = completed_tractate_discussion_clause(scope)
+            prior = drop_coordinated_topic_mentions(
+                prior, coordinated_discussion_tractates(scope, visible_prefix))
             if (not any(is_self_writing(w) or _CITED_WRITING_RE.fullmatch(w) for w in scope)
                     and not clause_names_elsewhere(linker, prior, target, target.index.title,
                         allow_discourse=True, extra_discourse=_OWN_CHAPTERS_DISCOURSE_ABBREVIATIONS)):
