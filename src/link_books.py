@@ -2717,6 +2717,8 @@ def process_batch(
                     # a "שם" in it is not Sefaria's history, which the ibid guards below check.
                     named_work = sa_commentator_note_ref(
                         content, start, end, relative_source, context_ref_factory, citation_starts)
+                    if named_work is False:
+                        continue  # "סקי"ג": note 13 or 113, and nothing chooses
                     sa_note = named_work is not None
                 if misread_dropped and named_work is None:
                     continue
@@ -10705,6 +10707,30 @@ def _sa_unnamed_heading_note(content, start, end, source_ref, ref_factory, start
     return proven[0], start, new_end
 
 
+def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_factory, stop=None):
+    """``candidate`` (note X) unless the siman also has note 100 + X; then the one the
+    adjoining words (after the citation, or before it) prove while the other holds no
+    run of them, else None."""
+    try:
+        other = ref_factory(f"{title} {siman}:{100 + note}")
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
+            raise
+        return candidate
+    if list(getattr(other, "sections", ())) != [siman, 100 + note] or not target_has_text(other):
+        return candidate
+    after = quote_after_citation(content, end, stop)
+    before = quote_before_citation(content, start)
+    def proves(ref):
+        return quote_evidence(after, ref).proves or quote_evidence(before, ref, anchored="free").proves
+    def holds(ref):
+        return _qe_holds_run(after, ref) or quote_evidence(before, ref, anchored="free").score > 1
+    for chosen, rejected in ((candidate, other), (other, candidate)):
+        if proves(chosen) and not holds(rejected):
+            return chosen
+    return None
+
+
 def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts=()):
     """(Ref, start, end) of a Taz/Shakh se'if katan cited with its siman and section.
 
@@ -10714,7 +10740,8 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     printed (יו"ד / או"ח ...) or is the source commentary's single Shulchan Arukh
     section. A printed number's label ("סימן ט"ז ס"ק ג'") means ט"ז / ש"ך is a
     numeral. The se'if katan must exist with text. Otherwise None: the ordinary
-    paths decide.
+    paths decide. False: "סקי"ג" in a siman with both 13 and 113 that the
+    adjoining words do not decide; nothing is linked.
     """
     if ref_factory is None:
         return None
@@ -10805,8 +10832,17 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
             or list(candidate.toSections) != [siman, note] or not target_has_text(candidate)):
         return None
     new_end = offsets[after.end() - 1] + 1
+    stop = next((at for at in starts if at >= new_end), None)
+    if after["n3"] and len(note_letters) >= 2:
+        # "סקי"ג" is note 13, or 113 written without its ק: when the siman has both,
+        # only the quoted words may choose; otherwise nothing is linked (False).
+        chosen = _sa_hundred_or_note(content, start, new_end, candidate, title, siman, note, ref_factory, stop)
+        if chosen is None:
+            return False
+        if chosen is not candidate:
+            return chosen, start, new_end  # the quotation chose note 100 + X
     neighbour = _sa_note_quoted_neighbour(content, new_end, candidate, title, siman, note, ref_factory,
-                                          next((at for at in starts if at >= new_end), None), at_heading)
+                                          stop, at_heading)
     return neighbour or candidate, start, new_end
 
 
@@ -10823,6 +10859,8 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None):
     sections = list(getattr(ref, "sections", None) or ())
     if ref_factory is None or not sections or sections[-1] < 100 or list(ref.toSections) != sections:
         return None
+    if str(getattr(getattr(ref, "index", None), "title", "")).startswith("Shulchan Arukh,"):
+        return None  # the code has no se'if katan: explicit_code_commentary_ref reads its commentator
     notes = list(_HUNDRED_NOTE_RE.finditer(_plain_quotes(anchor)))
     if len(notes) != 1:
         return None
@@ -10880,7 +10918,7 @@ def sa_comment_opening_note(content, spans, source_ref, ref_factory):
            ((_visible_at(offsets, a), _visible_at(offsets, b)) for a, b in spans)):
         return None
     note = sa_commentator_note_ref(content, start, end, source_ref, ref_factory)
-    if note is None or note[2] != end:
+    if not note or note[2] != end:
         return None  # the brackets hold more than the address
     return note
 
