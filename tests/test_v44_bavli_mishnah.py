@@ -31,6 +31,7 @@ MISHNAH_BERAKHOT_9_2 = [
                              "אוֹמֵר בָּרוּךְ שֶׁכֹּחוֹ וּגְבוּרָתוֹ מָלֵא עוֹלָם."),
 ]
 TEXTS = {"Berakhot 6b": BERAKHOT_6B, "Mishnah Berakhot 6:2": MISHNAH_BERAKHOT_6_2,
+         "Berakhot 6": BERAKHOT_6B, "Mishnah Berakhot 6": MISHNAH_BERAKHOT_6_2,
          "Berakhot 9b": BERAKHOT_9B, "Mishnah Berakhot 9:2": MISHNAH_BERAKHOT_9_2}
 
 
@@ -59,6 +60,15 @@ class Amud:
 
     def contains(self, other):
         return other.normal().startswith(self.value + ":")
+
+
+class WholeDaf(Amud):
+    """A whole Bavli daf ("Berakhot 6"), both amudim."""
+
+    def __init__(self, normal):
+        super().__init__(normal + "a")
+        self.value = normal
+        self.toSections = [self.sections[0] + 1]
 
 
 class Mishnah:
@@ -129,6 +139,23 @@ class QuotedBavliReadingTest(unittest.TestCase):
         # A run as strong as a proof anywhere in the quotation keeps it ambiguous.
         text = ("אמרו (ברכות ו, ב) כל אדם שיש בו יראת שמים דבריו נשמעין ואף מי שאוכל מעט "
                 "וברך על פירות האילן בורא פרי האדמה יצא")
+        self.assertIsNone(self.read(text))
+
+    def test_an_amud_mark_on_a_lone_numeral_inside_its_bracket(self):
+        refs = [Mishnah("Mishnah Berakhot 6"), WholeDaf("Berakhot 6")]
+        parts = [("NAMED", "ברכות"), ("NUMBERED", "ו'")]
+        for text in ("ונודע אומרם (ברכות ו'.) דבר אחר לגמרי", "כדאמרינן [ברכות ו':] ועוד",
+                     "כדתניא [ברכות ו'. שבת יב:] ועוד"):
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text, "ברכות ו'", parts, refs), "Berakhot 6")
+        for text in ("ונודע אומרם (ברכות ו'). דבר אחר",  # a period after the bracket ends a sentence
+                     "ונודע אומרם ברכות ו'. דבר אחר",  # no bracket
+                     "ונודע אומרם (ברכות ו' .) דבר אחר",  # not attached to the numeral
+                     "ובמשנה (ברכות ו'.) דבר אחר"):  # the clause names the Mishnah
+            with self.subTest(text=text):
+                self.assertIsNone(self.read(text, "ברכות ו'", parts, refs))
+        # An amud letter after the numeral is a mishnah number as well: no mark evidence.
+        text = "ונודע אומרם (ברכות ו, ב.) דבר אחר לגמרי"
         self.assertIsNone(self.read(text))
 
     def test_a_clause_naming_the_mishnah_or_another_work(self):

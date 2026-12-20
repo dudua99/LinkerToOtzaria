@@ -3852,14 +3852,37 @@ def _qe_mishnah_holds(after, before, mishnah) -> bool:
                for tokens in (after, before))
 
 
+def _amud_marked_numeral(rr, content) -> bool:
+    """Whether a lone daf numeral carries an amud mark inside its bracket: "[חולין ו'.]", "(סנה' ה':)".
+
+    "." and ":" mark amud a and b; no mishnah is numbered by them. The mark must
+    follow the numeral at once, and the numeral stand inside an open "(" or "["
+    that closes after it: a period after the bracket ends a sentence.
+    """
+    parts = list(getattr(rr.raw_entity, "raw_ref_parts", ()) or ())
+    if len(parts) != 2:
+        return False
+    raw_start = rr.raw_entity.span.range[0]
+    numeral_end = raw_start + parts[1].span.range[1]
+    mark = re.match(r"['׳]?[.:]", content[numeral_end:numeral_end + 2])
+    if mark is None:
+        return False
+    head = content[max(0, raw_start - 40):numeral_end]
+    tail = content[numeral_end + mark.end():numeral_end + mark.end() + 80]
+    opened = max(head.rfind("("), head.rfind("[")) > max(head.rfind(")"), head.rfind("]"))
+    shut = re.search(r"[()\[\]]", tail)
+    return opened and shut is not None and shut.group() in ")]"
+
+
 def quoted_bavli_reading(rr, content, citation_starts=(), source_ref=None, source_title=""):
     """The Bavli daf of a citation the resolver also reads as its tractate's Mishnah, proved by quotation.
 
     "(ברכות ו, ב) כל אדם שיש בו יראת שמים" is both Berakhot 6b and Mishnah Berakhot
     6:2, and the drop policy loses it. Most writers mean the daf, but the address
-    alone never says so. Only the words quoted at the citation decide: right after it
-    (quote_chooses: the daf proves them, the Mishnah holds no run of them) or right
-    before it (a run ending at the citation, _qe_before_proves). A Mishnah that holds
+    alone never says so. Only positive evidence decides: the words quoted right after
+    it (quote_chooses: the daf proves them, the Mishnah holds no run of them) or right
+    before it (a run ending at the citation, _qe_before_proves), or an amud mark on a
+    lone daf numeral inside its bracket ("[חולין ו'.]", _amud_marked_numeral). A Mishnah that holds
     a run of either quotation, a chapter-shaped address ("(פ' ט')"), a clause or a
     source that names the Mishnah, the Yerushalmi or the Tosefta, an "שם", a
     relative word or a third reading all leave it ambiguous (dropped, as before).
@@ -3898,6 +3921,9 @@ def quoted_bavli_reading(rr, content, citation_starts=(), source_ref=None, sourc
         return None  # the words may be quoted from the Mishnah
     if quote_chooses(after, mishnah, [bavli]) is not None or _qe_before_proves(before, bavli):
         return bavli
+    if (_amud_marked_numeral(rr, content) and _WHOLE_DAF_RE.match(bavli.normal())
+            and len(getattr(mishnah, "sections", ()) or ()) == 1):
+        return bavli  # "[חולין ו'.]": the whole daf; its amud is narrowed downstream (amud_marked_daf)
     return None
 
 
