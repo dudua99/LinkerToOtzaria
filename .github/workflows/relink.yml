@@ -802,6 +802,7 @@ jobs:
         id: compute
         continue-on-error: ${{ inputs.target == 'kaggle' }}
         env:
+          RELINK_DRY_RUN: ${{ inputs.dry_run }}
           # The local ROCm host serves raw NER from ONE model process.  5310abe
           # (2026-09-03) tried two, reading the 2026-09-02 full relink (one process
           # saturated at ~400 texts/s, GPU ~70%) as headroom - but with two processes
@@ -1038,6 +1039,24 @@ jobs:
             perf_phase plan start
             "$SEF_PROJECT/.venv/bin/python" src/incremental.py "${PLAN_ARGS[@]}"
             perf_phase plan end
+            # Empty delta + identical lineage packs the payload already published:
+            # hand the publisher a pointer to it instead of packing and uploading again.
+            if [ "$TARGET" = local ] && [ "$RELINK_DRY_RUN" != true ]; then
+              REUSE_PUBLISHED="$(jq -r .release_tag baseline/published_release.json 2>/dev/null || true)"
+              rm -f "$RUN_DIR/reuse-release.json" "$RUN_DIR/reuse.json"
+              [ -z "$REUSE_PUBLISHED" ] || gh api "repos/$GITHUB_REPOSITORY/releases/tags/$REUSE_PUBLISHED" \
+                > "$RUN_DIR/reuse-release.json" 2>/dev/null || rm -f "$RUN_DIR/reuse-release.json"
+              rc_reuse=0
+              python3 ci/reuse_release.py decide --plan "$PLAN" --meta meta.json \
+                --published baseline/published_release.json --sefaria-tag "$SEF_TAG" \
+                --engine-fingerprint "$FINGERPRINT" --release-json "$RUN_DIR/reuse-release.json" \
+                --output "$RUN_DIR/reuse.json" || rc_reuse=$?
+              [ "$rc_reuse" -eq 0 ] || [ "$rc_reuse" -eq 10 ] || exit "$rc_reuse"
+              if [ "$rc_reuse" -eq 0 ]; then
+                echo "reuse=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
             if [ "$TARGET" = local ] && [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["changed"]))' "$PLAN")" -gt 0 ]; then
               perf_phase model_startup start
               LINKER_STACK_ROLE=full bash ci/setup_stack.sh 9>&-
@@ -1198,7 +1217,7 @@ jobs:
       # Both are skipped on dry_run: a canary measures the engine, ships nothing.
 
       - name: Pack content-addressed linker_links.zst (compute only)
-        if: ${{ !inputs.dry_run && inputs.target != 'kaggle' && steps.compute.outcome == 'success' }}
+        if: ${{ !inputs.dry_run && inputs.target != 'kaggle' && steps.compute.outcome == 'success' && steps.compute.outputs.reuse != 'true' }}
         run: bash ci/with_perf_phase.sh "$RUN_DIR/perf/phases.jsonl" pack bash ci/pack_and_publish.sh
 
       # Bind the payload to the exact inputs it was linked against so the waiting build
@@ -1212,12 +1231,18 @@ jobs:
           SNAPSHOT_ZST_SHA256: ${{ steps.inputs.outputs.snapshot_zst_sha256 }}
           RELINK_RUN_ID: ${{ github.run_id }}
           RELINK_RUN_ATTEMPT: ${{ github.run_attempt }}
+          REUSE: ${{ steps.compute.outputs.reuse }}
           RELINK_REQUEST_ID: ${{ inputs.relink_request_id }}
           PARENT_RUN_ID: ${{ inputs.library_run_id }}
           PARENT_RUN_ATTEMPT: ${{ inputs.parent_run_attempt }}
         run: |
           set -euo pipefail
-          PAYLOAD_SHA256="$(sha256sum linker_links.zst | cut -d' ' -f1)" \
+          if [ "$REUSE" = true ]; then
+            PAYLOAD_SHA256="$(jq -er .payload_sha256 "$RUN_DIR/reuse.json")"
+          else
+            PAYLOAD_SHA256="$(sha256sum linker_links.zst | cut -d' ' -f1)"
+          fi
+          PAYLOAD_SHA256="$PAYLOAD_SHA256" \
           ENGINE_FINGERPRINT="$(sort stack/engine_fingerprint.txt | tr '\n' ';')policy=drop;bavli=0" \
           LINKER_COMMIT="$(git rev-parse HEAD)" \
           python3 - <<'PY'
@@ -1250,7 +1275,7 @@ jobs:
       # workspace the handoff tar is built from, and re-validates it at the producer so a
       # malformed object can never reach a release.
       - name: Collect relink work provenance
-        if: ${{ !inputs.dry_run && inputs.target != 'kaggle' && steps.compute.outcome == 'success' }}
+        if: ${{ !inputs.dry_run && inputs.target != 'kaggle' && steps.compute.outcome == 'success' && steps.compute.outputs.reuse != 'true' }}
         run: |
           set -euo pipefail
           rm -f relink_work.json
@@ -1286,7 +1311,7 @@ jobs:
           retention-days: 14
 
       - name: Retain verified local artifact-store payload
-        if: ${{ !inputs.dry_run && inputs.target == 'local' && steps.compute.outcome == 'success' }}
+        if: ${{ !inputs.dry_run && inputs.target == 'local' && steps.compute.outcome == 'success' && steps.compute.outputs.reuse != 'true' }}
         run: |
           set -euo pipefail
           payload_sha="$(tr -d '\r\n' < linker_links.zst.sha256)"
@@ -1308,11 +1333,19 @@ jobs:
       - name: Publish verified publisher handoff release
         id: publish_handoff
         if: ${{ !inputs.dry_run && inputs.target != 'kaggle' && steps.compute.outcome == 'success' }}
+        env:
+          REUSE: ${{ steps.compute.outputs.reuse }}
         run: |
           set -euo pipefail
           OPTIONAL_PERF=()
           [ ! -f perf_summary.json ] || OPTIONAL_PERF+=(perf_summary.json)
-          tar -cf publisher_handoff.tar linker_links.zst linker_links.zst.sha256 relink_manifest.json relink_work.json baseline meta.json "${OPTIONAL_PERF[@]}"
+          if [ "$REUSE" = true ]; then
+            # Only the manifest and the pointer to the already published payload ship.
+            cp "$RUN_DIR/reuse.json" reuse.json
+            tar -cf publisher_handoff.tar relink_manifest.json reuse.json
+          else
+            tar -cf publisher_handoff.tar linker_links.zst linker_links.zst.sha256 relink_manifest.json relink_work.json baseline meta.json "${OPTIONAL_PERF[@]}"
+          fi
           sha256sum publisher_handoff.tar | cut -d' ' -f1 > publisher_handoff.tar.sha256
           bash ci/publish_release_handoff.sh \
             "linker-publisher-handoff-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
@@ -1448,7 +1481,7 @@ jobs:
               echo "unpublished payload retained for recovery: $preserved"
             fi
           fi
-          rm -rf inputs artifacts line-baseline linker_links.zst linker_links.zst.sha256 relink_manifest.json relink_work.json raw_ner_handoff.tar.zst raw_ner_handoff.tar.zst.sha256 raw_ner_checkpoint.tar.zst raw_ner_checkpoint.tar.zst.sha256 "$RUN_DIR/ner-handoff" "$RUN_DIR/ner-plan.json"
+          rm -rf inputs artifacts line-baseline linker_links.zst linker_links.zst.sha256 relink_manifest.json relink_work.json reuse.json raw_ner_handoff.tar.zst raw_ner_handoff.tar.zst.sha256 raw_ner_checkpoint.tar.zst raw_ner_checkpoint.tar.zst.sha256 "$RUN_DIR/ner-handoff" "$RUN_DIR/ner-plan.json"
 
   resolve:
     name: Resolve raw NER on the durable CPU host
@@ -1883,7 +1916,34 @@ jobs:
           gh release download "$tag" -p publisher_handoff.tar -p publisher_handoff.tar.sha256 -D handoff-download
           python3 ci/unpack_publisher_handoff.py \
             handoff-download/publisher_handoff.tar handoff-download/publisher_handoff.tar.sha256 handoff
+      - name: Detect a reuse handoff (pointer to the already published payload)
+        id: shape
+        run: |
+          if [ -f handoff/reuse.json ]; then echo "reuse=true" >> "$GITHUB_OUTPUT"; else echo "reuse=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Validate reuse handoff and select the published release
+        id: reused
+        if: steps.shape.outputs.reuse == 'true'
+        env:
+          EXPECTED_REQUEST_ID: ${{ inputs.relink_request_id }}
+          EXPECTED_PARENT_RUN_ID: ${{ inputs.library_run_id || '0' }}
+          EXPECTED_PARENT_RUN_ATTEMPT: ${{ inputs.parent_run_attempt || '0' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          payload="$(jq -er .payload_sha256 handoff/reuse.json)"
+          tag="$(jq -er .release_tag handoff/reuse.json)"
+          python3 ci/validate_relink_manifest.py handoff/relink_manifest.json \
+            --payload-sha256 "$payload" --linker-commit "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --request-id "$EXPECTED_REQUEST_ID" --parent-run-id "$EXPECTED_PARENT_RUN_ID" \
+            --parent-run-attempt "$EXPECTED_PARENT_RUN_ATTEMPT"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/reuse-release.json"
+          python3 ci/reuse_release.py verify --reuse handoff/reuse.json \
+            --release-json "$RUNNER_TEMP/reuse-release.json"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "payload_sha256=$payload" >> "$GITHUB_OUTPUT"
       - name: Validate compute handoff strictly
+        if: steps.shape.outputs.reuse != 'true'
         env:
           EXPECTED_REQUEST_ID: ${{ inputs.relink_request_id }}
           EXPECTED_PARENT_RUN_ID: ${{ inputs.library_run_id || '0' }}
@@ -1908,6 +1968,7 @@ jobs:
             --require-pool-accounting
       - name: Publish content-addressed release without clobber
         id: release
+        if: steps.shape.outputs.reuse != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -2007,10 +2068,12 @@ jobs:
           fi
           gh release edit "$tag" --latest
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "payload_sha256=$payload_digest" >> "$GITHUB_OUTPUT"
       - name: Expose exact payload pointer to the waiting Seforim build
         id: output_pointer
         env:
-          LINKER_RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          LINKER_RELEASE_TAG: ${{ steps.release.outputs.tag || steps.reused.outputs.tag }}
+          PAYLOAD_SHA256: ${{ steps.release.outputs.payload_sha256 || steps.reused.outputs.payload_sha256 }}
           RELINK_REQUEST_ID: ${{ inputs.relink_request_id }}
         run: |
           set -euo pipefail
@@ -2018,7 +2081,7 @@ jobs:
           perf_phase_begin "$RUNNER_TEMP/linker-publisher-perf/phases.jsonl" pointer || true
           mkdir -p output-pointer
           jq -cS -n --arg release_tag "$LINKER_RELEASE_TAG" \
-            --arg payload_sha256 "$(tr -d '\r\n' < handoff/linker_links.zst.sha256)" \
+            --arg payload_sha256 "$PAYLOAD_SHA256" \
             --arg request_id "$RELINK_REQUEST_ID" --argjson run_id "$GITHUB_RUN_ID" \
             --argjson run_attempt "$GITHUB_RUN_ATTEMPT" \
             '{schema_version:1,release_tag:$release_tag,payload_sha256:$payload_sha256,
@@ -2031,6 +2094,10 @@ jobs:
             "$GITHUB_SHA" output-pointer/linker_release_pointer.json output-pointer/relink_manifest.json
       - name: Commit baseline only after all immutable releases exist
         id: baseline_commit
+        if: steps.shape.outputs.reuse != 'true'
+        env:
+          LINKER_RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          PAYLOAD_SHA256: ${{ steps.release.outputs.payload_sha256 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -2039,6 +2106,11 @@ jobs:
           rm -rf baseline
           cp -R handoff/baseline baseline
           cp handoff/meta.json meta.json
+          # Names the release a later empty-delta relink may point at instead of repacking.
+          jq -cS -n --arg tag "$LINKER_RELEASE_TAG" --arg payload "$PAYLOAD_SHA256" \
+            --arg meta "$(sha256sum meta.json | cut -d' ' -f1)" \
+            '{schema_version:1,release_tag:$tag,payload_sha256:$payload,meta_sha256:$meta}' \
+            > baseline/published_release.json
           git config user.name github-actions[bot]
           git config user.email github-actions[bot]@users.noreply.github.com
           git add baseline meta.json

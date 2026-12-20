@@ -447,8 +447,8 @@ class ReleaseCarriesTheWorkObjectTest(unittest.TestCase):
         # ci/validate_relink_manifest.py holds relink_manifest.json to — otherwise two
         # files on one release could name two different runs.
         coordinates = '--run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"'
-        # 3 work validators + the publisher's manifest validator.
-        self.assertEqual(self.workflow.count(coordinates), 4)
+        # 3 work validators + the publisher's two manifest validators (full and reuse).
+        self.assertEqual(self.workflow.count(coordinates), 5)
         for call in ("python3 ci/validate_relink_work.py relink_work.json \\\n"
                      "            " + coordinates,
                      "python3 ci/validate_relink_work.py handoff/relink_work.json \\\n"
