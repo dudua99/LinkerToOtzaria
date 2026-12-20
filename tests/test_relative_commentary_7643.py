@@ -24,9 +24,13 @@ SEGMENTS = {
     'Rashi on Shabbat 5a': ['לעולם בעומד - פירש'],
     'Tosafot on Shabbat 95a': ['והמכבד - וא"ת'],
     'Tosafot on Shabbat 73a': ['הקוצר לבהמתו - וא"ת'],
+    'Rashi on Shabbat 5b': ['בהעלם אחד - שלא נודע לו בינתים'],
+    # שפת אמת על עירובין 355: "רש"י לקמן (פ'.) ד"ה חדשה מהו" misprints ס' (60a) as פ' (80a).
+    'Rashi on Eruvin 80a': ['ואין טועמין מפירותיה - עד שיעשר', 'נצרפי - כרך גדול'],
+    'Rashi on Eruvin 60a': ['חדשה מהו - עיר שנתחדשה'],
 }
-HEBREW = {'Shabbat': 'שבת', 'Makkot': 'מכות'}
-LAST = {'Shabbat': 157, 'Makkot': 24}
+HEBREW = {'Shabbat': 'שבת', 'Makkot': 'מכות', 'Eruvin': 'עירובין'}
+LAST = {'Shabbat': 157, 'Makkot': 24, 'Eruvin': 105}
 
 
 class Ref:
@@ -79,6 +83,9 @@ class Ref:
         return [Ref(f'{self.container}:{k}:1') for k in range(1, len(self.segments()) + 1)]
 
     def text(self, _lang):
+        if not self.sections:  # a whole commentary: its jagged array of amudim
+            nested = [[[t] for t in v] for k, v in SEGMENTS.items() if k.startswith(self.value + ' ')]
+            return NS(text=nested, as_string=lambda: '')
         texts = self.segments()
         if self.segment is None:
             return NS(as_string=lambda: ' '.join(texts))
@@ -93,6 +100,8 @@ class RelativeCommentaryTest(unittest.TestCase):
     def setUp(self):
         lb._TARGET_TEXT_CACHE.clear()
         self.addCleanup(lb._TARGET_TEXT_CACHE.clear)
+        lb._COMMENTARY_OPENINGS.clear()
+        self.addCleanup(lb._COMMENTARY_OPENINGS.clear)
         self.addCleanup(mock.patch.stopall)
         self.leaf = object()
         module = types.ModuleType('sefaria.model.linker.ref_part')
@@ -100,6 +109,7 @@ class RelativeCommentaryTest(unittest.TestCase):
         mock.patch.dict(sys.modules, {'sefaria.model.linker.ref_part': module}).start()
         mock.patch.object(lb, '_bavli_chapter_books', return_value=(
             ('Shabbat', ('שבת',), ()), ('Makkot', ('מכות',), ()), ('Chullin', ('חולין',), ()),
+            ('Eruvin', ('עירובין',), ()),
             ('Bava Metzia', ('בבא מציעא', 'ב"מ'), ()))).start()
         mock.patch.object(lb, 'chapter_led_citation', return_value=None).start()
         named = {'הרשב"א': 'Rashba', 'בחולין': 'Chullin'}
@@ -203,6 +213,39 @@ class RelativeCommentaryTest(unittest.TestCase):
         anchor = 'תוס\' לקמן עב: (ד"ה הקוצר'
         self.assertEqual(self.run_line(text, anchor, [('NAMED', "תוס'"), ('RELATIVE', 'לקמן'),
                                                       ('NUMBERED', 'עב:'), ('DH', 'ד"ה הקוצר')]), [])
+
+    def test_misprinted_daf_whose_heading_opens_elsewhere_is_dropped(self):
+        # QA regression: שפת אמת על עירובין line 355 (heading דף נט.).
+        text = ('ועפ"ז יתיישב ג"כ לשון רש"י לקמן (פ\'.) ד"ה חדשה מהו ע"ש דבעיר קטנה '
+                'שייך נמי שיור אף בפחות מנ\' דיורין כדכתיבנא:')
+        anchor = 'רש"י לקמן (פ\'.'
+        book = lb.BookKey('MoreBooks', 'שפת אמת על עירובין')
+        rows = self.run_line(text, anchor, [('NAMED', 'רש"י'), ('RELATIVE', 'לקמן'), ('NUMBERED', "פ'.")],
+                             book=book, headings=[(1, '<h2>דף נט.</h2>', 'x 2')])
+        self.assertEqual(rows, [])
+
+    def test_heading_inside_the_amud_text_keeps_the_printed_amud(self):
+        # "בהעלם" opens Rashi 5b, but is also inside Rashi 72b's text: no contradiction.
+        text = 'עי\' רש"י לקמן עב: (ד"ה בהעלם)'
+        anchor = 'רש"י לקמן עב: (ד"ה בהעלם'
+        rows = self.run_line(text, anchor, [('NAMED', 'רש"י'), ('RELATIVE', 'לקמן'),
+                                            ('NUMBERED', 'עב:'), ('DH', 'ד"ה בהעלם')])
+        self.assertEqual(rows, [('Rashi on Shabbat 72b', 'רש"י לקמן עב:', 'below')])
+
+    def test_recovered_commentary_is_not_an_ibid_antecedent(self):
+        # Sefaria resolved the following "שם" from its own, older history. The new record
+        # was never in that history, so it must not exempt the ibid from its proof.
+        text = 'עי\' תוס\' לקמן עב: ד"ה הניחא, ושם ד"ה לעולם'
+        first = citation(text, 'תוס\' לקמן עב: ד"ה הניחא', [('NAMED', "תוס'"), ('RELATIVE', 'לקמן'),
+                         ('NUMBERED', 'עב:'), ('DH', 'ד"ה הניחא')], failed=True)
+        ibid = citation(text, 'ושם ד"ה לעולם', [('IBID', 'ושם'), ('DH', 'ד"ה לעולם')],
+                        [Ref('Tosafot on Shabbat 5a:1:1')])
+        self.linker.bulk_link = lambda *_a, **_k: [NS(resolved_refs=[first, ibid])]
+        source = (9, text, 'איזהו מקומן על שבת 10')
+        positions = lb.talmud_positions(BOOK, sorted(HEADINGS + [source]), Ref)
+        rows, _ = lb.process_batch(self.linker, BOOK, [source], self.fail,
+                                   context_ref_factory=Ref, talmud_positions=positions)
+        self.assertEqual([r.target_ref for r in rows], ['Tosafot on Shabbat 72b:3:1'])
 
     def test_end_of_heading_marks_narrow_to_that_heading(self):
         for dh in ('סוד"ה הניחא', '(סוף ד"ה הניחא)', 'בסוד"ה הניחא'):

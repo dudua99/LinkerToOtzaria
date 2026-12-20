@@ -2733,6 +2733,7 @@ def process_batch(
                 chapter_ibid = False
                 supported_biblical = False
                 local_target_ref = None
+                commentary_relative = None
                 source_relative = None if named_work is not None else explicit_own_relative_ref(
                     linker, rr, content, start, end, relative_source, context_ref_factory)
                 preserves_own_history = (source_relative is not None and original_ref is not None
@@ -2978,7 +2979,6 @@ def process_batch(
                     ) or untitled_relative_ref(
                         anchor_text, position, context_ref_factory
                     ) or chapter_located_relative_ref(anchor_text, position, context_ref_factory)
-                    commentary_relative = None
                     if recovered is None:
                         # "תוס' לקמן עב: (ד"ה באומר)": the named commentary on the
                         # line's own tractate, proved and scoped by the helper itself.
@@ -3076,6 +3076,10 @@ def process_batch(
                                antecedent if own_ibid else None if ownership_base_repaired else ref)
                 if tanakh_relative is not None:
                     history_ref = tanakh_relative[2]  # the verse, also under a self display
+                if commentary_relative is not None:
+                    # Like a text-rebuilt citation: Sefaria's own "שם" history never saw it,
+                    # so it must not exempt a following ibid from its proof.
+                    history_ref = None
                 if own_ibid:
                     last_ref = antecedent
                 # Upgrade only after the base citation passed every normal
@@ -6653,7 +6657,7 @@ def _dh_tokens(text, limit=24):
         token = re.sub(r'[^א-ת"\']', '', raw).lstrip('"\'')
         if re.search(r'[א-ת]', token):
             tokens.append(token)
-            if len(tokens) >= limit:
+            if limit is not None and len(tokens) >= limit:
                 break
     return tokens
 
@@ -6948,6 +6952,39 @@ _QUOTATION_CLOSE_RE = re.compile(
     r'(?<![א-ת"\'])(?:עכ"ל|עכ"ד|עכל"ה|עכלה"ק|עד\s+כאן\s+לשונו|ע"כ(?=\s*[.:;)\]]))(?![א-ת"\'])')
 
 
+def _dh_words_in(cited, tokens):
+    """Whether the cited heading's words occur consecutively anywhere in ``tokens``."""
+    return any(_dh_prefix_length(cited, tokens[at:at + 4 * len(cited) + 8]) == len(cited)
+               for at in range(len(tokens)))
+
+
+_COMMENTARY_OPENINGS = {}
+
+
+def _commentary_openings(title, ref_factory):
+    """Opening words of every segment of a whole commentary, cached per title."""
+    if title not in _COMMENTARY_OPENINGS:
+        openings = []
+
+        def walk(node):
+            if isinstance(node, str):
+                tokens = _dh_tokens(node)
+                if tokens:
+                    openings.append(tokens)
+            elif isinstance(node, (list, tuple)):
+                for child in node:
+                    walk(child)
+        try:
+            walk(ref_factory(title).text('he').text)
+        except Exception as error:
+            if not any(cls.__name__ == 'InputError' for cls in type(error).__mro__):
+                raise
+        if len(_COMMENTARY_OPENINGS) >= 64:
+            _COMMENTARY_OPENINGS.pop(next(iter(_COMMENTARY_OPENINGS)))
+        _COMMENTARY_OPENINGS[title] = openings
+    return _COMMENTARY_OPENINGS[title]
+
+
 def _writer_relative_owner_is_clear(prefix, writer, tractate):
     """Whether the words before "<writer> לקמן/לעיל" leave the writer and tractate as printed.
 
@@ -6998,7 +7035,8 @@ def relative_commentary_citation(rr, content, start, end, position, ref_factory)
     commentary on that tractate at the printed amud, on the stated side of the line.
     The amud must exist with text; a printed DH narrows it only to the one segment it
     opens (commentary_dh_citation's matcher); otherwise the amud itself is the
-    target, unless that heading opens a segment only on an adjacent amud. Another named work in the clause, a gloss or self-reference on the
+    target, unless that heading opens a segment only on an adjacent amud, or its
+    words are absent from the amud yet open a segment elsewhere in the commentary. Another named work in the clause, a gloss or self-reference on the
     commentary, an open quotation of another author, or any doubt leaves it unlinked.
     """
     if (ref_factory is None or position is None or not getattr(rr, 'resolution_failed', False)
@@ -7065,6 +7103,12 @@ def relative_commentary_citation(rr, content, start, end, position, ref_factory)
                     if _dh_segment_matches(title, (near + 1) // 2, ('א' if near % 2 else 'ב',),
                                            cited, closed, ref_factory)[0] is not None:
                         return None
+                # Words absent from the printed amud that open a heading elsewhere in
+                # the commentary: a misprinted daf ("פ'." for "ס'."), not a lost heading.
+                if (not _dh_words_in(cited, _dh_tokens(amud.text('he').as_string(), limit=None))
+                        and any(_dh_prefix_length(cited, opening) == len(cited)
+                                for opening in _commentary_openings(title, ref_factory))):
+                    return None
             # Otherwise the printed amud stands: Sefaria's text may lack that
             # heading (Tosafot on Shabbat 72b:1:2 is empty), and no segment is guessed.
             if segment is not None and target_has_text(segment):
