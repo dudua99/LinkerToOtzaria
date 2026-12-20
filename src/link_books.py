@@ -10655,9 +10655,13 @@ def _bp_quote_words(text: str) -> list:
 _BP_INLINE_TAG_RE = re.compile(r"</?(?:big|small|span|sup|sub|b|i|u|font)(?:\s[^>]*)?>", re.I)
 
 
+# The written form (ketiv) of a word read otherwise: quoters quote the reading (qere).
+_BP_KETIV_RE = re.compile(r'<span class="mam-kq-k">.*?</span>', re.S)
+
+
 def bare_portion_words(text: str) -> str:
     """" key key key " for a portion's Hebrew text; single letters are {פ}/{ס} marks."""
-    words = hebrew_quote_words(_BP_INLINE_TAG_RE.sub("", text))
+    words = hebrew_quote_words(_BP_INLINE_TAG_RE.sub("", _BP_KETIV_RE.sub("", text)))
     return " " + " ".join(_bp_key(w) for w in words if len(w) > 1) + " "
 
 

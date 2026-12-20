@@ -201,6 +201,11 @@ class BarePortionNameTest(unittest.TestCase):
         self.assertFalse(self.misread("כמבואר בפרשת (לך לך) [וירא] עיין שם", "וירא", vayera))
         self.assertTrue(self.misread("ואמר (לך לך) [וירא] עיין שם", "וירא", vayera))
 
+    def test_ketiv_is_not_quoted(self):
+        text = ('אִם־רָעָ֞ה בְּעֵינֵ֧י אֲדֹנֶ֛יהָ אֲשֶׁר־<span class="mam-kq"><span class="mam-kq-q">[ל֥וֹ]</span> '
+                '<span class="mam-kq-k">(לא)</span></span> יְעָדָ֖הּ וְהֶפְדָּ֑הּ')
+        self.assertIn(" אשר ל יעדה הפדה ", link_books.bare_portion_words(text))
+
     def test_lemma_of_scripture_stays_dropped(self):
         # "נח שם חם ויפת" (1 Chronicles 1:4 and its commentaries) opens a line: a lemma.
         self.assertTrue(self.misread("נח שם חם ויפת. כתיב ויקרא את שמו נח", "נח", NOACH))
