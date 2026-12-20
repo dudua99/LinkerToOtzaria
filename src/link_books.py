@@ -4646,14 +4646,323 @@ def parenthesized_address(linker, rr, content: str, context_ref):
     span_range = (span.range[0], alias_address_end(resolved, content, target)) if resolved.is_ambiguous else span.range
     if getattr(getattr(resolved, "context_type", None), "name", None) == "CURRENT_BOOK":
         return None
-    if not all(_locates_only(part) for part in raw.raw_ref_parts[:first]) and not lead_names_other_works(
-            linker, raw, first, target, content):
-        return None
     raw_start, raw_end = raw.span.range
     text = content[raw_start:raw_end]
     lead = text[raw.raw_ref_parts[0].span.range[0]:text.index("(")]
+    phrase = ()
+    if not all(_locates_only(part) for part in raw.raw_ref_parts[:first]) and not lead_names_other_works(
+            linker, raw, first, target, content):
+        # Otzaria/otzaria#7372: "דבהמוכר בית (ב"ב דף סו.)", "בזבחים פ' ב"ש (זבחים דף מה:)".
+        close = content.find(")", span.range[0])
+        address = content[span.range[0]:close if close >= 0 else len(content)]
+        phrase = None if resolved.is_ambiguous or _phrase_attributed(content, raw_start, lead, close) else (
+            chapter_phrase_chapters(lead, target, address))
+        if phrase is None:
+            return None
     chapters = tuple(c for c in named_chapters(lead, target) if c.overlaps(target))
+    chapters += tuple(c for c in phrase if all(c.normal() != k.normal() for k in chapters))
     return target, span_range, chapters, bool(resolved.is_ambiguous)
+
+
+# -- A chapter phrase before a parenthesized Bavli address (Otzaria/otzaria#7372) --
+#
+# "וקשה דבהמוכר בית (ב"ב דף סו.)": the NER joins a chapter name that Sefaria spells
+# otherwise ("המוכר את הבית") to the explicit address, and the whole citation fails.
+# The parenthesis is complete on its own; the lead only has to be shown to name a
+# place in that same tractate and nothing else: no commentator, other work, ibid or
+# stray word. chapter_phrase_chapters reads the lead as
+#     [genre word]* [the tractate itself] [chapter locator]* [chapter name] [ד+the tractate]
+# ("בגמרא", "ובזבחים", "בפ'", "ב"ש"). A name Sefaria knows must contain the address;
+# a printed abbreviation, truncation, spelling or numeral is matched word by word
+# within the tractate's own chapters only (_phrase_name_chapters).
+_PHRASE_GENRES = frozenset({
+    "גמרא", "גמ'", "גמ", "תלמוד", "בבלי", "ש\"ס", "משנה", "משנת", "מתני'", "מתניתין",
+    "ברייתא", "בריית'", "מימרא", "סוגיא", "סוגיין", "הדיא",
+})
+_PHRASE_GENRE_PREFIXES = ("", "ו", "ב", "ה", "ד", "מ", "ל", "וב", "וה", "וד", "ומ", "דב", "דה", "בה", "מה", "ובה", "ודה")
+_PHRASE_WORD_PREFIXES = ("", "ו", "ב", "מ", "ד", "ל", "וב", "ומ", "וד", "דב", "דמ", "ודב", "ודמ")
+_PHRASE_LOCATOR_RE = re.compile(r'^ו?ד?[במ]?(?:פרק|פ\'|ר"פ|ס"פ|ריש|סוף|שי?להי)$')
+_PHRASE_ORDINAL_LOCATOR_RE = re.compile(r'^ו?ד?[במ]?(?:[רס]?פ"[א-ת]{1,2}|[רס]?פ\'[א-ת])$')
+_PHRASE_ORDINAL_WORDS = frozenset({
+    "קמא", "ראשון", "שני", "שלישי", "רביעי", "חמישי", "ששי", "שישי", "שביעי", "שמיני", "תשיעי",
+    "עשירי", "בתרא", "אחרון",
+})
+_PHRASE_NUMERAL_WORDS = {
+    "א'": ("אחד", "אחת"), "ב'": ("שני", "שתי", "שנים", "שניים", "שתים"),
+    "ג'": ("שלשה", "שלושה", "שלש", "שלוש"), "ד'": ("ארבעה", "ארבע"),
+    "ה'": ("חמשה", "חמישה", "חמש"), "ו'": ("ששה", "שישה", "שש"), "ז'": ("שבעה", "שבע"),
+    "ח'": ("שמונה",), "ט'": ("תשעה", "תשע"), "י'": ("עשרה", "עשר"),
+}
+# Words too common to show by themselves that a lead names a chapter.
+_PHRASE_WEAK_WORDS = frozenset({
+    "את", "על", "כל", "אין", "אלו", "אילו", "הן", "זה", "מי", "יש", "לא", "אם", "ר'", "רבי",
+    "קמא", "בתרא", "שני", "אחד", "בית", "יום", "דם", "הכל", "כיצד", "ואלו", "אחר", "אמר",
+})
+_PHRASE_SKIPPABLE = frozenset({"את", "על", "מן", "של", "ו"})
+# Words that name a writer or another work: never part of an unknown chapter name.
+_PHRASE_WORK_WORDS = frozenset({
+    "תוספות", "תוספתא", "ירושלמי", "ירושלמית", "מרדכי", "ספרי", "ספרא", "מכילתא", "מדרש", "זוהר",
+    "פירוש", "פירושו", "פי'", "הגהות", "הגה", "חידושי", "חדושי", "חידושיו", "חדושיו", "שיטה", "תשובה",
+    "תשובות", "ספר", "ספרו", "רבינו", "רבנו", "הרב", "פוסקים", "גאונים", "שם",
+})
+_PHRASE_CHAPTER_WORDS_RE = re.compile(r'(?:^|\s)(?:בבלי|גמרא|גמ\'|ש"ס|תלמוד|פרק|פ\'|ר"פ|ס"פ)(?:\s|$)')
+
+
+def _phrase_word(word: str) -> str:
+    """A word compared without its article, the vowel letters ו/י and a plural's final ן/ם."""
+    word = word.replace("'", "")
+    if len(word) > 3 and word.startswith("ה"):
+        word = word[1:]
+    word = word[:1] + re.sub("[וי]", "", word[1:])
+    return word[:-1] + "ם" if len(word) > 3 and word.endswith("ן") else word
+
+
+_PHRASE_WEAK_FORMS = frozenset(_phrase_word(w) for w in _PHRASE_WEAK_WORDS)
+
+
+def _phrase_tokens(lead: str) -> list[str]:
+    plain = _NIQQUD_RE.sub("", _plain_quotes(lead)).replace("[", "").replace("]", "")
+    return [t.strip(",.;:") for t in plain.split() if t.strip(",.;:")]
+
+
+def _phrase_unprefixed(token: str, prefixes=_PHRASE_WORD_PREFIXES):
+    return [token[len(p):] for p in prefixes if token.startswith(p) and len(token) - len(p) >= 2]
+
+
+@functools.lru_cache(maxsize=4096)
+def _phrase_bare_names(spelled) -> tuple:
+    """The chapter's own names as word lists, without locator words or ordinals."""
+    names = []
+    for name in sorted(spelled):
+        if _PHRASE_CHAPTER_WORDS_RE.search(name) or re.fullmatch(r'[רס]?פ"[א-ת]{1,2}|[א-ת]{1,2}\'?|[א-ת]"[א-ת]', name):
+            continue
+        names.append(tuple(name.split()))
+    return tuple(names)
+
+
+@functools.lru_cache(maxsize=128)
+def _phrase_other_tractates(title: str):
+    """(aliases, full chapter names, chapter-name first words) of every other Bavli tractate."""
+    aliases, names, firsts = set(), set(), set()
+    for other, other_aliases, chapters in _bavli_chapter_books():
+        if other == title:
+            continue
+        aliases.update(_plain_quotes(a) for a in other_aliases)
+        for _, spelled in chapters:
+            for name in _phrase_bare_names(spelled):
+                names.add(" ".join(name))
+                firsts.add(_phrase_word(name[0]))
+    return frozenset(aliases), frozenset(names), frozenset(firsts)
+
+
+def _phrase_match(words: list[str], name: list[str]) -> bool | None:
+    """Whether every printed word occurs in order in a chapter name (None: no match).
+
+    True when the match is distinctive: a full name, an abbreviation spanning words,
+    or a word that is not among _PHRASE_WEAK_WORDS.
+    """
+    def step(i, j, strong):
+        if i == len(words):
+            return strong or (j == len(name) and len(words) == len(name) > 1)
+        word = words[i]
+        for k in range(j, len(name)):
+            # The first printed word may skip leading words ("האומנין" for "השוכר את האומנין"),
+            # a later one only a particle ("המוכר בית" for "המוכר את הבית").
+            if k > j and i and any(w not in _PHRASE_SKIPPABLE for w in name[j:k]):
+                break
+            options = []
+            if _phrase_word(word) == _phrase_word(name[k]):
+                options.append((k + 1, _phrase_word(word) not in _PHRASE_WEAK_FORMS and len(_phrase_word(word)) >= 3))
+            if word in _PHRASE_NUMERAL_WORDS and name[k] in _PHRASE_NUMERAL_WORDS[word]:
+                options.append((k + 1, False))
+            if '"' in word:
+                letters = word.replace('"', "")
+                span = name[k:k + len(letters)]
+                if len(letters) >= 2 and len(span) == len(letters) and all(
+                        w.replace("'", "")[:1] == letter for w, letter in zip(span, letters)):
+                    options.append((k + len(letters), True))
+            for nxt, distinctive in options:
+                if step(i + 1, nxt, strong or distinctive):
+                    return True
+        return False
+
+    return True if words and step(0, 0, False) else None
+
+
+def _phrase_name_chapters(words: list[str], ref, *, prefixed: bool) -> tuple:
+    """The chapters of ref's tractate whose name the printed words spell."""
+    found = []
+    firsts = _phrase_unprefixed(words[0]) if prefixed else [words[0]]
+    for whole, spelled in _book_chapters(ref.index.title):
+        names = _phrase_bare_names(spelled)
+        if any(_phrase_match([first, *words[1:]], name) for first in firsts for name in names):
+            found.append(whole)
+    return tuple(found)
+
+
+def _phrase_tractate_words(tokens: list[str], aliases, prefixes) -> int:
+    """How many leading tokens spell one of ``aliases`` (0: none)."""
+    for alias in sorted(aliases, key=lambda a: -len(a.split())):
+        size = len(alias.split())
+        if len(tokens) >= size and any(
+                " ".join([first, *tokens[1:size]]) == alias for first in _phrase_unprefixed(tokens[0], prefixes)):
+            return size
+    return 0
+
+
+# A writer, a commentary or another work: whoever is named right before a chapter
+# phrase owns its address ("כמו שפרש"י בפרק ר"י (ע"ז ס')", "תוס' פ"ק דב"ק ד' י"א
+# ודמציעא פרק המפקיד (ב"מ לו:)"). A sage asking about the Gemara itself ("הקשה ר"ת
+# דבריש הנזקין") is not listed: his words point at the Talmud's page.
+_PHRASE_WRITER_RE = re.compile(
+    r'^ו?(?:כד|כש|כ|ד|ב|ל|מ|ש)?ה?(?:תוס\'?|תוספות|תוספ\'|תוספתא|תו\'|רש"י|פירש"י|פרש"י|פיר"ש|פרש"ת|רשב"ם|'
+    r'רי"ף|ר"ן|רא"ש|רשב"א|ריטב"א|רמב"ן|רמב"ם|ראב"ד|רא"ה|רז"ה|מרדכי|ירושלמי|ירוש\'|מהרש"א|מהרש"ל|'
+    r'נ"י|נמוק"י|נמוקי|מאירי|קונטרס|קונט\'|הגהות|הגה"מ|מקובצת|שטמ"ק|שאלתות|שאילתות|עיטור|טור|בה"ג|'
+    r'סמ"ג|סמ"ק|השגות|מלחמות|המאור|מכילתא|ספרי|ספרא|מדרש|זוהר|תד"ה|תוד"ה|'
+    r'חידושי|חדושי|חי\'|חידושיו|חדושיו|הלכות|הל\'|פסקי|תשובות|שו"ת)$')
+# Sages who write on the Talmud: they head a list of their own places ("כמו שכתב ר"ת
+# ודבפרק המוכר"), though alone they may ask about the Gemara itself.
+_PHRASE_LIST_WRITER_RE = re.compile(r'^ו?(?:כד|כש|כ|ד|ב|ל|מ|ש)?ה?(?:ר"ת|ר"י|ר"ח|ריב"א|ריצב"א|רשב"ם|ר"ש|ר"ם|רבינו|רבנו)$')
+# A daf number with its amud mark ("ל"ו.", "קיב:"), which does not end a sentence.
+_PHRASE_DAF_MARK = r'(?=[א-ת])ק?["\']?(?:ט[וז]|[יכלמנסעפצ]?["\']?[א-ט]?)["\']?[.:]'
+_PHRASE_HONORIFIC_RE = re.compile(r'ז"?ל|זצ"ל|נ"ע|ע"ה|זלה"ה|שם|גם')
+# A commentary's caption after the address: "(יבמות ל' ע"ב) בד"ה אשה".
+_PHRASE_CAPTION_RE = re.compile(r'\s*(?:<[^>]*>\s*)*ו?(?:ב|ס|ת|תו|בתוס\'|תוס\')?ד"ה')
+
+
+def _phrase_writer_words(words) -> bool:
+    return any(_PHRASE_WRITER_RE.match(w) for w in words)
+
+
+def _phrase_attributed(content: str, raw_start: int, lead: str, close: int) -> bool:
+    """Whether a chapter-phrase lead belongs to a writer's or another work's citation.
+
+    The words just before it (past honorifics and genre words) name a writer; the
+    lead continues a list governed by one ("ודפ' החובל" after "תוס' פ' נערה דף מ"ז");
+    or a commentary's caption follows the address.
+    """
+    if close >= 0 and _PHRASE_CAPTION_RE.match(_plain_quotes(content[close + 1:close + 24])):
+        return True
+    before = _NIQQUD_RE.sub("", _plain_quotes(content[max(0, raw_start - 200):raw_start]))
+    clause = re.split(r"[()\[\]:;.]", before)[-1]
+    # The last two words before it, past honorifics and a genre word the writer's own
+    # ("ממ"ש רש"י במתניתין דפרק זה בורר"); a conjoined genre word ("וסוגיין דהכא")
+    # opens a new item. "ובשאילתות דרב אחאי": a name may run on in a ד-construct.
+    seen = []
+    for word in reversed(_phrase_tokens(clause)):
+        if _PHRASE_HONORIFIC_RE.fullmatch(word):
+            continue
+        if any(t in _PHRASE_GENRES for t in _phrase_unprefixed(word, _PHRASE_GENRE_PREFIXES)):
+            if word.startswith("ו"):
+                break
+            continue
+        seen.append(word)
+        if len(seen) == 3 or len(seen) == 2 and not word.startswith("ד"):
+            break
+    if _phrase_writer_words(seen[:2]) or len(seen) == 3 and _phrase_writer_words(seen[2:]):
+        return True
+    tokens = _phrase_tokens(lead)
+    if tokens and tokens[0].startswith("וד") and len(tokens[0]) > 3:
+        # "ודפ' X" adds a place to a list; the list's head, the nearest writer or genre
+        # word back in its sentence, decides whose places these are ("תוס' פ"ק דב"ק ...
+        # ודמציעא", but "וסוגיין דהכא ודפ' הספינה", "דפ' חומר בקודש (...) ודפ' הרואה").
+        for raw_word in reversed(before.split()[-30:]):
+            word = raw_word.strip("()[],")
+            # A sentence ends at "." / ":" / ";" — not at an amud mark ("ל"ו.", "כ:").
+            if re.search(r"[.:;]$", word) and not re.fullmatch(_PHRASE_DAF_MARK, word):
+                break
+            word = word.strip(".:;")
+            if _PHRASE_WRITER_RE.match(word) or _PHRASE_LIST_WRITER_RE.match(word):
+                return True
+            if any(t in _PHRASE_GENRES for t in _phrase_unprefixed(word, _PHRASE_GENRE_PREFIXES)):
+                return False
+    return False
+
+
+def chapter_phrase_chapters(lead: str, ref, address: str = ""):
+    """The chapters (possibly none) a chapter-phrase lead places a Bavli address in, or None.
+
+    None rejects the lead: it holds anything besides the grammar above, its tractate
+    differs, its chapter name belongs only to chapters that do not contain the
+    address, or (without a locator word) the name is not one of the tractate's.
+    ``address`` is the parenthesis' own text, up to its ")".
+    """
+    if not _bavli_tractate_itself(ref.index):
+        return None
+    plain_address = _plain_quotes(address)
+    if re.search(r'דפי|רי"ף|רא"ש|ר"ן|מרדכי', plain_address):
+        return None  # "(קידושין כ: מדפי הרי"ף)": the Rif's own pages
+    if re.search(r'[.:]?\s+(?:ו?ב?(?:תוס\'|רש"י)\s+)?(?:ב|ס|ת|תו)?ד"ה', plain_address) and not re.search(
+            r'(?:ושם|וע"ש|ועי\'|ועיין)[^)]*ד"ה', plain_address):
+        return None  # "(גיטין דף לו. ד"ה בזמן)": a commentary's caption, not "(... ושם ד"ה)"
+    if re.match(r'\(?\s*ע"ז\s+(?:ע"[אב]|א\')(?![א-ת])', plain_address):
+        return None  # "(ע"ז ע"א)": daf 77 of the tractate named before, not Avodah Zarah
+    # One amud or one whole daf ("(גיטין דף עח"), never a range of dapim.
+    sections, to_sections = list(getattr(ref, "sections", ()) or ()), list(getattr(ref, "toSections", ()) or ())
+    if ref.is_range() and not (len(sections) == len(to_sections) == 1 and sections[0] % 2
+                               and to_sections[0] == sections[0] + 1):
+        return None
+    books = {title: (aliases, chapters) for title, aliases, chapters in _bavli_chapter_books()}
+    if ref.index.title not in books:
+        return None
+    aliases = {_plain_quotes(a) for a in books[ref.index.title][0]}
+    tokens = _phrase_tokens(lead)
+    if len(tokens) == 1 and '"' in tokens[0] and not re.match(r'ו?(?:ד|ב|דב)[א-ת]|ו?[רס]פ"|ו?פ"ק', tokens[0]):
+        return None  # "ור"י", "ופ"ה" (פירש הקונטרס): an acronym alone, not "בח"ה" / "דפ"ק"
+    while tokens and any(t in _PHRASE_GENRES for t in _phrase_unprefixed(tokens[0], _PHRASE_GENRE_PREFIXES)):
+        tokens = tokens[1:]
+    if tokens and re.fullmatch(r"ו?ב?מס(?:'|כת)", tokens[0]):
+        tokens = tokens[1:]
+        if not _phrase_tractate_words(tokens, aliases, ("",)):
+            return None
+    tokens = tokens[_phrase_tractate_words(tokens, aliases, _PHRASE_WORD_PREFIXES):] if tokens else tokens
+    if tokens and tokens[-1].startswith("ד") and len(tokens) > 1:
+        tail = tokens[-1][1:]
+        if tail in aliases:
+            tokens = tokens[:-1]
+        elif any(tail in {_plain_quotes(a) for a in other} for title, (other, _) in books.items()):
+            return None  # "בפ"ק דשבת (ביצה ...)": two tractates
+    locators = []
+    while tokens and (_PHRASE_LOCATOR_RE.match(tokens[0]) or _PHRASE_ORDINAL_LOCATOR_RE.match(tokens[0])):
+        locators.append(tokens.pop(0))
+    if not tokens and not locators:
+        return None
+    exact = named_chapters(" ".join(locators + tokens), ref) if locators else ()
+    ordinal = (any(_PHRASE_ORDINAL_LOCATOR_RE.match(t) for t in locators)
+               or (len(tokens) == 1 and (tokens[0] in _PHRASE_ORDINAL_WORDS or tokens[0] in _PHRASE_NUMERAL_WORDS
+                                         or re.fullmatch(r"[א-ת]{1,2}['\"]?|[א-ת]\"[א-ת]", tokens[0])
+                                         and not _phrase_name_chapters(tokens, ref, prefixed=False))))
+    if ordinal:
+        # A number names a chapter only through Sefaria's own ordinals ("פ"ק", "פרק שני").
+        if tokens and not (len(tokens) == 1 and exact):
+            return None
+        hits = tuple(c for c in exact if c.overlaps(ref))
+        return hits or None
+    if not tokens:
+        return None  # a bare "בר"פ" is left to the existing locator rule
+    named = exact or _phrase_name_chapters(tokens, ref, prefixed=not locators)
+    if named:
+        hits = tuple(c for c in named if c.overlaps(ref))
+        return hits or None  # the chapter named does not contain the address
+    if not locators:
+        return None  # an unknown word, not shown to be a chapter
+    # An unknown name stays a short phrase of plain words: a writer's or a book's
+    # name ("בפ' כירה ברש"י") is not a chapter's.
+    if len(tokens) > 3 or _phrase_writer_words(tokens) or any(
+            set(_phrase_unprefixed(t)) & _PHRASE_WORK_WORDS
+            or i and ('"' in t or "'" in t) and t not in _PHRASE_NUMERAL_WORDS for i, t in enumerate(tokens)):
+        return None  # "בפ' השואל במאירי", "בפ' הזהב בעיטור"
+    other_aliases, other_names, other_firsts = _phrase_other_tractates(ref.index.title)
+    if any(set(_phrase_unprefixed(t)) & other_aliases for t in tokens):
+        return None  # "בריש פרק הזורק בגיטין (ע"ז ב')": the chapter is another tractate's
+    if " ".join(tokens) in other_names:
+        return None  # "בפרק הזהב (שבת ...)": another tractate's chapter
+    first = _phrase_word(tokens[0])
+    if (first not in _PHRASE_WEAK_FORMS and len(first) >= 3 and first in other_firsts
+            and not any(_phrase_word(n[0]) == first for _, spelled in books[ref.index.title][1]
+                        for n in _phrase_bare_names(spelled))):
+        return None  # "דבפרק הגוזל (ב"מ קיב.)": a name only another tractate's chapters open with
+    return ()
 
 
 def chapter_led_splits(raw_entity) -> list[tuple[str, int, int]]:
