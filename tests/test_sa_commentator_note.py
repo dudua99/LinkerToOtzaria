@@ -14,7 +14,7 @@ NS = types.SimpleNamespace
 TZ_YD = "Turei Zahav on Shulchan Arukh, Yoreh De'ah"
 SK_YD = "Siftei Kohen on Shulchan Arukh, Yoreh De'ah"
 EXISTING = {f'{TZ_YD} 371:3', f'{TZ_YD} 371:6', f'{TZ_YD} 123:5', f'{TZ_YD} 16:3', f'{TZ_YD} 371:16',
-            f'{SK_YD} 371:5', f'{SK_YD} 320:3', f'{SK_YD} 189:13',
+            f'{SK_YD} 371:5', f'{SK_YD} 320:3', f'{SK_YD} 189:13', f'{SK_YD} 36:12', f'{SK_YD} 66:6',
             'Turei Zahav on Shulchan Arukh, Orach Chayim 511:8', 'Turei Zahav on Shulchan Arukh, Orach Chayim 371:3',
             'Siftei Kohen on Shulchan Arukh, Choshen Mishpat 25:1'}
 KNOWN_TITLES = {TZ_YD, SK_YD, 'Turei Zahav on Shulchan Arukh, Orach Chayim',
@@ -172,6 +172,49 @@ class SaCommentatorNoteTest(unittest.TestCase):
             self.assertLinks(text, cite.split(' ', 1)[1], f'{TZ_YD} 371:3')
 
 
+class QaFollowUpTest(unittest.TestCase):
+    """Independent QA of otzaria#7642."""
+
+    def setUp(self):
+        lb._TARGET_TEXT_CACHE.clear()
+
+    def test_a_siman_end_printed_before_the_writer(self):
+        text = "עי' סס\"י ל\"ו בש\"ך סקי\"ב"
+        start = text.index('בש"ך')
+        found = lb.sa_commentator_note_ref(text, start, len(text), source(siman=24), NoteRef)
+        self.assertEqual(found[0].normal(), f'{SK_YD} 36:12')
+        for text, anchor in [("ועיין בסי' הקודם בש\"ך ס\"ק ה'", "בש\"ך ס\"ק ה'"),
+                             ("וכמ\"ש ר\"ס ל\"ו ושם בש\"ך ס\"ק ה'", "בש\"ך ס\"ק ה'"),
+                             ("ועיין בש\"ך ס\"ק ה' שם", "בש\"ך ס\"ק ה'")]:  # "שם": a siman cited before
+            self.assertIsNone(find(text, anchor), text)
+
+    def test_a_printed_section_survives_another_section_in_the_clause(self):
+        text = "ועיין באו\"ח סי' רנ\"ג ובט\"ז יו\"ד סי' קכ\"ג ס\"ק ה'"
+        found = find(text, "ובט\"ז יו\"ד סי' קכ\"ג ס\"ק ה'", None)
+        self.assertEqual(found[0].normal(), f'{TZ_YD} 123:5')
+
+    def test_an_abbreviated_lemma_keeps_the_printed_note(self):
+        printed = NS(text=lambda lang: NS(text="ודבר זה מפורש בהדלק' עושה מצוה ועסי' רס\"ג:"))
+        self.assertTrue(lb._sa_note_opens_lemma("ט\"ז סק\"א) ועסי' רס\"ג כו' ר\"ל", 9, printed))
+        self.assertTrue(lb._sa_lemma_word_matches("הדלק'", "הדלקה"))
+        self.assertFalse(lb._sa_note_opens_lemma("ט\"ז סק\"א) דשם משמע", 9, printed))
+
+    def test_a_note_misread_as_one_hundred_more(self):
+        wrong = NoteRef(f'{SK_YD} 66:6')
+        wrong.value, wrong.sections, wrong.toSections = f'{SK_YD} 66:106', [66, 106], [66, 106]
+        fixed = lb.hundred_note_misread(wrong, 'בש"ך סי\' ס"ו סק"ו', NoteRef)
+        self.assertEqual(fixed.normal(), f'{SK_YD} 66:6')
+        self.assertIsNone(lb.hundred_note_misread(wrong, 'בש"ך סי\' ס"ו ס"ק ק"ו', NoteRef))  # printed 106
+        self.assertIsNone(lb.hundred_note_misread(NoteRef(f'{SK_YD} 66:6'), 'סק"ו', NoteRef))
+        missing = NoteRef(f'{SK_YD} 66:6')
+        missing.value, missing.sections, missing.toSections = f'{SK_YD} 66:107', [66, 107], [66, 107]
+        self.assertIs(lb.hundred_note_misread(missing, 'סי\' ס"ו סק"ז', NoteRef), False)  # no note 7: dropped
+        self.assertIs(lb.hundred_note_misread(wrong, 'הש"ך שם סק"ו', NoteRef), False)  # the siman is history's
+        # Without a printed siman, only the source commentary's own siman places it.
+        self.assertIs(lb.hundred_note_misread(wrong, 'עש"ך סק"ו', NoteRef, source(siman=67)), False)
+        self.assertEqual(lb.hundred_note_misread(wrong, 'עש"ך סק"ו', NoteRef, source(siman=66)).normal(), f'{SK_YD} 66:6')
+
+
 class QuotedNeighbourTest(unittest.TestCase):
     """Editions number notes differently: an adjoining quotation may prove the next note."""
 
@@ -184,7 +227,7 @@ class QuotedNeighbourTest(unittest.TestCase):
         self.printed_holds = False
         mock.patch.object(lb, '_qe_may_prove', lambda tokens: True).start()
         mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: self.printed_holds).start()
-        mock.patch.object(lb, 'quote_evidence', lambda tokens, ref: NS(proves=True)).start()
+        mock.patch.object(lb, 'quote_evidence', lambda tokens, ref, **_: NS(proves=True)).start()
         mock.patch.object(lb, 'quote_narrowed_ref',
                           lambda match, ref, factory: NoteRef(self.proven)).start()
 
@@ -227,7 +270,7 @@ class UnnamedHeadingNoteTest(unittest.TestCase):
         self.proving = {f'{TZ_YD} 371:6'}
         self.holding = set()
         mock.patch.object(lb, '_qe_may_prove', lambda tokens: True).start()
-        mock.patch.object(lb, 'quote_evidence', lambda tokens, ref: NS(proves=ref.normal() in self.proving)).start()
+        mock.patch.object(lb, 'quote_evidence', lambda tokens, ref, **_: NS(proves=ref.normal() in self.proving)).start()
         mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: ref.normal() in self.holding | self.proving).start()
         EXISTING.add(f'{SK_YD} 371:6')
         self.addCleanup(EXISTING.discard, f'{SK_YD} 371:6')
