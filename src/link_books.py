@@ -4983,6 +4983,10 @@ def bracketed_relative_as_parenthesized(content: str) -> str:
     chars = None
     for regex in _BRACKETED_RELATIVE_RES:
         for match in regex.finditer(content):
+            # A daf numeral, not "[ריש ע"א]", "[סוף ע"ב]", "[שם]" or "[ד"כ]" (= דף כ).
+            letters = re.sub(r"[^א-ת]", "", match["daf"])
+            if letters == "שם" or not _is_canonical_numeral(letters):
+                continue
             chars = chars or list(content)
             chars[match.start("open")], chars[match.end("close") - 1] = "(", ")"
     return content if chars is None else "".join(chars)

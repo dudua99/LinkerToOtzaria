@@ -74,14 +74,16 @@ diff only the reported line (and its perturbations) changed.
 **Square brackets (Sefaria only).** `לקמן [דף נג.]` / `[לעיל דף ה.]` are
 rewritten character-for-character to parentheses before analysis, so every
 parenthesis guard applies unchanged and offsets/hash are the original's.
-Only complete relative daf addresses are touched (not `[ע"א]`, `[שם]`,
-`[ד"ה ...]`, daf without amud). Live: all 1,134 positioned non-KSK lines with
-such a bracket, 0 links removed or changed. Sefaria gains 94 links, all read
-against the target text: 94/94 right work and tractate, 89/94 exact amud
-(the 5 are misprinted addresses in the source itself, linked as printed).
-Chavruta (placed, ToratEmet) would gain 162 but scored 49/60 — its brackets
-often cite its own notes or another commentator — so non-Sefaria books, like
-KSK, keep their brackets.
+Only complete relative daf addresses with a canonical daf numeral are
+touched (not `[ע"א]`, `[שם]`, `[ריש ע"א]`, `[סוף ע"ב]`, `[ד"כ ע"א]` = דף כ,
+`[ד"ה ...]`, or a daf without amud). Live sweep of all 751 such sites in 694
+Sefaria lines: +97 links, 0 removed or changed, no ibid spill-over. Every new
+link was read against the target text: 97/97 right work and tractate, 92/97
+exact amud. The 5 are addresses misprinted in the source itself; by policy a
+misprinted bracketed address (~5%) links as printed, exactly like a
+misprinted parenthesized one. Chavruta (placed, ToratEmet) would gain 162 but
+scored 49/60 — its brackets often cite its own notes or another commentator —
+so non-Sefaria books, like KSK, keep their brackets.
 
 **KSK stays excluded.** A 115-occurrence stratified sample read against the
 Bavli: 83.5% exact amud, 89.6% right tractate; ~1,100 occurrences sit under

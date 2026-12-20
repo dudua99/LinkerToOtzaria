@@ -81,7 +81,9 @@ class SefariaBracketedRelativeTest(unittest.TestCase):
         ):
             self.assertEqual(lb.bracketed_relative_as_parenthesized(text), expected)
         for text in ('לקמן [שם]', 'לעיל [פ"ב]', 'לקמן [ד"ה כא.]', 'לעיל [דף נג]', '[לא] לעיל דף נג.',
-                     'בגיטין [דף נג.]', 'מלעילא [דף נג.]', 'לעיל [דף נג. ושם]'):
+                     'בגיטין [דף נג.]', 'מלעילא [דף נג.]', 'לעיל [דף נג. ושם]',
+                     'לעיל [ריש ע"א]', 'לעיל [סוף ע"ב]', 'לקמן [ד"כ ע"א]', 'לקמן [די"ד ע"א]',
+                     'לעיל [שם ע"א]', 'לעיל [שם.]'):
             self.assertEqual(lb.bracketed_relative_as_parenthesized(text), text, text)
 
     def test_ksk_brackets_stay_as_printed(self):
