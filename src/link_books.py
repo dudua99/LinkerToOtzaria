@@ -2641,9 +2641,22 @@ def process_batch(
                     if dh_retry is not None and id(rr) in emitted:
                         at, emitted_end = emitted[id(rr)]
                         tail = dh_retry[3]
+                        prior = records[at]
+                        if (tail is None and dh_retry[1] < emitted_end < dh_retry[2]
+                                and prior.relative_direction is None
+                                and _commentary_range_contains(prior.target_ref, dh_retry[0], context_ref_factory)
+                                and re.match(r'[\s)\],]*ב?ד["״]ה', _QUOTE_HTML_TAG_RE.sub('', content[emitted_end:]))):
+                            # "להדיא ברש"י בבא מציעא (ק"ב, א) ד"ה קרי כאן": the address was read
+                            # without its leading word as the commentary's amud; its own DH,
+                            # right after it, narrows that record to the segment (display only).
+                            new_end = dh_retry[2]
+                            if has_non_bmp:
+                                new_end += sum(1 for c in content[:new_end] if ord(c) > 0xFFFF)
+                            records[at] = dataclasses.replace(
+                                prior, target_ref=dh_retry[0].normal(), end=max(prior.end, new_end))
+                            continue
                         if tail is None or tail < emitted_end or tail >= dh_retry[2]:
                             continue
-                        prior = records[at]
                         if (prior.relative_direction is None and _commentary_range_contains(
                                 prior.target_ref, dh_retry[0], context_ref_factory)):
                             # "(דף י"ח ע"א) בתוס' ד"ה X" already linked that Tosafot amud:
@@ -2721,7 +2734,8 @@ def process_batch(
                 if ref is not None and alias_ref is None and not text_rebuilt:
                     # "סק"ט" read as ק"ט: note 109 instead of 9 (otzaria#7642 QA).
                     misread = hundred_note_misread(ref, content[start:end], context_ref_factory, relative_source,
-                                                   _QUOTE_HTML_TAG_RE.sub(" ", content[max(0, start - 40):start]))
+                                                   _QUOTE_HTML_TAG_RE.sub(" ", content[max(0, start - 40):start]),
+                                                   sentence=_sentence_before(content, start))
                     if misread is False:
                         # Only a printed commentator's note may still place it (below).
                         ref = original_ref = None
@@ -12981,7 +12995,10 @@ def _sa_unnamed_heading_note(content, start, end, source_ref, ref_factory, start
 def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_factory, stop=None):
     """``candidate`` (note X) unless the siman also has note 100 + X; then the one the
     adjoining words (after the citation, or before it) prove while the other holds no
-    run of them, else None."""
+    run of them. Undecided, the printed X stands ("עש"ך סקי"ב" in Netivot on 46 is
+    46:12, the Shakh's quoted words abbreviated past matching; four of five such
+    notes in a whole-library sample were X): None only when the words hold a run
+    of 100 + X and none of X."""
     try:
         other = ref_factory(f"{title} {siman}:{100 + note}")
     except Exception as error:
@@ -12999,7 +13016,9 @@ def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_
     for chosen, rejected in ((candidate, other), (other, candidate)):
         if proves(chosen) and not holds(rejected):
             return chosen
-    return None
+    if holds(other) and not holds(candidate):
+        return None  # the words are note 100 + X's, short of proving it: nothing is linked
+    return candidate
 
 
 def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts=()):
@@ -13011,8 +13030,8 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     printed (יו"ד / או"ח ...) or is the source commentary's single Shulchan Arukh
     section. A printed number's label ("סימן ט"ז ס"ק ג'") means ט"ז / ש"ך is a
     numeral. The se'if katan must exist with text. Otherwise None: the ordinary
-    paths decide. False: "סקי"ג" in a siman with both 13 and 113 that the
-    adjoining words do not decide; nothing is linked.
+    paths decide. False: "סקי"ג" in a siman with both 13 and 113 whose
+    adjoining words hold a run of 113 and none of 13; nothing is linked.
     """
     if ref_factory is None:
         return None
@@ -13106,7 +13125,7 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     stop = next((at for at in starts if at >= new_end), None)
     if after["n3"] and len(note_letters) >= 2:
         # "סקי"ג" is note 13, or 113 written without its ק: when the siman has both,
-        # only the quoted words may choose; otherwise nothing is linked (False).
+        # the quoted words may choose 113; words of 113 alone link nothing (False).
         chosen = _sa_hundred_or_note(content, start, new_end, candidate, title, siman, note, ref_factory, stop)
         if chosen is None:
             return False
@@ -13152,9 +13171,19 @@ _SA_SPELLED_PARTS = {"אורח חיים": "Orach Chayim", "יורה דעה": "Yo
                      "אבן העזר": "Even HaEzer", "חושן משפט": "Choshen Mishpat", "חשן משפט": "Choshen Mishpat"}
 
 
-def _sk_commentator_named(ref, anchor, before) -> bool:
+def _sentence_before(content, start, limit=250):
+    """The visible words of the sentence an anchor is in, before it (at most ``limit`` characters)."""
+    text = _plain_quotes(_QUOTE_HTML_TAG_RE.sub(" ", content[max(0, start - limit):start]))
+    ends = [m.end() for m in re.finditer(r"[.:](?=\s)", text)]
+    return text[ends[-1]:] if ends else text
+
+
+def _sk_commentator_named(ref, anchor, before, strict=False) -> bool:
     """Whether the anchor (or the words just before it) names the target commentator
-    itself, in a single section or with that section printed, and no other writing."""
+    itself, in a single section or with that section printed, and no other writing.
+
+    ``strict`` (``before`` is the anchor's whole sentence): no other commentator of
+    _SK_COMMENTATORS is named after it either."""
     title = str(getattr(getattr(ref, "index", None), "title", ""))
     entry = next((e for e in _SK_COMMENTATORS if title.startswith(e[0])), None)
     if entry is None:
@@ -13165,6 +13194,9 @@ def _sk_commentator_named(ref, anchor, before) -> bool:
         return False
     if _SK_OTHER_WRITING_RE.search(plain[named[-1].end():]):
         return False  # another writing named after the commentator, closer to the note
+    if strict and any(re.search(rf'(?<![א-ת"\'])[ובדהלמשכע]{{0,3}}(?:{other[1]})(?![א-ת"])',
+                                plain[named[-1].end():]) for other in _SK_COMMENTATORS if other is not entry):
+        return False  # another commentator named after it, closer to the note
     if entry[2]:
         part = re.search(r"Shulchan Arukh, (Orach Chayim|Yoreh De'ah|Even HaEzer|Choshen Mishpat)$",
                          title)
@@ -13181,7 +13213,7 @@ def _sk_commentator_named(ref, anchor, before) -> bool:
     return True
 
 
-def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before=""):
+def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before="", sentence=""):
     """The note a resolver misread as one hundred more: "סק"ט" as ק"ט (109).
 
     When the anchor prints exactly one single-letter note X and the resolved last
@@ -13190,7 +13222,10 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before=""):
     printed, the source commentary's own, or the resolver's when the source comments
     on no other section this commentator covers) and nothing names the writer's own or
     another writing; else False (drop the citation). None when the anchor says
-    nothing of the kind.
+    nothing of the kind. A commentator named earlier in the anchor's ``sentence``
+    (the resolver's work from context: "גם השערי תשובה (סוף סימן רס"ח) ... והדר
+    תבריה לגזיזיה (בסימן תקפ"ב (סק"ה)") is named too, when no other commentator
+    or writing is named after it.
     """
     sections = list(getattr(ref, "sections", None) or ())
     if ref_factory is None or not sections or sections[-1] < 100 or list(ref.toSections) != sections:
@@ -13205,6 +13240,8 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before=""):
         return None
     rest = _plain_quotes(anchor).replace(notes[0].group(), " ")
     named = _sk_commentator_named(ref, anchor, before)
+    if named is False and sentence:
+        named = _sk_commentator_named(ref, anchor, sentence, strict=True)
     if named is False:
         return False  # Tur / Beit Yosef / a responsum's paragraph, or nothing names the commentator
     title = str(getattr(ref.index, "title", ""))
@@ -13528,10 +13565,20 @@ def split_folded_daf_list(rr, content, ref_factory):
     start, end = raw.span.range
     named_end = _daf_list_address(rr, start, end)
     kinds = [part.type.name for part in raw.raw_ref_parts]
-    if (named_end is None or kinds[0] != 'NAMED'
-            or not folded_daf_list(rr, ref, content, start, end)):
+    if named_end is None or not folded_daf_list(rr, ref, content, start, end):
         return ()
-    if not _names_tractate(content[start:named_end], ref.index):
+    lead_start = start
+    if kinds[0] != 'NAMED':
+        # "כ"ז בב"ב דף ע"ו א'": "כ"ז" (כל זה) read as a number before the tractate,
+        # and folded with its amud into 89a. One such word alone may lead the name;
+        # the citation is rebuilt from the name on.
+        first_named = kinds.index('NAMED')
+        if kinds.count('NAMED') != 1 or any(kind != 'NUMBERED' for kind in kinds[:first_named]):
+            return ()
+        lead_start = start + raw.raw_ref_parts[first_named].span.range[0]
+        if len(_QUOTE_HTML_TAG_RE.sub(' ', content[start:lead_start]).split()) != 1:
+            return ()
+    if not _names_tractate(content[lead_start:named_end], ref.index):
         return ()  # "בגמ' (סנהדרין" may lead it; "ובהלכותיו (עירובין" or a writer may not
     address = content[named_end:end]
     members, _numerals, clean, chapter = printed_daf_members(address, _tractate_word_titles(ref.index))
@@ -13545,7 +13592,7 @@ def split_folded_daf_list(rr, content, ref_factory):
         # A bracket opened after the first member is a note on it, not a member:
         # "לו ב [דף יח א מדפי הרי"ף]" is the Rif's page.
         return ()
-    lead = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', content[start:named_end + members[0]['start']]))
+    lead = _daf_list_norm(_QUOTE_HTML_TAG_RE.sub(' ', content[lead_start:named_end + members[0]['start']]))
     opened = re.search(r"[(\[][^()\[\]]*$", lead)
     closed = re.search(r"[)\]]", visible)
     if opened is not None:
@@ -13579,7 +13626,7 @@ def split_folded_daf_list(rr, content, ref_factory):
     result = []
     offset = named_end - start
     for i, (target, member) in enumerate(zip(targets, members)):
-        left = 0 if i == 0 else offset + member['start']
+        left = lead_start - start if i == 0 else offset + member['start']
         right = offset + member['end']
         span = raw.span.doc.subspan(slice(start + left, start + right))
         parts = [part.realign_to_new_raw_ref(raw.span, span) for part in raw.raw_ref_parts

@@ -176,6 +176,20 @@ class FoldedDafAddressTest(unittest.TestCase):
             with self.subTest(anchor=anchor):
                 self.assertEqual(self.records(text, anchor, parts, [wrong]), expected)
 
+    def test_a_word_read_as_a_number_before_the_tractate(self):
+        # "כ"ז" (כל זה) folded with the printed amud into 89a: the citation is rebuilt
+        # from the tractate's name, and a following "שם" has its antecedent again.
+        text = 'וזה פשוט כ"ז בב"ב דף ע"ו א\' ועוד צידדו'
+        anchor = 'כ"ז בב"ב דף ע"ו א\''
+        parts = [('NUMBERED', 'כ"ז'), ('NAMED', 'בב"ב'), ('NUMBERED', 'דף ע"ו'), ('NUMBERED', "א'")]
+        self.assertEqual(self.records(text, anchor, parts, ['Bava Batra 89a']),
+                         [('Bava Batra 76a', 'בב"ב דף ע"ו א\'')])
+        # Two words before the name ("סי' כ"ז") are not one stray word: dropped as before.
+        text = 'עיין סי\' כ"ז בב"ב דף ע"ו א\' ועוד'
+        anchor = 'סי\' כ"ז בב"ב דף ע"ו א\''
+        parts = [('NUMBERED', 'סי\' כ"ז'), ('NAMED', 'בב"ב'), ('NUMBERED', 'דף ע"ו'), ('NUMBERED', "א'")]
+        self.assertEqual(self.records(text, anchor, parts, ['Bava Batra 89a']), [])
+
     def test_an_unsplittable_fold_is_dropped(self):
         for text, anchor, parts, wrong in (
             ('נזיר (י\', לז ב) פסחים', 'נזיר (י\', לז ב', [('NAMED', 'נזיר'), ('NUMBERED', "י'"),

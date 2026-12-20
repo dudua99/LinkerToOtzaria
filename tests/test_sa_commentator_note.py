@@ -211,14 +211,21 @@ class QaFollowUpTest(unittest.TestCase):
     def test_two_letter_notes_with_a_hundred_twin_need_the_quotation(self):
         text = "וכמ\"ש בש\"ך סקי\"ג דלוה עני בשעת מכירה"
         anchor = "בש\"ך סקי\"ג"
-        proving = set()
+        proving, holding = set(), set()
         with mock.patch.object(lb, 'quote_evidence', lambda tokens, ref, **_: NS(
-                proves=ref.normal() in proving, score=3 if ref.normal() in proving else 0)), \
-                mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: ref.normal() in proving):
-            self.assertIs(find(text, anchor), False)  # 13 or 113: nothing chooses
+                proves=ref.normal() in proving, score=3 if ref.normal() in proving | holding else 0)), \
+                mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: ref.normal() in proving | holding):
+            # 13 or 113 and nothing chooses: the printed 13 stands ("עש"ך סקי"ב" in Netivot on 46).
+            self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:13')
             proving.add(f'{SK_YD} 371:113')
             self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:113')
             proving.clear()
+            # The words hold a run of 113 and none of 13, short of proving it: nothing is linked.
+            holding.add(f'{SK_YD} 371:113')
+            self.assertIs(find(text, anchor), False)
+            holding.add(f'{SK_YD} 371:13')
+            self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:13')
+            holding.clear()
             # No note 114 in the siman: "סקי"ד" is 14.
             self.assertEqual(find("וכמ\"ש בש\"ך סקי\"ד דלוה", "בש\"ך סקי\"ד")[0].normal(), f'{SK_YD} 371:14')
             # A single letter stays as printed: "סק"ג" is 3.
@@ -229,6 +236,27 @@ class QaFollowUpTest(unittest.TestCase):
         code.value, code.index = "Shulchan Arukh, Choshen Mishpat 25:106", NS(title="Shulchan Arukh, Choshen Mishpat")
         code.sections = code.toSections = [25, 106]
         self.assertIsNone(lb.hundred_note_misread(code, 'בחו"מ סי\' כ"ה סק"ו', NoteRef))
+
+    def test_a_commentator_named_earlier_in_the_sentence(self):
+        # "גם השערי תשובה (...) הביא ... והדר תבריה לגזיזיה (בסימן תקפ"ב (סק"ה)": the
+        # resolver's commentator, from context, is the sentence's subject.
+        wrong = NoteRef(f'{SK_YD} 66:6')
+        wrong.value, wrong.sections, wrong.toSections = f'{SK_YD} 66:106', [66, 106], [66, 106]
+        anchor = 'בסימן ס"ו (סק"ו'
+        lead = 'גם הש"ך (סוף סימן רס"ח [סקי"ג]) הביא להלכה דברי החיד"א, והדר תבריה לגזיזיה ('
+        self.assertIs(lb.hundred_note_misread(wrong, anchor, NoteRef, None, lead[-40:]), False)
+        sentence = lb._sentence_before(lead + anchor, len(lead))
+        self.assertEqual(lb.hundred_note_misread(wrong, anchor, NoteRef, None, lead[-40:], sentence=sentence).normal(),
+                         f'{SK_YD} 66:6')
+        # Another commentator or writing named after it, or a sentence's end, keeps it dropped.
+        for other in ('גם הש"ך הביא דברי הט"ז להלכה ולמעשה, והדר תבריה לגזיזיה (',
+                      'גם הש"ך הביא דברי הב"י להלכה ולמעשה, והדר תבריה לגזיזיה (',
+                      'גם הש"ך הביא כך. ועוד יש לעיין בזה מאד מאד בכל מקום (', ):
+            self.assertNotIn('ש"ך', other[-40:])
+            sentence = lb._sentence_before(other + anchor, len(other))
+            with self.subTest(other=other):
+                self.assertIs(lb.hundred_note_misread(wrong, anchor, NoteRef, None, other[-40:], sentence=sentence),
+                              False)
 
     def test_a_note_misread_as_one_hundred_more(self):
         wrong = NoteRef(f'{SK_YD} 66:6')
