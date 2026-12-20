@@ -2597,6 +2597,11 @@ def process_batch(
         # Digest the exact content the offsets index, so the build can drop this line's
         # links if the source book changed before Phase-2 applies them (cross-cycle drift).
         src_hash = content_hash(content)
+        if bk.source_name == "Sefaria":
+            # Only Sefaria's Bavli commentaries: in KSK compilations and books
+            # placed by headings (e.g. Chavruta) a bracket often cites another
+            # rishon or the book's own note. Offsets/hash stay the original's.
+            content = bracketed_relative_as_parenthesized(content)
         # spaCy spans are Python code-point offsets; the Kotlin consumer indexes the
         # SAME content string in UTF-16 units. They diverge only past a non-BMP char
         # (each adds one extra UTF-16 unit) — convert exactly, on the rare lines only.
@@ -4956,6 +4961,31 @@ _DAF_ADDRESS = (
 _UNTITLED_RELATIVE_RE = re.compile(
     rf"{_RELATIVE_WORD}(?:{_DAF_ADDRESS}|ע[\"״](?P<only>[אב]))")
 _PUNCT_SIDE = {".": "א", ":": "ב"}
+# An editor's square bracket around a relative address: "לקמן [דף נג.]",
+# "דלעיל [מ"ה ע"ב]", "[לעיל דף ה.]" (Otzaria/otzaria#6778).
+_BRACKETED_RELATIVE_RES = (
+    re.compile(rf"(?<![א-ת])[וד]?(?:לקמן|לעיל|להלן)(?:\s+בסמוך)?\s*(?P<open>\[)\s*{_DAF_ADDRESS}\s*(?P<close>\])"),
+    re.compile(rf"(?P<open>\[)\s*[וד]?(?:לקמן|לעיל|להלן)(?:\s+בסמוך)?\s+{_DAF_ADDRESS}\s*(?P<close>\])"),
+)
+
+
+def bracketed_relative_as_parenthesized(content: str) -> str:
+    """Read an editor's bracketed relative address exactly like a parenthesized one.
+
+    Only the two bracket characters of a complete relative daf address are
+    replaced, one character for one, so every NER/UTF-16 offset is unchanged
+    and every parenthesis-based position, direction, ownership and DH guard
+    applies to it unchanged. Other brackets (corrections, "[שם]", "[ד"ה ...]")
+    keep their meaning.
+    """
+    if "[" not in content:
+        return content
+    chars = None
+    for regex in _BRACKETED_RELATIVE_RES:
+        for match in regex.finditer(content):
+            chars = chars or list(content)
+            chars[match.start("open")], chars[match.end("close") - 1] = "(", ")"
+    return content if chars is None else "".join(chars)
 
 
 def _bare_anchor(anchor_text: str) -> str:

@@ -52,3 +52,43 @@ do not re-establish the original PR's corpus counts. No published link payload
 is changed by merging source code: a **full relink and library import** remain
 required. The fingerprint review records the combined engine after PR #24;
 the published baseline must not be adopted as output-neutral.
+
+## v44 follow-up: the reported Reshimot Shiurim line, brackets, KSK, NER misses
+
+**Root cause of the original example** (Reshimot Shiurim on Yevamot, line
+1315, quoting Rashi). The live NER tags `ובפרקין דלעיל (דף יז:` as
+NAMED+NUMBERED (resolution failed) and the address recovers Yevamot 17b, but
+`relative_clause_is_clear` vetoed it: the clause starts after the coordinated
+`ובמס' נדרים (דף עד.)` and reads `פליגי בה ... להפרת נדרים ... אין זיקה`, and
+the bare noun `נדרים` (annulment of *vows*) was taken for a second tractate.
+The earlier claim that the example passes used `ובגיטין ...` without that
+noun. Fix: inside a completed discussion governed by a coordinated tractate
+(in the clause, or immediately before the parenthesized address that closed
+it), a bare, ungoverned repetition of THAT tractate's name is subject matter.
+Prefixed/governed forms (`בנדרים`, `מס' נדרים`, `עיין נדרים`), other
+tractates, writers, and the clause's last word still veto
+(`tests/test_own_chapters_coordinated_topic.py`). Library scope: 13 non-KSK
+lines carry a coordinated `ו...פרקין דלעיל/דלקמן` locator; in a 246-line live
+diff only the reported line (and its perturbations) changed.
+
+**Square brackets (Sefaria only).** `לקמן [דף נג.]` / `[לעיל דף ה.]` are
+rewritten character-for-character to parentheses before analysis, so every
+parenthesis guard applies unchanged and offsets/hash are the original's.
+Only complete relative daf addresses are touched (not `[ע"א]`, `[שם]`,
+`[ד"ה ...]`, daf without amud). Live: all 1,134 positioned non-KSK lines with
+such a bracket, 0 links removed or changed. Sefaria gains 94 links, all read
+against the target text: 94/94 right work and tractate, 89/94 exact amud
+(the 5 are misprinted addresses in the source itself, linked as printed).
+Chavruta (placed, ToratEmet) would gain 162 but scored 49/60 — its brackets
+often cite its own notes or another commentator — so non-Sefaria books, like
+KSK, keep their brackets.
+
+**KSK stays excluded.** A 115-occurrence stratified sample read against the
+Bavli: 83.5% exact amud, 89.6% right tractate; ~1,100 occurrences sit under
+sub-headings of rishonim quoted from another tractate (and identical passages
+are copied into several tractates' volumes, e.g. `ובפירקין דלעיל [קי"ח ע"ב]`
+in Bechorot = Yevamot 118b).
+
+**No NER-miss fallback.** Among sampled uncovered `לעיל/לקמן (דף X)` sites in
+positioned books, the NER tagged the address in 80/80 (Sefaria) and 49/50
+(placed) cases; the gap is guard/ownership decisions, not untagged text.
