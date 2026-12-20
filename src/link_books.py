@@ -3352,7 +3352,8 @@ def process_batch(
                 decision = printed_tractate_decision(content, site, record.target_ref, context_ref_factory, stop_cp)
                 if decision == 'keep':
                     kept.append(record)
-                elif decision != 'drop':
+                elif decision != 'drop' and not heading_work_contradicts(
+                        heading_labels.get(line_index) if heading_labels else None, decision, context_ref_factory):
                     span = (u16(site[0]), u16(site[1]))
                     if any(other is not record and other.start < span[1] and span[0] < other.end
                            for other in line_records):
@@ -3401,6 +3402,9 @@ def process_batch(
                           if not getattr(rr, "resolution_failed", False)],
                 context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
                 source_ref=relative_source):
+            if heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
+                                        context_ref_factory, _bracket_lead(content, start)):
+                continue
             if has_non_bmp:
                 start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
                 end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)

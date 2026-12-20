@@ -212,6 +212,29 @@ class ParenDafTest(unittest.TestCase):
             lambda text: NS(index=NS(title=rashi, categories=['Talmud'], dependence='Commentary',
                                      base_text_titles=['Ketubot']))), 'keep')
 
+    def test_a_section_heading_of_another_work_owns_the_bracket(self):
+        # Under a recurring "תלמוד ירושלמי" heading the daf bracket is not the Bavli,
+        # neither as a rebuilt address nor as a record moved to the printed tractate.
+        def factory(name):
+            return NS(name=name) if name.startswith('Jerusalem Talmud ') else DafRef(name)
+
+        parts = [('NUMBERED', 'דף ה\' ע"א')]
+        for text, ner, expected in (
+            ('כדאמרינן בברכות (דף נא.) טרוקו גלי', [], [('בברכות (דף נא.)', 'Berakhot 51a')]),
+            ('והכי אמרינן ובכתובות (דף ה\' ע"א) הכי', [('דף ה\' ע"א', parts, ['Yevamot 5a'])],
+             [('ובכתובות (דף ה\' ע"א)', 'Ketubot 5a')]),
+        ):
+            cits = [citation(text, anchor, p, [DafRef(r) for r in refs]) for anchor, p, refs in ner]
+            linker = NS(bulk_link=lambda *_a, _c=cits, **_k: [NS(resolved_refs=_c)])
+            units = text.encode('utf-16-le')
+            for label, want in ((None, expected), ('תלמוד ירושלמי', [])):
+                with self.subTest(text=text, label=label):
+                    records = lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'x'), [(5, text, None)],
+                                               lambda *_: None, context_ref_factory=factory,
+                                               heading_labels={5: label} if label else {})[0]
+                    self.assertEqual([(units[2 * r.start:2 * r.end].decode('utf-16-le'), r.target_ref)
+                                      for r in records], want)
+
     def test_rebuilt_address_stays_out_of_the_ibid_history(self):
         ibid = NS(resolve=lambda _linker, invoke: invoke(), last_emitted_ref=None,
                   previous_citation=None, recovered_citation=None)
