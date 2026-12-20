@@ -13107,21 +13107,22 @@ _HUNDRED_NOTE_RE = re.compile(r'(?<![א-ת])[ובדל]?(?:סק"(?P<a>[אבגדה
 
 
 # Commentators laid out by siman and se'if katan: (title prefix, its printed names,
-# whether it covers more than one Shulchan Arukh section). Tur, Beit Yosef, Bach,
-# Prisha, Darkhei Moshe, responsa and later works number otherwise.
+# the Shulchan Arukh sections it covers when it covers more than one, else False).
+# Tur, Beit Yosef, Bach, Prisha, Darkhei Moshe, responsa and later works number otherwise.
+_SA_PARTS_ALL = ("Orach Chayim", "Yoreh De'ah", "Even HaEzer", "Choshen Mishpat")
 _SK_COMMENTATORS = (
-    ("Siftei Kohen on Shulchan Arukh, ", r'ש"ך|ש"כ|שפתי כהן', True),
-    ("Turei Zahav on Shulchan Arukh, ", r'ט"ז|טורי זהב', True),
+    ("Siftei Kohen on Shulchan Arukh, ", r'ש"ך|ש"כ|שפתי כהן', ("Yoreh De'ah", "Choshen Mishpat")),
+    ("Turei Zahav on Shulchan Arukh, ", r'ט"ז|טורי זהב', _SA_PARTS_ALL),
     ("Me'irat Einayim on Shulchan Arukh, ", r'סמ"ע', False),
     ("Ketzot HaChoshen on Shulchan Arukh, ", r'קצוה"ח|קצה"ח|קצו"ח|קצות החושן|קצות', False),
     ("Netivot HaMishpat, ", r'נתה"מ|נה"מ|נתיבות', False),
-    ("Pitchei Teshuva on Shulchan Arukh, ", r'פ"ת|פת"ש|פתחי תשובה', True),
+    ("Pitchei Teshuva on Shulchan Arukh, ", r'פ"ת|פת"ש|פתחי תשובה', ("Yoreh De'ah", "Even HaEzer", "Choshen Mishpat")),
     ("Magen Avraham", r'מג"א|מ"א|מגן אברהם', False),
     ("Beit Shmuel", r'ב"ש|בית שמואל', False),
     ("Chelkat Mechokek", r'חלקת מחוקק|חמ"ח', False),
-    ("Ba'er Hetev on Shulchan Arukh, ", r'באה"ט|בה"ט|באר היטב', True),
+    ("Ba'er Hetev on Shulchan Arukh, ", r'באה"ט|בה"ט|באר היטב', _SA_PARTS_ALL),
     ("Sha'arei Teshuvah on Shulchan Arukh, ", r'שע"ת|שערי תשובה', False),
-    ("Beur HaGra on Shulchan Arukh, ", r'גר"א|הגר"א', True),
+    ("Beur HaGra on Shulchan Arukh, ", r'גר"א|הגר"א', _SA_PARTS_ALL),
     ("Chok Yaakov on Shulchan Arukh, Orach Chayim", r'חק יעקב|ח"י', False),
     ("Machatzit HaShekel on Orach Chayim", r'מחצית השקל|מחה"ש', False),
     ("Peleti on Shulchan Arukh, Yoreh De'ah", r'פלתי', False),
@@ -13155,14 +13156,14 @@ def _sk_commentator_named(ref, anchor, before) -> bool:
                          title)
         def parts_in(text):
             return {_SA_SPELLED_PARTS.get(m.group(1)) or _SA_PRINTED_PARTS[m.group(1)] for m in re.finditer(
-                rf'(?<![א-ת"\'])[ובדל]{{0,2}}({_SA_PART_RE}|{"|".join(_SA_SPELLED_PARTS)})(?![א-ת"\'])', text)}
+                rf'(?<![א-ת"\'])[ובדלמ]{{0,2}}({_SA_PART_RE}|{"|".join(_SA_SPELLED_PARTS)})(?![א-ת"\'])', text)}
         # Its section after its name ("ביאור הגר"א לחו"מ"), else just before it in the clause
         # ("ביו"ד סי' ק"ח בפתחי תשובה").
         lead = plain[:named[-1].start()]
         lead = lead[max(lead.rfind(mark) for mark in ".:;()[]") + 1:]
         printed = parts_in(plain[named[-1].start():]) or parts_in(lead)
         if part is None or printed != {part.group(1)}:
-            return None  # its section is not printed: decided by the source commentary alone
+            return None  # its section is not printed: the resolver's, unless the source rivals it
     return True
 
 
@@ -13172,7 +13173,8 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before=""):
     When the anchor prints exactly one single-letter note X and the resolved last
     section is 100 + X, the printed note is X: its Ref when that note has text, the
     target is a siman/se'if-katan commentator the anchor names (with its section
-    printed, or the source commentary's own) and nothing names the writer's own or
+    printed, the source commentary's own, or the resolver's when the source comments
+    on no other section this commentator covers) and nothing names the writer's own or
     another writing; else False (drop the citation). None when the anchor says
     nothing of the kind.
     """
@@ -13193,9 +13195,13 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before=""):
         return False  # Tur / Beit Yosef / a responsum's paragraph, or nothing names the commentator
     title = str(getattr(ref.index, "title", ""))
     if named is None:
+        # A commentator on several sections, none printed: the resolver's section stands
+        # ("הש"ך סי' שי"ג סק"ב" in a responsum), unless the source comments on another
+        # section that this commentator also covers, a rival reading of the same address.
         part, _own = _sa_source_part(source_ref)
-        if not part or not title.endswith(f"Shulchan Arukh, {part}"):
-            return False  # a commentator on several sections, none printed or the source's
+        entry = next(e for e in _SK_COMMENTATORS if title.startswith(e[0]))
+        if part and part in entry[2] and not title.endswith(f"Shulchan Arukh, {part}"):
+            return False
     if not re.search(r'(?:סימן|סי\'|סי|ס"ס|ר"ס|סס"י|רס"י|יו"ד|חו"מ|או"ח|אה"ע|ח"מ|י"ד)\s*\(?\s*[א-ת]', rest):
         # No siman printed: only a commentary on the same Shulchan Arukh section, at that
         # very siman, places the note ("עש"ך סק"ח" in Netivot on 66). "שם" is history's.
