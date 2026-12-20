@@ -11799,6 +11799,11 @@ def _paren_daf_clause(content, start):
             break
         if re.fullmatch(r'[(\[][א-ת]{2,}[)\]]', word):
             continue  # "סוף (פרק) מסכת": an editor's one-word addition
+        if re.fullmatch(r'[(\[][א-ת]+["\'][א-ת]?[)\]]', word) and (
+                _fused_daf_owner(word.strip('()[]')) or _PHRASE_WRITER_RE.match(word.strip('()[]'))):
+            clause.append(word.strip('()[]'))  # "וכן כתב [רש"י]": the editor names the writer
+            boundary = 'stop'
+            break
         if word in ('(', '['):
             boundary = 'open'
             break
@@ -11862,7 +11867,9 @@ def _paren_daf_owned_after(content, end) -> bool:
     tail = _QUOTE_HTML_TAG_RE.sub(' ', content[end:end + 80])
     if re.match(r'\s*\[\s*(?:דף|ד[\'׳]|צ"ל|צריך לומר)?\s*[א-ת]{1,3}["״\']?[א-ת]?[\'׳]?\s*(?:[.:]|ע["״][אב])?\s*\]', tail):
         return True
-    words = _fused_daf_words(tail)[:1]
+    words = _fused_daf_words(tail)
+    if any(re.search(r"ד(?:''|\")ה", w) for w in words[:3]):
+        return True  # "ד''ה": a caption spelled with two gereshes
     return bool(words and _PAREN_DAF_AFTER_WRITING_RE.fullmatch(words[0].strip('(),;:.[]')))
 
 
@@ -11983,7 +11990,7 @@ def _paren_daf_pattern(books):
 
 # A daf-only bracket with a printed page word or amud ("(דף ז)", "[סג.]", "(כ"ח ב')").
 _PAREN_DAF_PREFILTER_RE = re.compile(
-    rf'[(\[][ \t]*(?:(?:דף|ד[\'׳])[ \t]*{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])'
+    rf'[(\[][ \t]*(?:(?:דף|ד[\'׳])[ \t]*{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])(?:{_PAREN_DAF_AMUD})?'
     rf'|{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])(?:{_PAREN_DAF_AMUD}))[ \t]*\.?[ \t]*[)\]]')
 
 

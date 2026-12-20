@@ -107,6 +107,7 @@ class ParenDafTest(unittest.TestCase):
             'מדברי התום\' במכות (דף ו\') משמע',  # OCR for התוס'
             'כדאיתא סוף (פרק) מסכת ברכות [ה\' ע"א]. וליבון',  # not the last chapter
             'כדאמרינן בשבת (דף כ"ב) [דף כ"ד] המפטיר',  # an editor's corrected page
+            'וכן כתב [רש"י] במסכת כתובות <small>(דף פ״ג ע״ב)</small> ד׳׳ה כל הארצות',
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text), [])
