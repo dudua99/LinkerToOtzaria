@@ -11508,7 +11508,7 @@ _PAREN_DAF_AUTHOR_BOOKS = frozenset({'המאור', 'העיטור', 'התרומה
 _PAREN_DAF_WRITING_RE = re.compile(
     r'ו?[דכשמה]{0,2}(?:כתב|כתבו|כותב|כתבתי|כתבנו|פירש|פירשו|פרש|פרשו|מפרש|מפרשים|פי\'|ביאר|ביארו|'
     r'באר|בארו|הגיה|הגיהו|העיר|העירו|הקשה|הקשו|תירץ|תירצו|השיג|השיגו|צידד|דקדק|דקדקו|מש"כ|כמש"כ)')
-_PAREN_DAF_EDGE_RE = re.compile(r'ו?ד?[בדמ]?(?:ריש|רישא|תחלת|תחילת|סוף|שלהי|שילהי)')
+_PAREN_DAF_EDGE_RE = re.compile(r'ו?ד?[בדמ]?(?:ריש|רישא|ראש|תחלת|תחילת|סוף|שלהי|שילהי)')
 _PAREN_DAF_BAVLI_MARK_RE = re.compile(r'בבלי|ש"ס דילן|ש"ס דידן|תלמודא דידן|תלמוד שלנו|גמ\' דידן')
 
 
@@ -11639,7 +11639,11 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
         if chapter_at is None and (_PHRASE_LOCATOR_RE.match(word) or _PHRASE_ORDINAL_LOCATOR_RE.match(word)
                                    or _PAREN_DAF_EDGE_RE.fullmatch(word)):
             chapter_at = i
-    if (clause[0] if clause else prefix).startswith('ו') and _paren_daf_list_owned(content, start - sum(
+    item = clause[0] if clause else None
+    list_item = (prefix.startswith('ו') if item is None else item.startswith('ו') and bool(
+        _PHRASE_LOCATOR_RE.match(item) or _PHRASE_ORDINAL_LOCATOR_RE.match(item)
+        or _PAREN_DAF_EDGE_RE.fullmatch(item) or _paren_daf_other_tractate(item, own)))
+    if list_item and _paren_daf_list_owned(content, start - sum(
             len(w) + 1 for w in clause) if clause else start):
         return None  # "לשיטת התוס' בבכורות (דף כ') וקידושין (דף ל')": the list's writer owns it
     if bare_mas and clause and not (
@@ -11651,7 +11655,7 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
     if chapter_at is not None:
         chapter = clause[chapter_at:]
         if len(chapter) == 1 and _PAREN_DAF_EDGE_RE.fullmatch(chapter[0]):
-            chapter, edge = None, ('first' if re.search(r'ריש|תח', chapter[0]) else 'last')
+            chapter, edge = None, ('first' if re.search(r'ריש|ראש|תח', chapter[0]) else 'last')
     elif clause and prefix.endswith('ד') and not (
             clause[-1] in _PAREN_DAF_UNPREFIXED_LEADS or clause[-1].lstrip('ו') in _PAREN_DAF_UNPREFIXED_LEADS
             or any(t in _PHRASE_GENRES for t in _phrase_unprefixed(clause[-1], _PHRASE_GENRE_PREFIXES))):
@@ -11954,7 +11958,7 @@ def paren_chapter_daf_sites(content, table, alias_map):
             continue  # "בפרק מפנין דשבת": a tractate's own address (paren_daf_sites)
         start = tokens[at][1]
         own = alias_map.get(key[0], frozenset())
-        lead = _paren_daf_lead(content, start, 'ב', key[0], alias_map)
+        lead = _paren_daf_lead(content, start, 'וב' if words[at].startswith('ו') else 'ב', key[0], alias_map)
         if lead is None:
             continue
         clause = lead[0]

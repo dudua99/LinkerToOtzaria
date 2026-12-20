@@ -110,6 +110,9 @@ class ParenDafTest(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text), [])
+        # A verb after a bracket does not continue its list.
+        self.assertEqual(self.cites('ותנן לעיל מינה [מ"א] ומייתי לה בשבת [נ"ז, ע"א] אלו'),
+                         [('בשבת [נ"ז, ע"א]', 'Shabbat 57a')])
         self.assertEqual(self.cites('כדאיתא בבכורות (דף כ\') וקידושין (דף ל\') דאף'),
                          [('וקידושין (דף ל\')', 'Kiddushin 30')])  # Bekhorot is not in this fixture
 
