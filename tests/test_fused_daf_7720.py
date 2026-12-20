@@ -15,13 +15,25 @@ LAST_AMUD = {'Yevamot': 244, 'Keritot': 56, 'Makkot': 48, 'Shabbat': 314, 'Sanhe
              'Pesachim': 242, 'Avodah Zarah': 152, 'Tamid': 66, 'Kiddushin': 164,
              'Sotah': 98, 'Berakhot': 127, 'Gittin': 180}
 FIRST_AMUD = {'Tamid': 50}
+class Chapter:
+    def __init__(self, title, first, last):
+        self.title, self.first, self.last = title, first, last
+
+    def overlaps(self, ref):
+        return (ref.index.title == self.title
+                and ref.sections[0] <= self.last and self.first <= ref.toSections[0])
+
+
+CHULLIN = ((Chapter('Chullin', 3, 52), {'פ"ק'}), (Chapter('Chullin', 53, 84), {'פ"ב'}))
+BERAKHOT = ((Chapter('Berakhot', 3, 25), {'פ"ק'}), (Chapter('Berakhot', 26, 33), {'פ"ב'}),
+            (Chapter('Berakhot', 34, 51), {'פ"ג'}))
 BOOKS = (
     ('Yevamot', ('יבמות', "יב'", "יבמ'"), ()), ('Keritot', ('כריתות', "כר'"), ()),
     ('Makkot', ('מכות',), ()), ('Shabbat', ('שבת', "שב'"), ()), ('Sanhedrin', ('סנהדרין', "סנהדרי'"), ()),
-    ('Chullin', ('חולין',), ()), ('Bava Kamma', ('ב"ק', 'בבא קמא'), ()),
+    ('Chullin', ('חולין',), CHULLIN), ('Bava Kamma', ('ב"ק', 'בבא קמא'), ()),
     ('Bava Metzia', ('ב"מ', 'בבא מציעא', 'מציעא'), ()), ('Ketubot', ('כתובות',), ()),
     ('Pesachim', ('פסחים',), ()), ('Avodah Zarah', ('ע"ז', 'עבודה זרה'), ()), ('Tamid', ('תמיד',), ()),
-    ('Kiddushin', ('קידושין', 'קדושין'), ()), ('Sotah', ('סוטה',), ()), ('Berakhot', ('ברכות',), ()),
+    ('Kiddushin', ('קידושין', 'קדושין'), ()), ('Sotah', ('סוטה',), ()), ('Berakhot', ('ברכות',), BERAKHOT),
     ('Gittin', ('גיטין',), ()),
 )
 
@@ -192,6 +204,45 @@ class FusedDafTest(unittest.TestCase):
                      base + ' ומשם נלמד לענין אחר לגמרי.', 'ר\' חייא אמר כך. ' + base + ' ועוד.'):
             with self.subTest(text=text):
                 self.assertEqual(self.links(text), [('ביבמות דל"ג', 'Yevamot 33')])
+
+    def test_qa_round_place_words_columns_owners_and_chapters(self):
+        # D1: a place word is not a quotation; "דע"ז" may be "דעבודה זרה".
+        self.assertEqual(self.sites('דר"ע ס"ל במסכת שבת דע"ז איתקש לנדה'), [])
+        self.assertEqual(self.sites('כדאיתא בשבת דע"ז'), [('בשבת דע"ז', 'Shabbat 77')])
+        self.assertEqual(self.sites('במסכת שבת דע"ז ע"ב'), [('שבת דע"ז ע"ב', 'Shabbat 77b')])
+        self.assertEqual(self.sites('במסכת שבת דל"ג'), [('שבת דל"ג', 'Shabbat 33')])
+        # D2: "ע"ג"/"ע"ד" are Yerushalmi columns.
+        self.assertEqual(self.sites('עכ"ל הרב שדה יהושע בפ"ג דברכות דכ"ט ע"ג'), [])
+        self.assertEqual(self.sites('ועיין בשבת דכ"ט ע"ד'), [])
+        # D3: writers and other works named before the address.
+        for text in ('וכן העיר הרש"ש שם בגיטין דל"ב', 'ועיין רע"א בגליון הש"ס נזיר די"ב',
+                     'בשיטה לא נודע למי במ\' קידושין דכ"ז', 'ועיין אורח משור שם בנזיר דכ"ח',
+                     'ועיין בנימוק"י בב"מ דצ"ו'):
+            with self.subTest(text=text):
+                self.assertEqual(self.sites(text), [])
+        # Mentioning a Rav who asked is no ownership; nor is a commentator's acronym after "במסכת".
+        self.assertEqual(self.sites('ספקו של הרב מהא דגרסינן בגיטין דל"א ע"א אמר'),
+                         [('בגיטין דל"א ע"א', 'Gittin 31a')])
+        self.assertEqual(self.sites('מלשון הגמ\' ברכות דט"ז אלא'), [('ברכות דט"ז', 'Berakhot 16')])
+        self.assertEqual(self.sites('בש"ס פסחים דמ"ד האספו'), [])
+        # D4: a writer just before a bracket opened by a chapter.
+        for text in ('כמ"ש בירושלמי [פ"ג דסוטה די"ט א\']', 'וכ"כ בר"ן (פ"ב דכתובות דכ"ו)',
+                     'והרא"ש (פ"ק דחולין די"ד)', 'בחידושי הרשב"א (רפ"ג דברכות דכ"א ע"א)'):
+            with self.subTest(text=text):
+                self.assertEqual(self.sites(text), [])
+
+    def test_a_numbered_chapter_must_contain_the_daf(self):
+        self.assertEqual(self.links('והכי איתא בש"ס בפ"ק דחולין די"ג ע"ב והכי'),
+                         [('דחולין די"ג ע"ב', 'Chullin 13b')])
+        self.assertEqual(self.links('והכי איתא בפ"ב דחולין דל"ג והכי'), [('דחולין דל"ג', 'Chullin 33')])
+        self.assertEqual(self.links('ועיין בפ"ב דחולין די"ג והכי'), [])  # chapter 2 starts at 27a
+        self.assertEqual(self.links('ועיין בפ"ג דברכות דכ"ט והכי'), [])  # chapter 3 ends at 26a
+        self.assertEqual(self.links('ועיין בפ"ה דברכות דכ"ט והכי'), [])  # no such chapter here
+
+    def test_a_long_line_reads_only_a_bounded_lead(self):
+        text = 'דבר ' * 20000 + 'ועיין ביבמות דל"ג שהקשו ' + 'ועוד ביבמות דל"ג ' * 200
+        sites = self.sites(text)
+        self.assertEqual(sites[0], ('ביבמות דל"ג', 'Yevamot 33'))
 
     def test_lines_without_the_shape_cost_one_prefilter(self):
         with mock.patch.object(lb, '_fused_daf_pattern', side_effect=AssertionError):
