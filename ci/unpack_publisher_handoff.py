@@ -13,7 +13,7 @@ if len(expected) != 64 or any(char not in "0123456789abcdef" for char in expecte
 if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
     raise SystemExit("publisher handoff digest mismatch")
 allowed_roots = {"linker_links.zst", "linker_links.zst.sha256", "relink_manifest.json",
-                 "relink_work.json", "baseline", "meta.json", "perf_summary.json"}
+                 "relink_work.json", "baseline", "meta.json", "perf_summary.json", "reuse.json"}
 with tarfile.open(archive, "r:") as bundle:
     members = bundle.getmembers()
     for member in members:
@@ -24,6 +24,15 @@ with tarfile.open(archive, "r:") as bundle:
             raise SystemExit(f"unexpected publisher handoff member: {member.name}")
     destination.mkdir(parents=True, exist_ok=True)
     bundle.extractall(destination, members=members, filter="data")
+if (destination / "reuse.json").exists():
+    # A reuse handoff carries the manifest, pointer and optional current-run metrics,
+    # never a payload or baseline state from another run.
+    present = {path.name for path in destination.iterdir()}
+    required = {"reuse.json", "relink_manifest.json"}
+    if (not required <= present <= required | {"perf_summary.json"}
+            or any(not path.is_file() for path in destination.iterdir())):
+        raise SystemExit(f"unexpected reuse handoff members: {sorted(present)}")
+    raise SystemExit(0)
 required = ["linker_links.zst", "linker_links.zst.sha256", "relink_manifest.json",
             "relink_work.json", "baseline", "meta.json"]
 for name in required:
