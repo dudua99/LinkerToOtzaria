@@ -1042,15 +1042,8 @@ jobs:
             # Empty delta + identical lineage packs the payload already published:
             # hand the publisher a pointer to it instead of packing and uploading again.
             if [ "$TARGET" = local ] && [ "$RELINK_DRY_RUN" != true ]; then
-              REUSE_PUBLISHED="$(jq -r .release_tag baseline/published_release.json 2>/dev/null || true)"
-              rm -f "$RUN_DIR/reuse-release.json" "$RUN_DIR/reuse.json"
-              [ -z "$REUSE_PUBLISHED" ] || gh api "repos/$GITHUB_REPOSITORY/releases/tags/$REUSE_PUBLISHED" \
-                > "$RUN_DIR/reuse-release.json" 2>/dev/null || rm -f "$RUN_DIR/reuse-release.json"
               rc_reuse=0
-              python3 ci/reuse_release.py decide --plan "$PLAN" --meta meta.json \
-                --published baseline/published_release.json --sefaria-tag "$SEF_TAG" \
-                --engine-fingerprint "$FINGERPRINT" --release-json "$RUN_DIR/reuse-release.json" \
-                --output "$RUN_DIR/reuse.json" || rc_reuse=$?
+              bash ci/try_reuse_release.sh "$PLAN" "$SEF_TAG" "$FINGERPRINT" || rc_reuse=$?
               [ "$rc_reuse" -eq 0 ] || [ "$rc_reuse" -eq 10 ] || exit "$rc_reuse"
               if [ "$rc_reuse" -eq 0 ]; then
                 echo "reuse=true" >> "$GITHUB_OUTPUT"
@@ -1340,9 +1333,9 @@ jobs:
           OPTIONAL_PERF=()
           [ ! -f perf_summary.json ] || OPTIONAL_PERF+=(perf_summary.json)
           if [ "$REUSE" = true ]; then
-            # Only the manifest and the pointer to the already published payload ship.
+            # Ship the manifest, release pointer and optional current-run metrics only.
             cp "$RUN_DIR/reuse.json" reuse.json
-            tar -cf publisher_handoff.tar relink_manifest.json reuse.json
+            tar -cf publisher_handoff.tar relink_manifest.json reuse.json "${OPTIONAL_PERF[@]}"
           else
             tar -cf publisher_handoff.tar linker_links.zst linker_links.zst.sha256 relink_manifest.json relink_work.json baseline meta.json "${OPTIONAL_PERF[@]}"
           fi
@@ -1930,6 +1923,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          source ci/perf_shell.sh || true
+          perf_phase_begin "$RUNNER_TEMP/linker-publisher-perf/phases.jsonl" reuse || true
           payload="$(jq -er .payload_sha256 handoff/reuse.json)"
           tag="$(jq -er .release_tag handoff/reuse.json)"
           python3 ci/validate_relink_manifest.py handoff/relink_manifest.json \
@@ -2126,8 +2121,10 @@ jobs:
         if: always()
         continue-on-error: true
         env:
-          LINKER_RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          LINKER_RELEASE_TAG: ${{ steps.release.outputs.tag || steps.reused.outputs.tag }}
+          PERF_PUBLICATION_MODE: ${{ steps.shape.outputs.reuse == 'true' && 'reuse' || 'publish' }}
           PERF_PUBLISH_OUTCOME: ${{ steps.release.outcome }}
+          PERF_REUSE_OUTCOME: ${{ steps.reused.outcome }}
           PERF_POINTER_OUTCOME: ${{ steps.output_pointer.outcome }}
           PERF_BASELINE_OUTCOME: ${{ steps.baseline_commit.outcome }}
         run: |

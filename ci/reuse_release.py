@@ -80,15 +80,17 @@ def decide(plan: dict, meta_path: Path, published_path: Path, *, sefaria_tag: st
 def main() -> int:
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
-    pick = sub.add_parser("decide")
-    pick.add_argument("--plan", type=Path, required=True)
-    pick.add_argument("--meta", type=Path, required=True)
-    pick.add_argument("--published", type=Path, required=True)
-    pick.add_argument("--sefaria-tag", required=True)
-    pick.add_argument("--engine-fingerprint", required=True)
-    pick.add_argument("--release-json", type=Path, required=True,
-                      help="`gh api` JSON of the published release; absent file = not found")
-    pick.add_argument("--output", type=Path, required=True)
+    for command in ("candidate", "decide"):
+        pick = sub.add_parser(command)
+        pick.add_argument("--plan", type=Path, required=True)
+        pick.add_argument("--meta", type=Path, required=True)
+        pick.add_argument("--published", type=Path, required=True)
+        pick.add_argument("--sefaria-tag", required=True)
+        pick.add_argument("--engine-fingerprint", required=True)
+        pick.add_argument("--output", type=Path, required=True)
+        if command == "decide":
+            pick.add_argument("--release-json", type=Path, required=True,
+                              help="`gh api` JSON of the published release; absent file = not found")
     check = sub.add_parser("verify")
     check.add_argument("--reuse", type=Path, required=True)
     check.add_argument("--release-json", type=Path, required=True)
@@ -105,7 +107,7 @@ def main() -> int:
     published, reason = decide(
         _load(args.plan), args.meta, args.published,
         sefaria_tag=args.sefaria_tag, fingerprint=args.engine_fingerprint)
-    if published is not None:
+    if published is not None and args.command == "decide":
         if not args.release_json.is_file():
             published, reason = None, "published release not found"
         else:
@@ -117,7 +119,8 @@ def main() -> int:
         return NO_REUSE
     args.output.write_text(
         json.dumps(published, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
-    print(f"reuse: yes ({reason}) -> {published['release_tag']}")
+    label = "candidate (remote verification still required)" if args.command == "candidate" else "yes"
+    print(f"reuse: {label} ({reason}) -> {published['release_tag']}")
     return 0
 
 

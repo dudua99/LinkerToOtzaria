@@ -73,6 +73,15 @@ completion report is retained in the optional prerelease
 artifact fallback. Its own diagnostic upload is explicitly outside the measured
 publisher interval. Detailed compute logs retain the existing 14-day policy.
 
+An empty-delta run with identical lineage can reuse a previously published payload.
+Its handoff carries the current run's optional compute summary beside the new
+manifest and the verified release pointer. No asset in the old payload release is
+changed. The completion report records `publication_mode: "reuse"`, the selected
+release tag, and separate `reuse` (validation) and `pointer` clocks. A complete reuse
+report requires both steps to succeed, both clocks to finish successfully, and the
+ordinary `publish` and `baseline` steps to be skipped. Failed validation or pointer
+publication stays partial; skipped writes are never invented as measured work.
+
 ### Read the units correctly
 
 | Field | Meaning | Do not infer |

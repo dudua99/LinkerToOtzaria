@@ -15,7 +15,10 @@ from ci.perf_contract import read_json, sha256_file, write_json_atomic
 from ci.summarize_perf import Reader, summarize_phases
 
 
-def build_report(events, compute_summary, *, release_tag=None, outcomes=None, environment=None):
+def build_report(events, compute_summary, *, release_tag=None, outcomes=None,
+                 publication_mode="publish", environment=None):
+    if publication_mode not in {"publish", "reuse"}:
+        raise ValueError("invalid publisher completion mode")
     env = os.environ if environment is None else environment
     run_id, attempt, commit = (env.get(name) for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA"))
     if any(not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,17}", value) for value in (run_id, attempt)):
@@ -47,16 +50,21 @@ def build_report(events, compute_summary, *, release_tag=None, outcomes=None, en
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             reader.problem(path, exc)
     outcomes = outcomes or {}
-    complete = (all(outcomes.get(phase) == "success" for phase in ("publish", "pointer", "baseline"))
+    required = ("reuse", "pointer") if publication_mode == "reuse" else ("publish", "pointer", "baseline")
+    complete = (all(outcomes.get(phase) == "success" for phase in required)
                 and all(any(row["phase"] == phase and row["wall_seconds"] is not None and row["status"] == "success"
-                            for row in phases) for phase in ("publish", "pointer", "baseline")))
+                            for row in phases) for phase in required))
+    if publication_mode == "reuse":
+        complete = complete and bool(release_tag) and all(
+            outcomes.get(phase) == "skipped" for phase in ("publish", "baseline"))
     return {"schema_version": 1, "kind": "publisher_completion", "generated_at": datetime.now(timezone.utc).isoformat(),
             "status": "complete" if complete and not reader.issue_count else "partial",
             "identity": {"run_id": run_id, "run_attempt": attempt, "linker_commit": commit},
+            "publication_mode": publication_mode,
             "release_tag": release_tag or None, "compute_summary_descriptor": descriptor,
-            "step_outcomes": {name: outcomes.get(name) for name in ("publish", "pointer", "baseline")},
+            "step_outcomes": {name: outcomes.get(name) for name in ("publish", "reuse", "pointer", "baseline")},
             "phases": phases,
-            "definitions": {"scope": "publisher payload release, output pointer and baseline commit; no compute asset is changed",
+            "definitions": {"scope": "new payload publication and baseline commit, or existing release verification; output pointer in both modes; no compute asset is changed",
                             "wall": "paired clocks per host/boot; do not sum overlapping phases or infer total workflow time",
                             "excluded": "this diagnostic report's own optional upload"},
             "diagnostics": {"missing_inputs": reader.missing, "issue_count": reader.issue_count, "issues": reader.issues}}
@@ -69,7 +77,9 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     report = build_report(args.events, args.compute_summary, release_tag=os.environ.get("LINKER_RELEASE_TAG"),
-                          outcomes={name: os.environ.get(f"PERF_{name.upper()}_OUTCOME") for name in ("publish", "pointer", "baseline")})
+                          publication_mode=os.environ.get("PERF_PUBLICATION_MODE", "publish"),
+                          outcomes={name: os.environ.get(f"PERF_{name.upper()}_OUTCOME")
+                                    for name in ("publish", "reuse", "pointer", "baseline")})
     write_json_atomic(args.output, report)
     print(f"publisher performance: {report['status']}")
 

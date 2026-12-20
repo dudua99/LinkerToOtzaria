@@ -25,9 +25,12 @@ with tarfile.open(archive, "r:") as bundle:
     destination.mkdir(parents=True, exist_ok=True)
     bundle.extractall(destination, members=members, filter="data")
 if (destination / "reuse.json").exists():
-    # A reuse handoff carries the manifest and the pointer, never a payload.
+    # A reuse handoff carries the manifest, pointer and optional current-run metrics,
+    # never a payload or baseline state from another run.
     present = {path.name for path in destination.iterdir()}
-    if present != {"reuse.json", "relink_manifest.json"}:
+    required = {"reuse.json", "relink_manifest.json"}
+    if (not required <= present <= required | {"perf_summary.json"}
+            or any(not path.is_file() for path in destination.iterdir())):
         raise SystemExit(f"unexpected reuse handoff members: {sorted(present)}")
     raise SystemExit(0)
 required = ["linker_links.zst", "linker_links.zst.sha256", "relink_manifest.json",
