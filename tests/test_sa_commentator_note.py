@@ -188,6 +188,15 @@ class QaFollowUpTest(unittest.TestCase):
                              ("ועיין בש\"ך ס\"ק ה' שם", "בש\"ך ס\"ק ה'")]:  # "שם": a siman cited before
             self.assertIsNone(find(text, anchor), text)
 
+    def test_siman_abbreviations_need_a_marked_numeral(self):
+        # "ס"ס" is also ספק ספיקא: no other siman.
+        for text in ("ולכן הוי ס\"ס דלמא כשר וכמ\"ש בש\"ך ס\"ק ה'",):
+            self.assertEqual(find(text, "בש\"ך ס\"ק ה'")[0].normal(), f'{SK_YD} 371:5', text)
+        # A printed siman after an explicit one is another citation; after an own-siman one it is its place.
+        self.assertIsNone(find("ועיין בט\"ז ס\"ק ג' בר\"ס ת\"ל", "בט\"ז ס\"ק ג'"))
+        self.assertEqual(find("ועיין הט\"ז יו\"ד סי' קכ\"ג ס\"ק ה' ור\"ס קפ\"ב", "הט\"ז יו\"ד סי' קכ\"ג ס\"ק ה'", None)[0].normal(),
+                         f'{TZ_YD} 123:5')
+
     def test_a_printed_section_survives_another_section_in_the_clause(self):
         text = "ועיין באו\"ח סי' רנ\"ג ובט\"ז יו\"ד סי' קכ\"ג ס\"ק ה'"
         found = find(text, "ובט\"ז יו\"ד סי' קכ\"ג ס\"ק ה'", None)

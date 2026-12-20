@@ -10504,7 +10504,9 @@ _SA_PRINTED_PARTS = {
 _SA_NUM = r'[א-ת]{1,4}(?:"[א-ת]|\')?'
 _SA_PART_RE = r'(?:' + '|'.join(sorted(map(re.escape, _SA_PRINTED_PARTS), key=len, reverse=True)) + r')'
 # "סי' X", and its end or opening: "סס"י ל"ו", "ר"ס X", "סוף סימן X".
-_SA_SIMAN_RE = (rf'[ובלד]{{0,2}}(?:(?:ב?(?:סוף|ריש)\s+)?(?:סימן|סי\'|סי)|סס"י|רס"י|ס"ס|ר"ס)\s*'
+# The abbreviations take a numeral that is marked as one: "ס"ס דלמא" is ספק ספיקא.
+_SA_SIMAN_RE = (rf'[ובלד]{{0,2}}(?:(?:ב?(?:סוף|ריש)\s+)?(?:סימן|סי\'|סי)\s*'
+                rf'|(?:סס"י|רס"י|ס"ס|ר"ס)\s*(?=[א-ת]{{1,3}}"[א-ת]|[א-ת]\'))'
                 rf'(?P<siman>{_SA_NUM})(?![א-ת"\'])')
 # The se'if katan: "ס"ק ג'", "סק"ג", "סקי"א", "סעיף קטן ד", optionally "סוף/ריש ס"ק".
 _SA_NOTE_RE = (r'(?:(?:ב?(?:סוף|ריש)|ר"ס|ס"ס)\s+)?'
@@ -10626,10 +10628,11 @@ def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_f
         if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
             raise
         return None
-    # The proving run must open with the lemma itself (its first or second word):
-    # "ט"ז סק"א ועסי' רס"ג כו' ר"ל ... הדלקה עושה מצוה" quotes 675:1's last words and
-    # then argues in words that 675:2 happens to hold.
-    match = quote_evidence(tokens, siman_ref, anchored="lemma")
+    # A comment's lemma must prove it from its own opening words (first or second):
+    # "(ט"ז סק"א) ועסי' רס"ג כו' ר"ל ... הדלקה עושה מצוה" quotes 675:1's last words and
+    # then argues in words that 675:2 happens to hold. In prose the writer may first
+    # say "כתב בשם ..." before the words he quotes.
+    match = quote_evidence(tokens, siman_ref, anchored="lemma" if heading else "start")
     narrowed = quote_narrowed_ref(match, siman_ref, ref_factory)
     if narrowed is None:
         return None
@@ -10756,8 +10759,8 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     printed_part = (siman_before["part"] if siman_before is not None else after["part"])
     siman_token = siman_before["siman"] if siman_before is not None else after["siman"]
     tail = text[after.end():after.end() + 40]
-    if re.match(rf'\s*(?:,\s*)?(?:{_SA_SIMAN_RE}|[ובד]{{0,2}}{_SA_PART_RE}(?![א-ת])|ד?(?:לעיל|לקמן|להלן)(?![א-ת]))',
-                tail):
+    if re.match(rf'\s*(?:,\s*)?(?:[ובד]{{0,2}}{_SA_PART_RE}(?![א-ת])|ד?(?:לעיל|לקמן|להלן)(?![א-ת]))', tail) or (
+            siman_token is None and re.match(rf'\s*(?:,\s*)?{_SA_SIMAN_RE}', tail)):
         return None  # the siman or section follows: "ט"ז ס"ק ה' בסי' קכ"ג"
     if not printed_part and re.search(rf'(?<![א-ת"\'])[ובד]{{0,2}}{_SA_PART_RE}(?![א-ת"\'])', clause):
         return None  # another section is named in the clause (unless the citation prints its own)
@@ -10768,8 +10771,8 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     if siman_token is None:
         # The source's own siman, unless the clause names another place.
         if printed_part or own_siman is None or re.search(
-                rf'(?<![א-ת"\']){_SA_SIMAN_RE}|(?<![א-ת])ד?(?:לעיל|לקמן|להלן|הנ"ל|שאח"ז|שלפ"ז)(?![א-ת])'
-                rf'|(?<![א-ת])[ובל]{{0,2}}(?:סימן|סי\'|סי)\s+(?:הקודם|הבא|שלפניו|שלאחריו|שאחריו)(?![א-ת])',
+                rf'(?<![א-ת"\']){_SA_SIMAN_RE}|(?<![א-ת])ד?(?:לעיל|לקמן|להלן|הנ"ל)(?![א-ת])'
+                rf'|(?<![א-ת])[ובל]{{0,2}}(?:סימן|סי\'|סי)\s+(?:הקודם|הבא|שלפניו|שלאחריו|שאחריו|שאח"ז|שלפ"ז)(?![א-ת])',
                 clause + " " + " ".join(lead_words)):
             return None
         if not at_heading and re.match(r'\s*(?:,\s*)?ד?שם(?![א-ת])', tail):
