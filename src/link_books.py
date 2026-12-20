@@ -2716,7 +2716,8 @@ def process_batch(
                 misread_dropped = False
                 if ref is not None and alias_ref is None and not text_rebuilt:
                     # "סק"ט" read as ק"ט: note 109 instead of 9 (otzaria#7642 QA).
-                    misread = hundred_note_misread(ref, content[start:end], context_ref_factory, relative_source)
+                    misread = hundred_note_misread(ref, content[start:end], context_ref_factory, relative_source,
+                                                   _QUOTE_HTML_TAG_RE.sub(" ", content[max(0, start - 40):start]))
                     if misread is False:
                         # Only a printed commentator's note may still place it (below).
                         ref = original_ref = None
@@ -11830,16 +11831,25 @@ def _sa_lemma_word_matches(word, target):
     return word.endswith("'") and len(word) > 2 and target.startswith(word[:-1])
 
 
-def _sa_note_opens_lemma(content, end, candidate) -> bool:
+_SA_QUOTE_INTRO = frozenset({'כתב', 'שכתב', 'דכתב', 'וכתב', 'הביא', 'שהביא', 'והביא', 'וז"ל', 'ז"ל', 'שם',
+                              'ע"ש', 'ד"ה', 'בד"ה', "כו'", 'גבי', 'בענין', 'בדין'})
+
+
+def _sa_note_opens_lemma(content, end, candidate, within=None) -> bool:
     """Whether the printed note holds the two words that open the lemma after its address.
 
     Abbreviated words count by their prefix, so the printed note keeps a lemma like
-    "ועסי' רס"ג" that the quotation tokens skip as abbreviations.
+    "ועסי' רס"ג" that the quotation tokens skip as abbreviations. ``within``: only
+    among the note's first words (its own opening), after the writer's "כתב / וז"ל".
     """
     read = getattr(candidate, "text", None)
     if not callable(read):
         return False
-    lemma = re.findall(r"[א-ת][א-ת\"']*", _plain_quotes(_QUOTE_HTML_TAG_RE.sub(" ", content[end:end + 120])))[:2]
+    lemma = re.findall(r"[א-ת][א-ת\"']*", _plain_quotes(_QUOTE_HTML_TAG_RE.sub(" ", content[end:end + 120])))
+    if within is not None:
+        while lemma and lemma[0] in _SA_QUOTE_INTRO:
+            lemma = lemma[1:]
+    lemma = lemma[:2]
     if len(lemma) < 2:
         return False
     try:
@@ -11851,6 +11861,8 @@ def _sa_note_opens_lemma(content, end, candidate) -> bool:
     def flat(item):
         return " ".join(flat(x) for x in item) if isinstance(item, list) else (item or "")
     words = re.findall(r"[א-ת][א-ת\"']*", _plain_quotes(_NIQQUD_RE.sub("", _QUOTE_HTML_TAG_RE.sub(" ", flat(text)))))
+    if within is not None:
+        words = words[:within]
     return any(_sa_lemma_word_matches(lemma[0], words[k]) and _sa_lemma_word_matches(lemma[1], words[k + 1])
                for k in range(len(words) - 1))
 
@@ -11872,8 +11884,13 @@ def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_f
         return None  # the words after the citation are another sentence's
     if not heading and re.search(r"[)\]]", _QUOTE_HTML_TAG_RE.sub("", lead.group())):
         return None  # a bracketed source note: the words after it are the writer's own
+    # The writer's own voice is no quotation: "... סק"ז והא ודאי דרבנו פסק ..." (QA #7642).
+    voice = _SA_AUTHOR_VOICE_RE.search(content, end)
+    if voice is not None and (stop is None or voice.start() < stop):
+        stop = voice.start()
     tokens = quote_after_citation(content, end, stop)
-    if not _qe_may_prove(tokens) or _qe_holds_run(tokens, candidate) or _sa_note_opens_lemma(content, end, candidate):
+    if not tokens or not _qe_may_prove(tokens) or _qe_holds_run(tokens, candidate) or _sa_note_opens_lemma(
+            content, end, candidate):
         return None
     try:
         siman_ref = ref_factory(f"{title} {siman}")
@@ -11898,7 +11915,13 @@ def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_f
         if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError))):
             raise
         return None
-    return neighbour if target_has_text(neighbour) else None
+    if not target_has_text(neighbour):
+        return None
+    return neighbour
+
+
+_SA_AUTHOR_VOICE_RE = re.compile(
+    r'(?<![א-ת])(?:והא\s+ודאי|ונראה|ונ["״]ל|ולפ["״]ז|ולפי\s+זה|ולענ["״]ד|ולע["״]ד|ולי\s+נראה|וקשה|ולכאורה|והנה|ומיהו)(?![א-ת])')
 
 
 _SA_UNNAMED_NOTE_RE = re.compile(rf'(?:שם\s+)?{_SA_NOTE_RE}(?=\s*[)\]])')
@@ -12095,12 +12118,75 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
 _HUNDRED_NOTE_RE = re.compile(r'(?<![א-ת])[ובדל]?(?:סק"(?P<a>[אבגדהוזחטיכלמנסעפצ])|ס"ק\s*(?P<b>[אבגדהוזחטיכלמנסעפצ])\'?)(?![א-ת"\'])')
 
 
-def hundred_note_misread(ref, anchor, ref_factory, source_ref=None):
+# Commentators laid out by siman and se'if katan: (title prefix, its printed names,
+# whether it covers more than one Shulchan Arukh section). Tur, Beit Yosef, Bach,
+# Prisha, Darkhei Moshe, responsa and later works number otherwise.
+_SK_COMMENTATORS = (
+    ("Siftei Kohen on Shulchan Arukh, ", r'ש"ך|ש"כ|שפתי כהן', True),
+    ("Turei Zahav on Shulchan Arukh, ", r'ט"ז|טורי זהב', True),
+    ("Me'irat Einayim on Shulchan Arukh, ", r'סמ"ע', False),
+    ("Ketzot HaChoshen on Shulchan Arukh, ", r'קצוה"ח|קצה"ח|קצו"ח|קצות החושן|קצות', False),
+    ("Netivot HaMishpat, ", r'נתה"מ|נה"מ|נתיבות', False),
+    ("Pitchei Teshuva on Shulchan Arukh, ", r'פ"ת|פת"ש|פתחי תשובה', True),
+    ("Magen Avraham", r'מג"א|מ"א|מגן אברהם', False),
+    ("Beit Shmuel", r'ב"ש|בית שמואל', False),
+    ("Chelkat Mechokek", r'חלקת מחוקק|חמ"ח', False),
+    ("Ba'er Hetev on Shulchan Arukh, ", r'באה"ט|בה"ט|באר היטב', True),
+    ("Sha'arei Teshuvah on Shulchan Arukh, ", r'שע"ת|שערי תשובה', False),
+    ("Beur HaGra on Shulchan Arukh, ", r'גר"א|הגר"א', True),
+    ("Chok Yaakov on Shulchan Arukh, Orach Chayim", r'חק יעקב|ח"י', False),
+    ("Machatzit HaShekel on Orach Chayim", r'מחצית השקל|מחה"ש', False),
+    ("Peleti on Shulchan Arukh, Yoreh De'ah", r'פלתי', False),
+    ("Kereti on Shulchan Arukh, Yoreh De'ah", r'כרתי', False),
+    ("Torat HaShlamim on Shulchan Arukh, Yoreh De'ah", r'תורת השלמים|תוה"ש', False),
+)
+# The writer's own earlier words or another work's: "מה שכתבתי סימן מ"ו סק"ג", "דרכי משה".
+_SK_OTHER_WRITING_RE = re.compile(
+    r'(?<![א-ת])[ובדהלמש]{0,2}(?:(?:מה\s+)?ש?כתבתי|ו?הוכחתי|ו?כתבנו|ו?בספרי|ו?בחיבורי|ו?בחבורי|דרכי\s+משה|ד"מ|הגהות\s+על\s+הטור|ב"י|בית\s+יוסף|טור|ב"ח|פרישה|דרישה)(?![א-ת"])')
+
+
+_SA_SPELLED_PARTS = {"אורח חיים": "Orach Chayim", "יורה דעה": "Yoreh De'ah", "אבן העזר": "Even HaEzer",
+                     "אבן העזר": "Even HaEzer", "חושן משפט": "Choshen Mishpat", "חשן משפט": "Choshen Mishpat"}
+
+
+def _sk_commentator_named(ref, anchor, before) -> bool:
+    """Whether the anchor (or the words just before it) names the target commentator
+    itself, in a single section or with that section printed, and no other writing."""
+    title = str(getattr(getattr(ref, "index", None), "title", ""))
+    entry = next((e for e in _SK_COMMENTATORS if title.startswith(e[0])), None)
+    if entry is None:
+        return False
+    plain = _plain_quotes(before + " " + anchor).replace("־", " ")
+    named = list(re.finditer(rf'(?<![א-ת"\'])[ובדהלמשכע]{{0,3}}(?:{entry[1]})(?![א-ת"])', plain))
+    if not named:
+        return False
+    if _SK_OTHER_WRITING_RE.search(plain[named[-1].end():]):
+        return False  # another writing named after the commentator, closer to the note
+    if entry[2]:
+        part = re.search(r"Shulchan Arukh, (Orach Chayim|Yoreh De'ah|Even HaEzer|Choshen Mishpat)$",
+                         title)
+        def parts_in(text):
+            return {_SA_SPELLED_PARTS.get(m.group(1)) or _SA_PRINTED_PARTS[m.group(1)] for m in re.finditer(
+                rf'(?<![א-ת"\'])[ובדל]{{0,2}}({_SA_PART_RE}|{"|".join(_SA_SPELLED_PARTS)})(?![א-ת"\'])', text)}
+        # Its section after its name ("ביאור הגר"א לחו"מ"), else just before it in the clause
+        # ("ביו"ד סי' ק"ח בפתחי תשובה").
+        lead = plain[:named[-1].start()]
+        lead = lead[max(lead.rfind(mark) for mark in ".:;()[]") + 1:]
+        printed = parts_in(plain[named[-1].start():]) or parts_in(lead)
+        if part is None or printed != {part.group(1)}:
+            return None  # its section is not printed: decided by the source commentary alone
+    return True
+
+
+def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before=""):
     """The note a resolver misread as one hundred more: "סק"ט" as ק"ט (109).
 
     When the anchor prints exactly one single-letter note X and the resolved last
-    section is 100 + X, the printed note is X: its Ref when that note has text,
-    else False (drop the citation). None when the anchor says nothing of the kind.
+    section is 100 + X, the printed note is X: its Ref when that note has text, the
+    target is a siman/se'if-katan commentator the anchor names (with its section
+    printed, or the source commentary's own) and nothing names the writer's own or
+    another writing; else False (drop the citation). None when the anchor says
+    nothing of the kind.
     """
     sections = list(getattr(ref, "sections", None) or ())
     if ref_factory is None or not sections or sections[-1] < 100 or list(ref.toSections) != sections:
@@ -12114,6 +12200,14 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None):
     if sections[-1] != 100 + note:
         return None
     rest = _plain_quotes(anchor).replace(notes[0].group(), " ")
+    named = _sk_commentator_named(ref, anchor, before)
+    if named is False:
+        return False  # Tur / Beit Yosef / a responsum's paragraph, or nothing names the commentator
+    title = str(getattr(ref.index, "title", ""))
+    if named is None:
+        part, _own = _sa_source_part(source_ref)
+        if not part or not title.endswith(f"Shulchan Arukh, {part}"):
+            return False  # a commentator on several sections, none printed or the source's
     if not re.search(r'(?:סימן|סי\'|סי|ס"ס|ר"ס|סס"י|רס"י|יו"ד|חו"מ|או"ח|אה"ע|ח"מ|י"ד)\s*\(?\s*[א-ת]', rest):
         # No siman printed: only a commentary on the same Shulchan Arukh section, at that
         # very siman, places the note ("עש"ך סק"ח" in Netivot on 66). "שם" is history's.
@@ -12121,7 +12215,6 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None):
         if (own_siman != sections[0] or re.search(r'(?<![א-ת])ו?שם(?![א-ת])', rest)
                 or not str(getattr(ref.index, "title", "")).endswith(f"Shulchan Arukh, {part}")):
             return False
-    normal = ref.normal()
     normal = ref.normal()
     fixed = re.sub(r"\d+$", str(note), normal)
     if fixed == normal:
