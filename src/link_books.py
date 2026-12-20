@@ -2600,6 +2600,9 @@ def process_batch(
     # citation is emitted or a heading starts a new source: a following "(שם ...)" may
     # still continue its book (see portion_ibid_ref).
     portion_context = None
+    # (line, end) of a dropped non-citation over which the "שם" history was restored,
+    # while nothing has been emitted since: a printed address no citation placed ends it.
+    history_restored = False
     heading_line = None  # the last <hN> line: a "שם" never reaches back across it
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
         if _BP_HEADING_LINE_RE.match(content or ""):
@@ -2674,6 +2677,14 @@ def process_batch(
                 text_rebuilt = getattr(rr, "text_rebuilt", False)
                 relative = has_raw_part_type(rr, "RELATIVE") and not avodah_zarah_misread_relative(
                     rr, content, heading_labels.get(line_index) if heading_labels else None)
+                if (history_restored is not False and dh_retry is None and has_raw_part_type(rr, "IBID")
+                        and _BP_UNPLACED_DAF_RE.search(_fp_plain(
+                            content[history_restored[1]:rr.raw_entity.span.range[0]]
+                            if history_restored[0] == line_index else content[:rr.raw_entity.span.range[0]]))):
+                    # ספר התשב"ץ 972: "(כ"ב ע"ב) ... (תניא) [תנן] התם (ק"ד ע"ב) ... (שם ק"ה ע"ב)":
+                    # the restored history reaches no further than a printed address no
+                    # citation placed; this "שם" is that unknown tractate, not Ketubot.
+                    last_ref, previous, recovered_citation, history_restored = None, None, None, False
                 ref = None if failed else _pick_ref(rr, last_ref)
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
@@ -3031,6 +3042,7 @@ def process_batch(
                         # Not a citation: transparent to the "שם" history, so the next
                         # "(שם ...)" keeps the citation before it.
                         last_ref, previous, recovered_citation = history_before
+                        history_restored = (line_index, end) if last_ref is not None or previous is not None else False
                         if bare_word:
                             if (previous is not None and heading_line is not None
                                     and previous[0] < heading_line):
@@ -3291,6 +3303,7 @@ def process_batch(
                 emitted.setdefault(id(rr), (len(records) - 1, code_point_end))
                 lemma_dropped = False
                 portion_context = None
+                history_restored = False
                 if passed_rebase is not None:
                     quote_rebase = passed_rebase
                 # A display upgrade preserves the resolver's proven base
@@ -12967,6 +12980,11 @@ def bare_portion_name_misread(ref, content: str, start: int, end: int, portion_t
 
 
 _BP_HEADING_LINE_RE = re.compile(r"\s*<h[1-6][\s>]", re.I)
+
+
+# A bare daf address in parentheses: "(ק"ד ע"ב)", "התם (קט"ו:)", "(דף י ע"א)".
+_BP_UNPLACED_DAF_RE = re.compile(
+    r"\(\s*(?:דף\s+|ד'\s+)?[א-ת]{1,3}[\"']?[א-ת]?\s*(?:ע\"[אב]|ע'\s*[אב]|עמוד\s+[אב]|[.:])\s*\)")
 
 
 def bare_lemma_words(content: str, end: int) -> tuple:
