@@ -1,0 +1,311 @@
+"""A weekly portion named by one bare word, and "(old) [new]" emendations (Otzaria/otzaria#7631).
+
+"וַיָּשׇׁב" in II Kings 1:13 was linked to Parashat Vayeshev; "נח)" (paragraph 58) to
+Noach; "(לך) [לי]" to Lech Lecha. A bare name is a portion only with printed proof.
+"""
+import os
+import sys
+import types
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src"))
+
+import link_books  # noqa: E402
+
+
+def portion(title, first, last, normal):
+    return types.SimpleNamespace(index=types.SimpleNamespace(title=title), sections=first, toSections=last,
+                                 normal=lambda: normal)
+
+
+VAYESHEV = portion("Genesis", [37, 1], [40, 23], "Genesis 37:1-40:23")
+NOACH = portion("Genesis", [6, 9], [11, 32], "Genesis 6:9-11:32")
+LECH = portion("Genesis", [12, 1], [17, 27], "Genesis 12:1-17:27")
+MISHPATIM = portion("Exodus", [21, 1], [24, 18], "Exodus 21:1-24:18")
+EIKEV = portion("Deuteronomy", [7, 12], [11, 25], "Deuteronomy 7:12-11:25")
+TZAV = portion("Leviticus", [6, 1], [8, 36], "Leviticus 6:1-8:36")
+KEDOSHIM = portion("Leviticus", [19, 1], [20, 27], "Leviticus 19:1-20:27")
+
+# Excerpts of the portions' own text, as Sefaria serves it (vocalized, with a large letter).
+TEXTS = {
+    "Genesis 6:9-11:32": "אֵ֚לֶּה תּוֹלְדֹ֣ת נֹ֔חַ נֹ֗חַ אִ֥ישׁ צַדִּ֛יק תָּמִ֥ים הָיָ֖ה בְּדֹֽרֹתָ֑יו "
+                         "וַיָּ֨פֶץ יְהֹוָ֥ה אֹתָ֛ם מִשָּׁ֖ם עַל־פְּנֵ֣י כׇל־הָאָ֑רֶץ",
+    "Genesis 12:1-17:27": "וּבֵרַכְתִּ֣י אֹתָ֔הּ וְגַ֨ם נָתַ֧תִּי מִמֶּ֛נָּה לְךָ֖ בֵּ֑ן",
+    "Exodus 21:1-24:18": "עָזֹ֥ב תַּעֲזֹ֖ב עִמּֽוֹ׃ עַל־כׇּל־דְּבַר־פֶּ֡שַׁע עַל־שׁוֹר֩ עַל־חֲמ֨וֹר",
+    "Deuteronomy 7:12-11:25": "אֶת־יְהֹוָ֧ה אֱלֹהֶ֛יךָ תִּירָ֖א אֹת֣וֹ תַעֲבֹ֑ד וּב֣וֹ תִדְבָּ֔ק",
+    "Leviticus 6:1-8:36": "זֶ֡ה קׇרְבַּן֩ אַהֲרֹ֨ן וּבָנָ֜יו",
+    "Leviticus 19:1-20:27": "קְדֹשִׁ֣ים תִּהְי֑וּ כִּ֣י קָד֔וֹשׁ אֲנִ֖י יְהֹוָ֥ה אֱלֹהֵיכֶֽם׃ הוֹכֵ֤חַ תּוֹכִ֨יחַ֙ אֶת־עֲמִיתֶ֔ךָ",
+    "Genesis 37:1-40:23": "וַיֵּ֣שֶׁב יַֽעֲקֹ֔ב בְּאֶ֖רֶץ מְגוּרֵ֣י אָבִ֑יו",
+    "Deuteronomy 3:23-7:11": "וְאַתֶּם֙ הַדְּבֵקִ֔ים בַּיהֹוָ֖ה אֱלֹהֵיכֶ֑ם חַיִּ֥ים כֻּלְּכֶ֖ם הַיּֽוֹם׃ "
+                             "וּמְשַׁלֵּ֧ם לְשֹׂנְאָ֛יו אֶל־פָּנָ֖יו לְהַאֲבִיד֑וֹ",
+    "Exodus 18:1-20:23": "וַיֹּ֤אמֶר יְהֹוָה֙ אֶל־מֹשֶׁ֔ה לֵ֥ךְ אֱמֹ֖ר אֶל־בְּנֵ֣י יִשְׂרָאֵ֑ל "
+                         "מִזְבַּ֨ח אֲדָמָ֜ה תַּעֲשֶׂה־לִּ֗י וְאִם־מִזְבַּ֤ח אֲבָנִים֙ תַּעֲשֶׂה־לִּ֔י",
+}
+VAETCHANAN = portion("Deuteronomy", [3, 23], [7, 11], "Deuteronomy 3:23-7:11")
+YITRO = portion("Exodus", [18, 1], [20, 23], "Exodus 18:1-20:23")
+BEHAR = portion("Leviticus", [25, 1], [26, 2], "Leviticus 25:1-26:2")
+
+
+def words(ref):
+    return link_books.bare_portion_words(TEXTS.get(ref.normal(), ""))
+
+
+def at(content, anchor, occurrence=0):
+    start = -1
+    for _ in range(occurrence + 1):
+        start = content.index(anchor, start + 1)
+    return start, start + len(anchor)
+
+
+class BarePortionNameTest(unittest.TestCase):
+    def misread(self, content, anchor, ref, occurrence=0, **kwargs):
+        return link_books.bare_portion_name_misread(
+            ref, content, *at(content, anchor, occurrence), portion_text=words, **kwargs)
+
+    # --- dropped: an ordinary word, a number, an emendation, a label of another work ---
+    def test_scripture_word_is_not_the_portion(self):
+        # Otzaria/otzaria#7631: II Kings 1:13.
+        self.assertTrue(self.misread("וַיָּשׇׁב וַיִּשְׁלַח שַׂר־חֲמִשִּׁים שְׁלִשִׁים", "וַיָּשׇׁב", VAYESHEV))
+
+    def test_opening_lemma_and_prose_are_not_the_portion(self):
+        self.assertTrue(self.misread("וישב יעקב בארץ מגורי אביו - ביקש לישב בשלוה", "וישב", VAYESHEV))
+        self.assertTrue(self.misread("ומשם הלך לך ושב אל ביתו", "לך", LECH))
+
+    def test_numbered_paragraph_is_not_the_portion(self):
+        self.assertTrue(self.misread("נח) וכתב הרשב\"א דאף במת הקילו", "נח", NOACH))
+        self.assertTrue(self.misread("<b>צו)</b> שם. ויש בהם ד' על ד'", "צו", TZAV))
+        self.assertTrue(self.misread("ועיין במגלה עמוקות אופן (נז) קס\"ב (נח), ועיין", "נח", NOACH))
+
+    def test_numeral_heading_without_bold_is_a_number(self):
+        self.assertTrue(self.misread("<h3>צו</h3>", "צו", TZAV))
+        self.assertTrue(self.misread("נח", "נח", NOACH))
+
+    def test_parenthesis_without_a_verse_of_the_portion(self):
+        self.assertTrue(self.misread("ר' יוחנן הוה יתיב ודריש כהדין קניקיליא (נח) אודיקת סרח", "נח", NOACH))
+        # The quoted verse is in Vayeshev, not in Lech Lecha.
+        self.assertTrue(self.misread("שנאמר (לך) וישב יעקב בארץ מגורי אביו", "לך", LECH))
+
+    def test_bracket_is_the_editor_word(self):
+        self.assertTrue(self.misread("ונאמר [קדושים] תהיו כי קדוש אני", "קדושים", KEDOSHIM))
+
+    def test_emendation_is_not_a_quotation(self):
+        self.assertTrue(self.misread("ואמר לו אם מעכשיו אתה נותן (לך) [לי] ה\"ה לך", "לך", LECH))
+        self.assertTrue(self.misread("שנאמר הנה וגם נתתי (לך) ממנה [לך] בן", "לך", LECH))
+
+    def test_label_of_another_work(self):
+        self.assertTrue(self.misread("וכדאיתא בתו\"כ (קדושים) הוכח תוכיח את עמיתך", "קדושים", KEDOSHIM))
+        self.assertTrue(self.misread("כמאמרם במדרש (וישב) וישב יעקב בארץ מגורי אביו", "וישב", VAYESHEV))
+
+    def test_excerpt_label_under_a_recurring_work_heading(self):
+        # Aspaklaria: "...(נח)" closes an excerpt of the work named in the <h4> above.
+        content = "ועל כן אמר הכתוב ויפץ ה' אותם משם על פני כל הארץ. (נח)"
+        self.assertTrue(self.misread(content, "נח", NOACH, under_heading=True))
+        self.assertFalse(self.misread(content, "נח", NOACH))
+
+    def test_vocalized_heading_is_scripture(self):
+        self.assertTrue(self.misread("וַיֵּשֶׁב", "וַיֵּשֶׁב", VAYESHEV))
+
+    # --- kept: printed proof ---
+    def test_quoted_verse_after_the_name(self):
+        self.assertFalse(self.misread("לעזור המשא מעל חברו שנאמר (משפטים) עזוב תעזוב עמו:", "משפטים", MISHPATIM))
+        self.assertFalse(self.misread("לדון בדין תובע ונתבע שנ' (משפטים) על כל דבר פשע וגו' אשר יאמר",
+                                      "משפטים", MISHPATIM))
+        self.assertFalse(self.misread("לדבקה בו שנאמר (עקב) ובו תדבק:", "עקב", EIKEV))
+        self.assertFalse(self.misread("ומיעוט שבחו בפניו שנ' (נח) נח איש צדיק תמים", "נח", NOACH))
+
+    def test_quoted_verse_before_the_name(self):
+        self.assertFalse(self.misread("פוץ, ויפץ ד' אותם (נח). אוץ, אץ לך", "נח", NOACH))
+
+    def test_short_or_function_word_quote_proves_nothing(self):
+        self.assertTrue(self.misread("שנאמר (נח) על פני", "נח", NOACH))
+        self.assertTrue(self.misread("ואמר (עקב) ובו בעצמו", "עקב", EIKEV))
+
+    def test_heading_line(self):
+        self.assertFalse(self.misread("<b>וישב</b>", "וישב", VAYESHEV))
+        self.assertFalse(self.misread("<b>צו</b>", "צו", TZAV))
+        self.assertTrue(self.misread("<b>וישב</b> יעקב בארץ מגורי אביו", "וישב", VAYESHEV))
+
+    def test_marker_word_before_the_name(self):
+        self.assertFalse(self.misread("ועמ\"ש בפרשה וירא דקי\"ב", "וירא", portion(
+            "Genesis", [18, 1], [22, 24], "Genesis 18:1-22:24")))
+        self.assertFalse(self.misread("מענינא דיומא של הפרשה (נח) שקראו אז", "נח", NOACH))
+
+    def test_only_bare_single_words_of_portion_ranges_are_judged(self):
+        self.assertFalse(self.misread("בפרשת וישב יעקב", "בפרשת וישב", VAYESHEV))
+        self.assertFalse(self.misread("כי תשא את ראש", "כי תשא", portion(
+            "Exodus", [30, 11], [34, 35], "Exodus 30:11-34:35")))
+        verse = portion("Genesis", [37, 1], [37, 1], "Genesis 37:1")
+        self.assertFalse(self.misread("וישב יעקב", "וישב", verse))
+        whole = portion("Genesis", [], [], "Genesis")
+        self.assertFalse(self.misread("בראשית", "בראשית", whole))
+        psalms = portion("Psalms", [1, 1], [2, 12], "Psalms 1-2")
+        self.assertFalse(self.misread("ויצא", "ויצא", psalms))
+
+    def test_prefixed_divine_name_and_one_changed_word(self):
+        # D2: "בה'" is "ביהוה"; "על פניו" quotes "אל פניו".
+        self.assertFalse(self.misread("(ואתחנן) ואתם הדבקים בה' אלקיכם חיים כלכם היום", "ואתחנן", VAETCHANAN))
+        self.assertFalse(self.misread("כמאמר (ואתחנן) ומשלם לשונאיו על פניו להאבידו. וזהו", "ואתחנן", VAETCHANAN))
+        # A generic formula proves no portion, even with one word changed.
+        self.assertTrue(self.misread("ושם (יתרו) ויאמר ה' אל משה כה תאמר", "יתרו", YITRO))
+
+    def test_two_word_quotation_after_a_quote_word(self):
+        self.assertFalse(self.misread("וכתיב מזבח אדמה (יתרו). ועוד", "יתרו", YITRO))
+        self.assertTrue(self.misread("והוא מזבח אדמה (יתרו). ועוד", "יתרו", YITRO))
+
+    def test_place_in_the_portion_inside_the_parenthesis(self):
+        # D3: "(סוף יתרו)", "(עיין סוף X)", "בפרשת היום (X)".
+        self.assertFalse(self.misread("וגבי מזבח כתיב (סוף יתרו) ואם מזבח אבנים", "יתרו", YITRO))
+        self.assertFalse(self.misread("במעשה דשכם (עיין סוף וישלח), והמבואר", "וישלח", portion(
+            "Genesis", [32, 4], [36, 43], "Genesis 32:4-36:43")))
+        self.assertFalse(self.misread("ובזה יש לפרש בפרשת היום (נח) בפסוק", "נח", NOACH))
+        self.assertTrue(self.misread("כמבואר בתו\"כ (סוף בהר) ועוד", "בהר", BEHAR))
+
+    def test_marker_of_another_work(self):
+        self.assertTrue(self.misread("ולא כדרשת התו\"כ פר' (בהר) דיליף לה מקרא", "בהר", BEHAR))
+        self.assertFalse(self.misread("וזהו דברי הפסוק פר' (בהר) דיליף לה מקרא", "בהר", BEHAR))
+        # "הפרשת תרומה" is the separating of terumah, "כסדר" is "in order".
+        terumah = portion("Exodus", [25, 1], [27, 19], "Exodus 25:1-27:19")
+        self.assertTrue(self.misread("ומצות הפרשת תרומה היא", "תרומה", terumah))
+        self.assertTrue(self.misread("וכסדר נח ובניו", "נח", NOACH))
+
+    def test_heading_with_special_shabbat_or_year(self):
+        # D4: Sefat Emet, Shem MiShmuel.
+        mishpatim = MISHPATIM
+        self.assertFalse(self.misread("משפטים ופ' שקלים", "משפטים", mishpatim))
+        self.assertFalse(self.misread("<b>משפטים ושקלים שנת תר\"פ</b>", "משפטים", mishpatim))
+        self.assertFalse(self.misread("<b>צו ופרה שנת תרע\"ג.</b>", "צו", TZAV))
+        self.assertTrue(self.misread("צו) ופרה אדומה", "צו", TZAV))
+        self.assertTrue(self.misread("משפטים ישרים ותורות אמת", "משפטים", mishpatim))
+
+    def test_missing_text_fails_closed(self):
+        self.assertTrue(link_books.bare_portion_name_misread(
+            NOACH, "שנ' (נח) נח איש צדיק תמים", *at("שנ' (נח) נח איש צדיק תמים", "נח"),
+            portion_text=lambda ref: ""))
+
+    def test_perturbation_does_not_change_the_decision(self):
+        noise = "ובכן נבוא לענין אחר לגמרי. "
+        for content, anchor, ref, dropped in (
+                ("לעזור המשא שנאמר (משפטים) עזוב תעזוב עמו:", "משפטים", MISHPATIM, False),
+                ("כהדין קניקיליא (נח) אודיקת סרח", "נח", NOACH, True),
+                ("פוץ, ויפץ ד' אותם (נח). אוץ", "נח", NOACH, False)):
+            self.assertEqual(self.misread(noise + content + " " + noise, anchor, ref), dropped)
+
+
+class ParenthesizedEmendationTest(unittest.TestCase):
+    def emendation(self, content, anchor):
+        return link_books.parenthesized_emendation(content, *at(content, anchor))
+
+    def test_old_reading_before_the_correction(self):
+        self.assertTrue(self.emendation("ואי (לך) [לא] מתיא לא גביא", "לך"))
+        self.assertTrue(self.emendation("כדאיתא (בפ\"א) [בפ\"ח שרצים, שבת ק\"ח ע\"ב] הל'", "בפ\"א"))
+        self.assertTrue(self.emendation("והיינו ( דתניא )[דתנן] מי שמת", "דתניא"))
+        self.assertTrue(self.emendation("וקשה ( <b>ב</b> )[מ]פרק בתרא", "ב"))
+
+    def test_not_an_emendation(self):
+        # Ein Yaakov: an ibid whose verse the editor supplies in brackets.
+        self.assertFalse(self.emendation("וּכְתִיב: (שם) [\"וַיִּשְׁלַח תַּבְנִית יָד", "שם"))
+        self.assertFalse(self.emendation("כדאיתא (שבת) [1] ועוד", "שבת"))  # a footnote mark
+        self.assertFalse(self.emendation("כדאיתא (שבת כג) [דף ב]", "שבת כג"))  # more than one word
+        self.assertFalse(self.emendation("כדאיתא בשבת [לי] ועוד", "בשבת"))
+        self.assertFalse(self.emendation("כדאיתא (שבת) ועוד [לי]", "שבת"))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class HistoryTransparencyTest(unittest.TestCase):
+    """D1: a dropped non-citation must not cut the "שם" chain of the citation before it."""
+
+    def test_ibid_after_an_emendation_keeps_its_antecedent(self):
+        from unittest import mock
+        from test_recovery_evidence import QuoteFixtures, Verse, citation, VERSES, BOOKS
+        fixtures = QuoteFixtures()
+        fixtures.addCleanup = self.addCleanup
+        fixtures.setUp()
+        text = "וירא ישראל את בני יוסף (בראשית מח ח) ואמר (לך) [לי] ועוד בזה (שם שם יג)"
+        first = citation(text, "בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")],
+                         refs=[Verse("Genesis 48:8")])
+        word = citation(text, "לך", [("NAMED", "לך")], refs=[Verse("Genesis 48:12")])
+        ibid = citation(text, "שם שם יג", [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יג")],
+                        refs=[Verse("Genesis 48:13"), Verse("Proverbs 19:13")])
+        ibid.resolved_raw_refs = [types.SimpleNamespace(ref=Verse("Genesis 48:13"), context_type=None),
+                                  types.SimpleNamespace(ref=Verse("Genesis 1:5"), context_type=None)]
+        linker = types.SimpleNamespace(bulk_link=lambda *_a, **_k: [
+            types.SimpleNamespace(resolved_refs=[first, word, ibid])])
+        with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False):
+            records, _ = link_books.process_batch(
+                linker, link_books.BookKey("Sefaria", "ספר"), [(0, text, None)], lambda _: None,
+                context_ref_factory=Verse)
+        self.assertEqual([r.target_ref for r in records], ["Genesis 48:8", "Genesis 48:13"])
+
+    def test_bare_ibid_after_a_dropped_lemma_abstains(self):
+        # Aspaklaria "מקץ - ... (שם)": "שם" is the lemma's verse, not the citation before.
+        from unittest import mock
+        from test_recovery_evidence import QuoteFixtures, Verse, citation
+        fixtures = QuoteFixtures()
+        fixtures.addCleanup = self.addCleanup
+        fixtures.setUp()
+
+        class Portion(Verse):
+            def __init__(self):
+                super().__init__("Genesis 48:12")
+                self.sections, self.toSections, self._normal = [48, 1], [50, 26], "Genesis 48:1-50:26"
+
+            def is_range(self):
+                return True
+
+        first_line = "וירא ישראל את בני יוסף (בראשית מח ח)"
+        lemma_line = "ויחי - ענין אחר לגמרי בזה (שם) ועוד (שם שם יג)"
+        first = citation(first_line, "בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")],
+                         refs=[Verse("Genesis 48:8")])
+        lemma = citation(lemma_line, "ויחי", [("NAMED", "ויחי")], refs=[Portion()])
+        bare = citation(lemma_line, "שם", [("IBID", "שם")], refs=[Verse("Genesis 48:8")])
+        numbered = citation(lemma_line, "שם שם יג", [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יג")],
+                            refs=[Verse("Genesis 48:13"), Verse("Proverbs 19:13")])
+        numbered.resolved_raw_refs = [types.SimpleNamespace(ref=Verse("Genesis 48:13"), context_type=None),
+                                      types.SimpleNamespace(ref=Verse("Genesis 1:5"), context_type=None)]
+        docs = [types.SimpleNamespace(resolved_refs=[first]),
+                types.SimpleNamespace(resolved_refs=[lemma, bare, numbered])]
+        linker = types.SimpleNamespace(bulk_link=lambda *_a, **_k: docs)
+        with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False):
+            records, _ = link_books.process_batch(
+                linker, link_books.BookKey("Sefaria", "ספר"), [(0, first_line, None), (1, lemma_line, None)],
+                lambda _: None, context_ref_factory=Verse)
+        self.assertEqual([(r.line_index, r.target_ref) for r in records],
+                         [(0, "Genesis 48:8"), (1, "Genesis 48:13")])
+
+    def test_bare_ibid_on_the_next_line_after_a_dropped_lemma_abstains(self):
+        from unittest import mock
+        from test_recovery_evidence import QuoteFixtures, Verse, citation
+        fixtures = QuoteFixtures()
+        fixtures.addCleanup = self.addCleanup
+        fixtures.setUp()
+
+        class Portion(Verse):
+            def __init__(self):
+                super().__init__("Genesis 48:12")
+                self.sections, self.toSections, self._normal = [48, 1], [50, 26], "Genesis 48:1-50:26"
+
+            def is_range(self):
+                return True
+
+        lines = ["וירא ישראל את בני יוסף (בראשית מח ח)", "ויחי - ענין אחר לגמרי בזה", "ועוד דבר אחר בזה (שם)",
+                 "וירא ישראל את בני יוסף (בראשית מח ח) ועוד (שם)"]
+        docs = [types.SimpleNamespace(resolved_refs=[citation(lines[0], "בראשית מח ח", [
+                    ("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")], refs=[Verse("Genesis 48:8")])]),
+                types.SimpleNamespace(resolved_refs=[citation(lines[1], "ויחי", [("NAMED", "ויחי")], refs=[Portion()])]),
+                types.SimpleNamespace(resolved_refs=[citation(lines[2], "שם", [("IBID", "שם")], refs=[Verse("Genesis 48:8")])]),
+                types.SimpleNamespace(resolved_refs=[
+                    citation(lines[3], "בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")],
+                             refs=[Verse("Genesis 48:8")]),
+                    citation(lines[3], "שם", [("IBID", "שם")], refs=[Verse("Genesis 48:8")])])]
+        linker = types.SimpleNamespace(bulk_link=lambda *_a, **_k: docs)
+        with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False):
+            records, _ = link_books.process_batch(
+                linker, link_books.BookKey("Sefaria", "ספר"), [(i, line, None) for i, line in enumerate(lines)], lambda _: None,
+                context_ref_factory=Verse)
+        # The emitted citation on line 3 ends the lemma's reach: its own "(שם)" links again.
+        self.assertEqual([(r.line_index, r.target_ref) for r in records],
+                         [(0, "Genesis 48:8"), (3, "Genesis 48:8"), (3, "Genesis 48:8")])

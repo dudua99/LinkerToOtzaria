@@ -2514,7 +2514,7 @@ def process_batch(
     ``talmud_positions`` (from :func:`talmud_positions`) places lines whose own
     context Sefaria cannot parse, for relative-citation recovery only.
     ``heading_labels`` (from :func:`recurring_heading_labels`) names the work a
-    line quotes, for recovered Tanakh citations only.
+    line quotes, for recovered Tanakh citations and bare portion labels only.
     """
     started = time.perf_counter()
     cpu_started = time.process_time()
@@ -2593,6 +2593,9 @@ def process_batch(
     # that history, and itself emitted (see quote_sibling_ref). Every other citation,
     # whatever path resolves or drops it, ends the chain.
     quote_rebase = None
+    # A line opened with a bare portion word we dropped ("מקץ - ..."), and no citation
+    # has been emitted since: a bare "(שם)" now means that lemma's verse.
+    lemma_dropped = False
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
         # Digest the exact content the offsets index, so the build can drop this line's
         # links if the source book changed before Phase-2 applies them (cross-cycle drift).
@@ -2662,6 +2665,12 @@ def process_batch(
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
                     ref = None  # Sefaria's "שם" continued an older citation than the recovered one
+                # Restored when the "citation" proves to be no citation at all (an
+                # emendation's old reading, a bare word spelling a portion's name).
+                history_before = (last_ref, previous, recovered_citation)
+                if (lemma_dropped and dh_retry is None and rr.raw_entity.raw_ref_parts
+                        and all(part.type.name == 'IBID' for part in rr.raw_entity.raw_ref_parts)):
+                    continue  # "מקץ - ... (שם)": the lemma's own verse, which nothing printed names
                 recovered_chain = recovered_citation
                 if dh_retry is None:
                     recovered_citation = None
@@ -2954,6 +2963,17 @@ def process_batch(
                     if (is_discourse_abbreviation_daf(ref, content, start, end)
                             or definite_parasha_misread(rr, ref, content, start, end)):
                         continue
+                    emendation = parenthesized_emendation(content, start, end)
+                    bare_word = not emendation and bare_portion_name_misread(
+                        ref, content, start, end,
+                        under_heading=bool(heading_labels and line_index in heading_labels))
+                    if emendation or bare_word:
+                        # Not a citation: transparent to the "שם" history, so the next
+                        # "(שם ...)" keeps the citation before it.
+                        last_ref, previous, recovered_citation = history_before
+                        if bare_word and not _fp_plain(content[:start]).strip():
+                            lemma_dropped = True
+                        continue
                     owner = parenthesis_owner_ref(rr, ref, content, start, end, context_ref_factory)
                     if owner is None:
                         owner = work_governed_parasha_ref(rr, ref, content, start, end, context_ref_factory)
@@ -3189,6 +3209,7 @@ def process_batch(
                     relative_direction=relative_direction,
                 ))
                 emitted.setdefault(id(rr), (len(records) - 1, code_point_end))
+                lemma_dropped = False
                 if passed_rebase is not None:
                     quote_rebase = passed_rebase
                 # A display upgrade preserves the resolver's proven base
@@ -11078,6 +11099,298 @@ def definite_parasha_misread(rr, ref, content: str, start: int, end: int) -> boo
         if closing is not None:
             return False  # the section heading names its own portion
     return True
+
+
+# --- A bare one-word portion name -------------------------------------------------------
+# (Otzaria/otzaria#7631) Sefaria's resolver links any single word that spells a weekly
+# portion's name to the whole portion: "וַיָּשׇׁב" in II Kings 1:13 became Parashat Vayeshev,
+# "נח)" and "צו)" (paragraphs 58 and 96) became Noach and Tzav, "(לך) [לי]" (a textual
+# emendation) became Lech Lecha, and Aspaklaria's "(בשלח)" (Yalkut Reuveni's place) became
+# the Torah portion. A portion named by its word alone is a citation only with proof.
+
+# A word that names the portion it precedes ("בפרשה וירא", "סדר נח"). "פ'" may also be a
+# chapter ("פ' נח" in Psalms) and "ס'" a siman, so neither proves a portion; "הפרשת" is
+# "the separating of", "מפרשת" "explains", "כסדר" "in order".
+_PORTION_MARKER_RE = re.compile(r"[ובלדש]{0,2}(?:פרשת|פר'|פרשתא|סדר|סדרת|סדרה)|[ובלדשמ]{0,2}ה?פרשה")
+# "(סוף יתרו)", "(ר"פ בהר)": a place in the portion printed inside the same parenthesis.
+_BP_POSITION_WORDS = frozenset({
+    "סוף", "בסוף", "ובסוף", "וסוף", "סיף", "בסיף", "ריש", "ברישא", 'ס"פ', 'בס"פ', 'וס"פ', 'ר"פ', 'בר"פ',
+    'ור"פ', "תחלת", "תחילת", "בתחלת", "בתחילת"})
+_BP_SEE_WORDS = frozenset({"עיין", "ועיין", "עי'", "ועי'", "ע'", "וע'", "ראה", "וראה"})
+# "בפרשת היום (נח)": this week's portion.
+_BP_THIS_WEEK = frozenset({"היום", "השבוע", "דהיום", "דהשבוע", "דיומא"})
+# A heading that adds the special Shabbat, the new month or the year to the portion's name:
+# "משפטים ופ' שקלים", "<b>תרומה ור"ח אדר שנת תרע"ג.</b>", "ויקהל ופרה שנת תר"פ".
+_BP_HEADING_ADDITION_RE = re.compile(
+    r"(?:ו(?:פ'|פרשת)?\s*(?:שקלים|זכור|פרה|החדש|החודש|ר\"ח(?:\s+[א-ת]+)?|ראש\s+חו?דש(?:\s+[א-ת]+)?|חנוכה"
+    r"|שבת\s+(?:שובה|שירה|הגדול|נחמו|חזון|חנוכה|ר\"ח))\s*)?(?:שנת\s+[א-ת\"']+\s*)?[.:]?")
+_BP_DIVINE = frozenset({"ה", "ד", "יי", "ידוד", "השם", "יהוה", "יקוק", "הויה", "הוי"})
+_BP_DIVINE_FORM_RE = re.compile(r"[ובלמכשה]{1,2}(?:יהוה|יקוק|ידוד)")
+# "בה'", "לה'", "וה'": a prefixed abbreviated name, spelled out before the words are read.
+_BP_PREFIXED_NAME_RE = re.compile(r"(?<![א-ת])([ובלמכש]{1,2})(?:ה|ד|יי)['\u05f3](?![א-ת])")
+_BP_QUOTE_TAIL = frozenset({"וגו", "וגומר", "וכו", "כו", "וגו׳"})
+_BP_SENTENCE_STOP_RE = re.compile(r"[:.;]|\(|\[")
+# Words that introduce a quotation of Scripture.
+_BP_QUOTE_INTRO = frozenset({"שנאמר", "שנא", "שנ", "ונאמר", "נאמר", "כתיב", "דכתיב", "וכתיב", "כדכתיב",
+                             "ככתוב", "שכתוב", "וכתוב", "כמש", "וכמש", "הפסוק", "בפסוק", "מקרא", "קרא"})
+# Common to many portions: no proof of one ("ויאמר ה' אל משה", "בני ישראל").
+_BP_GENERIC = frozenset({"ויאמר", "וידבר", "לאמר", "אמר", "ויאמרו", "משה", "אהרן", "ישראל", "בני", "אלהים",
+                         "אלקים", "אלהיך", "אלקיך", "אלהיכם", "אלקיכם", "דבר", "האלה", "הזה", "הזאת",
+                         "ויהי", "והיה", "היום", "אשר", "ויעש", "צוה", "כאשר", "ארץ", "הארץ"})
+# Works arranged by the weekly portions: "(X)" right after one is that work's own place
+# ("בתו"כ (בחוקותי)", "במדרש (וישב)"), as "בספר X בפרשת Y" is (work_governed_parasha_ref).
+_BP_WORK_OWNERS = frozenset({
+    'תו"כ', "ספרא", "ספרי", "מכילתא", "מדרש", "המדרש", "מדרשו", "מדרשים", "תנחומא", "ילמדנו", "ילקוט",
+    "הילקוט", "ילק\"ש", 'יל"ש', "זהר", "הזהר", 'זוה"ק', 'הזוה"ק', 'זה"ק', "תיקונים", "פסיקתא", "רבה", 'מד"ר',
+    'ב"ר', 'שמו"ר', 'ויק"ר', 'במד"ר', 'דב"ר', "רבות", 'רש"י', 'פרש"י', 'פירש"י', 'רמב"ן', "ראב\"ע",
+    "אלשיך", "אברבנאל", 'אוה"ח', "ספורנו", "חזקוני", 'בעה"ט', "תרגום", "אונקלוס", "יונתן", "ספר", "ס'"})
+
+
+def _bp_key(word: str) -> str:
+    """Spelling-tolerant comparison key for a quoted Scripture word.
+
+    Divine names in any printed form (also with a prefix letter) are one key;
+    "אלקים" is "אלהים"; final letters are medial; inner ו/י (plene spelling) are ignored.
+    """
+    if word in _BP_DIVINE or _BP_DIVINE_FORM_RE.fullmatch(word):
+        return "#שם"
+    word = word.replace("אלק", "אלה").translate(_QE_FINALS)
+    if len(word) > 2 and word[0] == "ו":
+        word = word[1:]  # "בשכבך" quotes "ובשכבך"
+    return word[:1] + re.sub("[וי]", "", word[1:])
+
+
+def _bp_quote_words(text: str) -> list:
+    return list(hebrew_quote_words(_BP_PREFIXED_NAME_RE.sub(r"\1יהוה", _plain_quotes(text))))
+
+
+# Letter-size marks inside a word ("שְׁמַ֖<big>ע</big>") must not split it.
+_BP_INLINE_TAG_RE = re.compile(r"</?(?:big|small|span|sup|sub|b|i|u|font)(?:\s[^>]*)?>", re.I)
+
+
+def bare_portion_words(text: str) -> str:
+    """" key key key " for a portion's Hebrew text; single letters are {פ}/{ס} marks."""
+    words = hebrew_quote_words(_BP_INLINE_TAG_RE.sub("", text))
+    return " " + " ".join(_bp_key(w) for w in words if len(w) > 1) + " "
+
+
+_BP_PORTION_TEXTS = {}
+
+
+def _bp_portion_text(normal: str) -> str:
+    """The portion's comparison keys; only a missing address or text is cached as empty.
+
+    A database or other unexpected failure propagates (the book fails loudly and is
+    retried) instead of silently unlinking every bare name for the worker's life.
+    """
+    if normal not in _BP_PORTION_TEXTS:
+        from sefaria.model import Ref
+
+        try:
+            text = Ref(normal).text("he").as_string()
+        except Exception as error:
+            if not (isinstance(error, (ValueError, IndexError, KeyError)) or _is_catalog_miss(error)):
+                raise
+            text = ""
+        if len(_BP_PORTION_TEXTS) > 256:
+            _BP_PORTION_TEXTS.clear()
+        _BP_PORTION_TEXTS[normal] = bare_portion_words(text)
+    return _BP_PORTION_TEXTS[normal]
+
+
+def _bp_run_found(words, portion: str, *, from_end: bool) -> int:
+    """Length of the longest run of quoted words, from the quotation's start (or end), in the portion."""
+    keys = [_bp_key(w) for w in words]
+    best = 0
+    for size in range(1, len(keys) + 1):
+        run = keys[-size:] if from_end else keys[:size]
+        if f" {' '.join(run)} " not in portion:
+            break
+        best = size
+    return best
+
+
+def _bp_content(word: str) -> bool:
+    return len(word) >= 3 and word not in _QE_FUNCTION and word not in _BP_GENERIC
+
+
+def _bp_proves(run) -> bool:
+    """Two distinctive words, or one long one in a run of three: common words prove no verse."""
+    distinctive = [w for w in run if _bp_content(w)]
+    named = len(run) >= 3 and any(w in _BP_DIVINE for w in run)  # "ויפץ ה' אותם"
+    return bool(distinctive) and (len(distinctive) + named >= 2 or len(run) >= 4
+                                  or len(run) >= 3 and any(len(w) >= 5 for w in distinctive))
+
+
+def _bp_near_run(words, portion: str, *, from_end: bool) -> bool:
+    """A quotation of four words or more with one word changed ("על"/"אל", "ובמועדיכם").
+
+    The run starts at the quotation's edge, its last word matches, and at least three
+    distinctive words (not a divine name, not "ויאמר ... משה") match the portion.
+    """
+    keys = [_bp_key(w) for w in words]
+    tokens = portion.split()
+    if from_end:
+        keys, words, tokens = keys[::-1], list(words)[::-1], tokens[::-1]
+    best = 0
+    for at, token in enumerate(tokens):
+        if not keys or token != keys[0]:
+            continue
+        missed, size, matched = None, 0, 0
+        while size < len(keys) and at + size < len(tokens):
+            if tokens[at + size] != keys[size]:
+                if missed is not None:
+                    break
+                missed = size
+            else:
+                matched = size + 1
+            size += 1
+        if matched >= 4 and (missed is None or missed < matched):
+            distinctive = sum(1 for i in range(matched) if i != missed and _bp_content(words[i]))
+            if distinctive >= 3:
+                best = max(best, matched)
+    return best >= 4
+
+
+def _bp_quoted_verse(content: str, start: int, end: int, portion: str, word: str = "") -> bool:
+    """The parenthesized name sits beside a quotation of its own portion's verse.
+
+    "שנאמר (משפטים) עזוב תעזוב עמו", "ויפץ ה' אותם (נח)": the quoted words, read from
+    the parenthesis outward, are consecutive words of the portion. Three words prove it;
+    a complete two-word quotation ("שנאמר (עקב) ובו תדבק:", "כתיב עתה ידעתי (וירא)")
+    does too, and so does a longer one with one word changed.
+    """
+    if not portion.strip():
+        return False
+    tail = content[end:]
+    close = re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*[)\]]", tail)
+    if close is None:
+        return False
+    after_text = tail[close.end():close.end() + 300]
+    if re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*[\[(]", after_text):
+        return False  # "(לך) [לי]": an emendation or a second parenthesis, not a quotation
+    if word and re.search(r"\[\s*" + re.escape(word) + r"\s*\]", _fp_plain(after_text[:60])):
+        return False  # "נתתי (לך) ממנה [לך] בן": the editor moved a word of the quotation
+    stop = _BP_SENTENCE_STOP_RE.search(_QUOTE_HTML_TAG_RE.sub(" ", after_text))
+    clause = _QUOTE_HTML_TAG_RE.sub(" ", after_text)[:stop.start() if stop else None]
+    after = _bp_quote_words(clause)[:12]
+    while after and after[-1] in _BP_QUOTE_TAIL:
+        after.pop()
+    prefix = _QUOTE_HTML_TAG_RE.sub(" ", content[:start]).rstrip()
+    prefix = re.sub(r"[(\[]\s*$", "", prefix)
+    cut = max(prefix.rfind(mark) for mark in "()[]")
+    before = _bp_quote_words(prefix[cut + 1:])[-12:]
+    if word and before and after and _bp_run_found(
+            [before[-1], *hebrew_quote_words(word), after[0]], portion, from_end=False) >= 3:
+        return False  # "וגם נתתי (לך) ממנה": a word of the quotation itself, set off by the editor
+    while before and before[-1] in _BP_QUOTE_TAIL:
+        before.pop()
+    found = _bp_run_found(after, portion, from_end=False)
+    if found >= 3 and _bp_proves(after[:found]):
+        return True
+    # A complete two-word quotation: the clause ends, or "וגו'" / "שם בארנו" goes on.
+    if found == 2 and _bp_proves(after[:2]) and (
+            len(after) == 2 and stop is not None or len(after) > 2 and after[2] in _BP_QUOTE_TAIL | {"שם"}):
+        return True
+    found = _bp_run_found(before, portion, from_end=True)
+    if found >= 3 and _bp_proves(before[-found:]):
+        return True
+    if found == 2 and len(before) >= 3 and before[-3] in _BP_QUOTE_INTRO and _bp_proves(before[-2:]):
+        return True
+    return _bp_near_run(after, portion, from_end=False) or _bp_near_run(before, portion, from_end=True)
+
+
+def bare_portion_name_misread(ref, content: str, start: int, end: int, portion_text=None,
+                              under_heading: bool = False) -> bool:
+    """"וַיָּשׇׁב", "(נח)", "צו)", "(לך) [לי]": a single word, not a weekly portion.
+
+    The resolver reads any word spelling a portion's name ("and he sat", "rest",
+    "command", "to you", "came", "and he saw", "58", "96") as the whole portion. With no
+    portion marker the word is a citation only when the text proves it:
+    - a marker word right before it ("בפרשה וירא", "סדר תרומה", "בפרשת היום (נח)"),
+      or a place in it inside the same parenthesis ("(סוף יתרו)", "(ר"פ בהר)");
+    - a whole line that is the name alone, a section heading ("<b>ויקהל</b>"), or the
+      name and its special Shabbat, new month or year ("משפטים ופ' שקלים"); a
+      numeral-valued name (נח, צו) alone only in bold, since numbered paragraphs look
+      the same, and never a vocalized word, which is Scripture's own text;
+    - a name alone in parentheses beside a quotation of a verse of that portion
+      ("שנאמר (בהר) ובשנה השביעית שבת שבתון", "ויפץ ה' אותם (נח)").
+    Never when the parenthesis is another work's place: right after its name
+    ("בתו"כ (בחוקותי)", "התו"כ פר' (בהר)"), or closing an excerpt under a recurring
+    heading (``under_heading``: Aspaklaria's "...(בשלח)" under "<h4>ילקוט ראובני</h4>").
+    Anything else (Scripture's own words, a lemma, prose, a numbered paragraph, a
+    location label of another work, an emendation) loses the link.
+    """
+    index = getattr(ref, "index", None)
+    if getattr(index, "title", None) not in _TORAH_TITLES:
+        return False
+    sections, to_sections = getattr(ref, "sections", None), getattr(ref, "toSections", None)
+    if not sections or not to_sections or sections[0] == to_sections[0]:
+        return False  # a verse, a chapter or the whole book keeps its own rules
+    raw_anchor = content[start:end]
+    words = _fp_plain(raw_anchor).strip(" ,.:;").split()
+    if len(words) != 1:
+        return False
+    word = words[0]
+    if _PARASHA_ANCHOR_RE.match(word):
+        return False  # "בפרשת־נח": the marker is printed inside the anchor
+    before = _fp_plain(content[:start])
+    parenthesized = re.search(r"\(\s*$", before) is not None
+    previous = [w.lstrip("([") for w in before.rstrip(" ([").split()]
+    after_line = _fp_plain(content[end:]).strip(" .:,;\u00a0")
+    vocalized = bool(_NIQQUD_RE.search(raw_anchor))
+
+    def owned(words_before):
+        return bool(words_before) and any(form in _BP_WORK_OWNERS for form in _fp_prefixless(words_before[-1]))
+
+    if previous and (_PORTION_MARKER_RE.fullmatch(previous[-1]) or len(previous) > 1 and (
+            previous[-1] in _BP_THIS_WEEK and _PORTION_MARKER_RE.fullmatch(previous[-2]))):
+        # "התו"כ פר' (בהר)": the portion of another work.
+        marker_at = -1 if _PORTION_MARKER_RE.fullmatch(previous[-1]) else -2
+        return parenthesized and owned(previous[:marker_at])
+    position = re.search(r"\((?:\s*(?P<see>\S+)\s+)?\s*(?P<at>\S+)\s*$", before)
+    if (position is not None and position["at"] in _BP_POSITION_WORDS
+            and (position["see"] is None or position["see"] in _BP_SEE_WORDS)):
+        opened = before[:position.start()].split()
+        return owned(opened) or under_heading and not _fp_plain(content[end:]).strip(" )].:,;\u00a0")
+    if not vocalized and not before.strip():
+        if not after_line:
+            if not (re.fullmatch(r"[א-ת]+", word) and _is_canonical_numeral(word)):
+                return False  # the section heading names its portion
+            # "נח" / "צו" alone may number a paragraph; only a bold heading with nothing
+            # but the name is the portion ("<b>צו</b>" in Divrei Yehonatan, Koren's siddur).
+            if re.fullmatch(r"\s*<(?P<tag>b|strong)>\s*" + re.escape(raw_anchor) + r"\s*</(?P=tag)>\s*",
+                            content):
+                return False
+        elif _BP_HEADING_ADDITION_RE.fullmatch(after_line):
+            return False  # "משפטים ופ' שקלים", "תרומה ור"ח אדר שנת תרע"ג."
+    if not parenthesized:
+        return True  # "[קדושים] תהיו": a bracket is the editor's word, not a citation
+    if owned(previous):
+        return True  # "בתו"כ (בחוקותי)": the portion of another work
+    if under_heading and not _fp_plain(content[end:]).strip(" )].:,;\u00a0"):
+        return True  # the excerpt's closing label names the heading work's section
+    portion = (portion_text(ref) if portion_text is not None
+               else _bp_portion_text(ref.normal()))
+    return not _bp_quoted_verse(content, start, end, portion, word)
+
+
+def parenthesized_emendation(content: str, start: int, end: int) -> bool:
+    """"ואי (לך) [לא] מתיא", "כדאיתא (בפ"א) [בפ"ח]": the deleted reading of an emendation.
+
+    Printed editions mark a correction as "(old) [new]": one word alone in
+    parentheses, followed at once by a bracketed replacement. The parenthesized
+    word is a reading the editor rejects, never a citation of its own.
+    """
+    words = _fp_plain(content[start:end]).strip(" ,.:;").split()
+    # "וּכְתִיב: (שם) ["וַיִּשְׁלַח..." (Ein Yaakov): an ibid whose verse the editor supplies.
+    if len(words) != 1 or words[0] in _IBID_WORDS:
+        return False
+    if not re.search(r"\(\s*$", _fp_plain(content[:start])):
+        return False
+    # A digit in brackets is a footnote mark, not a replacement reading.
+    return re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*\)(?:\s|{_QUOTE_HTML_TAG})*\[(?!\s*\d+\s*\])\s*[^\s\]]",
+                    content[end:]) is not None
 
 
 # A code section or a volume ("חלק א") read as the title of the whole citation.
