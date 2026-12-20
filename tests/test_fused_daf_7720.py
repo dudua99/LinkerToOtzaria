@@ -231,6 +231,16 @@ class FusedDafTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.sites(text), [])
 
+    def test_final_qa_abbreviations_in_prose(self):
+        # "דל"ד" = דלא דמי after a weak lead; "ס"ד" = סלקא דעתך repeated in the line.
+        self.assertEqual(self.sites('שפיר י"ל דאין גוזרין כלל גם בשבת דל"ד למוקצה דרגיל'), [])
+        self.assertEqual(self.sites('גם בשבת דל"ד ע"ב למוקצה'), [('בשבת דל"ד ע"ב', 'Shabbat 34b')])
+        text = ('היאך ס"ד דחמורות על הקלות במיתה. ומה שנראה לי קשה בהא דאמרו '
+                'בזבחים דס"ד דחמורות על הקלות במיתה')
+        self.assertEqual(self.sites(text.replace('בזבחים', 'בפסחים')), [])
+        self.assertEqual(self.sites('קשה בהא דאמרו בפסחים דס"ד דחמורות על הקלות'),
+                         [('בפסחים דס"ד', 'Pesachim 64')])
+
     def test_a_numbered_chapter_must_contain_the_daf(self):
         self.assertEqual(self.links('והכי איתא בש"ס בפ"ק דחולין די"ג ע"ב והכי'),
                          [('דחולין די"ג ע"ב', 'Chullin 13b')])
