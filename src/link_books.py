@@ -2665,7 +2665,7 @@ def process_batch(
                 # reset the "שם" antecedent.
                 failed = getattr(rr, "resolution_failed", False)
                 text_rebuilt = getattr(rr, "text_rebuilt", False)
-                relative = has_raw_part_type(rr, "RELATIVE")
+                relative = has_raw_part_type(rr, "RELATIVE") and not avodah_zarah_misread_relative(rr, content)
                 ref = None if failed else _pick_ref(rr, last_ref)
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
@@ -4032,6 +4032,74 @@ def alias_attributed_ref(verse, content, open_at, close_end, source_ref, ref_fac
 def has_raw_part_type(rr, type_name: str) -> bool:
     parts = getattr(getattr(rr, "raw_entity", None), "raw_ref_parts", ())
     return any(getattr(getattr(part, "type", None), "name", None) == type_name for part in parts)
+
+
+# "ע"ז" abbreviates Avodah Zarah, but the NER's part tagger can type it RELATIVE
+# (as if it were "על זה"): "ואמרו ז"ל (ע"ז כד.)".
+_AVODAH_ZARAH_RELATIVE_RE = re.compile(r'[בד]?ע"ז')
+_AVODAH_ZARAH_TITLES = frozenset({"Avodah Zarah", "Mishnah Avodah Zarah"})
+# A citation, not "על זה ב' דברים": a "דף" word or an amud mark ("כד.", "י"ג ע"א", "יח, ב", "יב א").
+_AZ_DAF_FORM_RE = re.compile(r'^דף\s|(?<!\')[.:]$|\sע"[אב]$|[\s,][אב]\'?$')
+_AZ_LOOK_WORD = r'(?:ו?(?:עיין|עי\'|ע\'|ראה)|כמ"ש|כדאיתא)'
+# "ואו"ש (ע"ז ח)", "(הל' ע"ז ח)": Hilkhot Avodah Zarah of Mishneh Torah or a code, not the tractate.
+_AZ_CODE_WORDS = frozenset({"הל'", "הלכות", "הלכה", 'או"ש', 'כ"מ', 'כס"מ', 'מ"מ', 'לח"מ', 'מל"מ', 'ראב"ד',
+                            "השגות", 'רמב"ם', "טור", 'ב"י', 'שו"ע', 'ש"ע', 'יו"ד', 'סמ"ג'})
+
+
+def _az_plain(text: str) -> str:
+    return " ".join(_NIQQUD_RE.sub("", _plain_quotes(_QUOTE_HTML_TAG_RE.sub(" ", text))).replace(
+        "\u201d", '"').replace("\u201c", '"').split())
+
+
+def avodah_zarah_misread_relative(rr, content: str) -> bool:
+    """"(ע"ז כד.)": the NER typed the tractate's abbreviation RELATIVE.
+
+    The resolver still read Avodah Zarah, so the citation is named, not relative.
+    It must be only "ע"ז" and the address the resolver read; every candidate must
+    be the tractate (or its Mishnah), and the printed number must be its daf (or
+    chapter). "ד' ע"ב" may be daf 72 as well as 4b, so it stays unread. The words
+    must be a citation's: inside brackets ("(ע"ז יח)", "(עי' ע"ז יח)"), or with
+    a "דף" word or an amud mark. After a code or a Mishneh Torah commentary
+    ("ואו"ש (ע"ז ח)", "הל' ע"ז") it is Hilkhot Avodah Zarah, not the tractate.
+    """
+    if getattr(rr, "resolution_failed", False) or getattr(rr, "text_rebuilt", False):
+        return False
+    parts = _fp_parts(rr)
+    if len(parts) < 2 or parts[0][0] != "RELATIVE" or any(kind != "NUMBERED" for kind, _ in parts[1:]):
+        return False
+    if not _AVODAH_ZARAH_RELATIVE_RE.fullmatch(_az_plain(parts[0][1])):
+        return False
+    candidates = candidate_refs(rr)
+    if not candidates or any(getattr(getattr(ref, "index", None), "title", None) not in _AVODAH_ZARAH_TITLES
+                             for ref in candidates):
+        return False
+    start, end = rr.raw_entity.span.range
+    address = _az_plain(" ".join(text for _, text in parts[1:]))
+    tokens = [token for token in (token.strip(".:,") for token in address.split()) if token]
+    if tokens and tokens[0] == "דף":
+        tokens = tokens[1:]
+    elif len(tokens) > 1 and tokens[0] == "ד'":
+        return False  # "ד' ע"ב": daf 72 or daf 4b
+    letters = re.sub(r"[^א-ת]", "", tokens[0]) if tokens else ""
+    if not _is_canonical_numeral(letters):
+        return False
+    number = _numeral(letters)
+    for ref in candidates:
+        sections = getattr(ref, "sections", None) or ()
+        printed = (sections[0] + 1) // 2 if ref.index.title == "Avodah Zarah" and sections else (
+            sections[0] if sections else None)
+        if printed != number:
+            return False
+    # An amud mark printed right after the span: "ע"ז כד." (not the full stop after "ב'").
+    attached = re.match(r'[.:]', content[end:end + 1]) and not address.endswith("'")
+    before = _az_plain(content[max(0, start - 40):start])
+    if any(form in _AZ_CODE_WORDS for word in before.replace("(", " ").replace("[", " ").split()[-3:]
+           for form in _fp_prefixless(word.strip(".,:;"))):
+        return False
+    if _AZ_DAF_FORM_RE.search(address) or attached:
+        return True
+    after = _az_plain(content[end:end + 12])
+    return bool(re.search(rf'[(\[]\s*(?:{_AZ_LOOK_WORD}\s*)?$', before)) and after[:1] in (")", "]")
 
 
 _PAREN_ADDRESS_TYPES = {"NAMED", "NUMBERED", "DH"}
