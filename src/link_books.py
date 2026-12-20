@@ -2734,6 +2734,7 @@ def process_batch(
                 chapter_ibid = False
                 supported_biblical = False
                 local_target_ref = None
+                commentary_relative = None
                 source_relative = None if named_work is not None else explicit_own_relative_ref(
                     linker, rr, content, start, end, relative_source, context_ref_factory)
                 preserves_own_history = (source_relative is not None and original_ref is not None
@@ -2980,7 +2981,15 @@ def process_batch(
                         anchor_text, position, context_ref_factory
                     ) or chapter_located_relative_ref(anchor_text, position, context_ref_factory)
                     if recovered is None:
-                        continue
+                        # "תוס' לקמן עב: (ד"ה באומר)": the named commentary on the
+                        # line's own tractate, proved and scoped by the helper itself.
+                        commentary_relative = relative_commentary_citation(
+                            rr, content, start, end, position, context_ref_factory)
+                        if commentary_relative is None:
+                            continue
+                        recovered = commentary_relative[0], commentary_relative[3]
+                        start, end = commentary_relative[1:3]
+                        anchor_text = content[start:end]
                     ref, relative_direction = recovered
                     # The newly accepted inner parenthesis must not hide the
                     # actual cited work outside the NER span: "כתב הרא\"ש ז\"ל
@@ -2990,7 +2999,9 @@ def process_batch(
                     if base_source or citation_local_attribution(content, start, end):
                         scope_words = [word for word in scope_words if not is_self_writing(word)
                                        and not _CITED_WRITING_RE.fullmatch(word)]
-                    if bk.source_name != "Sefaria" and position is not None:
+                    if commentary_relative is not None:
+                        pass
+                    elif bk.source_name != "Sefaria" and position is not None:
                         # Dicta's context counts lines, not a Sefaria work. The
                         # printed address and heading position prove the amud;
                         # ownership is checked separately before choosing a work.
@@ -3066,6 +3077,10 @@ def process_batch(
                                antecedent if own_ibid else None if ownership_base_repaired else ref)
                 if tanakh_relative is not None:
                     history_ref = tanakh_relative[2]  # the verse, also under a self display
+                if commentary_relative is not None:
+                    # Like a text-rebuilt citation: Sefaria's own "שם" history never saw it,
+                    # so it must not exempt a following ibid from its proof.
+                    history_ref = None
                 if own_ibid:
                     last_ref = antecedent
                 # Upgrade only after the base citation passed every normal
@@ -6656,7 +6671,7 @@ def _dh_tokens(text, limit=24):
         token = re.sub(r'[^א-ת"\']', '', raw).lstrip('"\'')
         if re.search(r'[א-ת]', token):
             tokens.append(token)
-            if len(tokens) >= limit:
+            if limit is not None and len(tokens) >= limit:
                 break
     return tokens
 
@@ -6914,6 +6929,206 @@ def commentary_dh_citation(content, start, end, ref_factory):
     tail = (offsets[match.start('w2')] if match['w2'] else offsets[match.start('dhmark')]
             if mark.startswith(('ת', 'ר')) else None)
     return segment, max(start, offsets[first]), offsets[spans[used - 1][1] - 1] + 1, tail
+
+
+# --- Rashi/Tosafot at a relative daf of the source's own tractate (Otzaria/otzaria#7643) ---
+
+# "תוס' לקמן עב: (ד"ה באומר מותר)", "רש"י לעיל (דף ג:) ד"ה X", "התוס' לעיל דצ"ו ע"ב בד"ה X".
+# The writer must directly govern the relative word: "תוס' רי"ד לקמן" is another work.
+_WRITER_RELATIVE_RE = re.compile(
+    rf'(?P<writer>{_DH_WRITERS})(?![א-ת"\'])\s+(?:ז"ל\s+)?(?P<rel>ו?ד?(?:לקמן|לעיל|להלן))\s+'
+    r'(?:[\[(]\s*)?(?:דף\s+)?(?P<daf>[א-ת]{1,2}"[א-ת]|[א-ת]{1,3}\'?)(?![א-ת"\'])'
+    r'(?:\s*(?P<mark>[.:])|\s*,?\s*ע"(?P<amud>[אב])(?![א-ת"\']))')
+# "(ד"ה X)", "תוד"ה X", "בד"ה X", and the end of a heading: "סוד"ה X", "(סוף ד"ה X)".
+_WRITER_RELATIVE_DH_RE = re.compile(
+    r'\s*[)\]]?\s*,?\s*[\[(]?\s*(?:ב?(?:סוף|ריש)\s+)?(?P<dhmark>ו?ב?(?:סו?|תו?|ר)?ד"ה)\s+')
+# A gloss on the commentary, or the author's own remark on it, is not the commentary.
+_WRITER_RELATIVE_GLOSS_RE = re.compile(
+    r'ו?[בלמ]?(?:הגהות|הגהת|הגה"ה|גליון|גליוני|גליונות|ביאור|באור|דברינו|דברי"נו)'
+    r'|ו?ב?ס"ד|ו?בעזה"י|ו?בעזהי"ת')
+# "עמש"כ בתוס'" may be the author's own note on Tosafot; "כמש"כ התוס'" names Tosafot's words.
+_WRITER_RELATIVE_SELF_LEAD_RE = re.compile(r'ו?(?:ע|ע\'\s*)?מ(?:ש"כ|"ש)|ו?עמש"כ|ו?עמ"ש')
+# Predicate abbreviations that may precede a named writer; any other acronym may be
+# another writer whose remark "in Tosafot" is cited ("מהרש"א בתוס'").
+_WRITER_RELATIVE_PREDICATES = frozenset({
+    'כמש"כ', 'וכמש"כ', 'מש"כ', 'ומש"כ', 'כמ"ש', 'וכמ"ש', 'מ"ש', 'ומ"ש', 'עפמש"כ', 'ועפמש"כ',
+    'לפמש"כ', 'ולפמש"כ', 'לפמ"ש', 'ולפמ"ש', 'עפמ"ש', 'ועפמ"ש', 'עפ"מ', 'ועפ"מ', 'כ"מ', 'וכ"מ',
+    'כ"כ', 'וכ"כ', 'כ"ה', 'וכ"ה', 'ע"ע', 'וע"ע', 'עי"ש', 'ע"ש', 'כדמוכח', 'מ"מ', 'ומ"מ', 'א"כ',
+    'וא"כ', 'ע"פ', 'ועי"ש', 'וע"ש', 'כנ"ל', 'הנ"ל', 'עיי"ש', 'ועיי"ש', 'וכו\'', 'כו\'',
+})
+# A work, rather than a writer, governing the clause: its pages are not this tractate's.
+_WRITER_RELATIVE_WORK_RE = re.compile(
+    r'ו?[בדלמש]?(?:ספר|ספרו|חידושי|חידושיו|חי\'|שו"ת|תשובת|תשובות|תשו\'|ת\'|ירושלמי|תוספתא|ספרא|ספרי|מכילתא|מדרש)')
+# An open quotation of another author: his "לקמן" counts his own pages.
+_QUOTATION_OPEN_RE = re.compile(r'(?<![א-ת"\'])(?:וז"ל|וזה\s+לשונו|וזלה"ק|וזל"ה)(?![א-ת"\'])')
+# A bare ע"כ is usually "על כרחך"; it closes a quotation only before punctuation.
+_QUOTATION_CLOSE_RE = re.compile(
+    r'(?<![א-ת"\'])(?:עכ"ל|עכ"ד|עכל"ה|עכלה"ק|עד\s+כאן\s+לשונו|ע"כ(?=\s*[.:;)\]]))(?![א-ת"\'])')
+
+
+def _dh_words_in(cited, tokens):
+    """Whether the cited heading's words occur consecutively anywhere in ``tokens``."""
+    return any(_dh_prefix_length(cited, tokens[at:at + 4 * len(cited) + 8]) == len(cited)
+               for at in range(len(tokens)))
+
+
+_COMMENTARY_OPENINGS = {}
+
+
+def _commentary_openings(title, ref_factory):
+    """Opening words of every segment of a whole commentary, cached per title."""
+    if title not in _COMMENTARY_OPENINGS:
+        openings = []
+
+        def walk(node):
+            if isinstance(node, str):
+                tokens = _dh_tokens(node)
+                if tokens:
+                    openings.append(tokens)
+            elif isinstance(node, (list, tuple)):
+                for child in node:
+                    walk(child)
+        try:
+            walk(ref_factory(title).text('he').text)
+        except Exception as error:
+            if not any(cls.__name__ == 'InputError' for cls in type(error).__mro__):
+                raise
+        if len(_COMMENTARY_OPENINGS) >= 64:
+            _COMMENTARY_OPENINGS.pop(next(iter(_COMMENTARY_OPENINGS)))
+        _COMMENTARY_OPENINGS[title] = openings
+    return _COMMENTARY_OPENINGS[title]
+
+
+def _writer_relative_owner_is_clear(prefix, writer, tractate):
+    """Whether the words before "<writer> לקמן/לעיל" leave the writer and tractate as printed.
+
+    Only the citation's own list item counts (back to the last punctuation mark or
+    dash): a completed earlier citation, of any tractate, does not govern it.
+    """
+    words = [word.strip('(),;:.[]') for word in prefix.split()]
+    words = [word for word in words if word]
+    cut = max(prefix.rfind(mark) for mark in '.:;()[],-–—')
+    item = [word.strip('(),;:.[]"\'') for word in prefix[cut + 1:].split()]
+    item = [word for word in item if word]
+    # The author's own note on the commentary, or a gloss on it, is not the commentary.
+    if (words[-1:] in (['על'], ['ועל']) or any(
+            _WRITER_RELATIVE_GLOSS_RE.fullmatch(word) or (
+                is_self_writing(word) and not re.fullmatch(r'ו?כד?(?:פי["\']|כתבינן)', word))
+            for word in item[-4:])):
+        return False
+    located = writer.lstrip('ו')[:1] in ('ב', 'ל', 'מ')
+    if words and located and _WRITER_RELATIVE_SELF_LEAD_RE.fullmatch(words[-1]):
+        return False  # "עמש"כ בתוס'": possibly the author's own note there
+    if words and not writer.startswith('ו') and words[-1] not in _WRITER_RELATIVE_PREDICATES and (
+            _DH_OTHER_WRITER_RE.fullmatch(words[-1]) or located and _dh_name_acronym(words[-1])):
+        return False  # "מהרש"א בתוס'": another writer's remark on the commentary
+    # An open quotation of another author: his "לקמן" counts his own pages.
+    opened = list(_QUOTATION_OPEN_RE.finditer(prefix))
+    if opened and not _QUOTATION_CLOSE_RE.search(prefix, opened[-1].end()):
+        return False
+    table, _names = _dh_tractate_aliases()
+    for i, word in enumerate(item):
+        if _WRITER_RELATIVE_WORK_RE.fullmatch(word):
+            return False
+        for size in (2, 1):
+            phrase = ' '.join(item[i:i + size])
+            bare = re.sub(r'^ו?[בדלמש]?(?:מסכת\s+|מס\'\s*)?', '', phrase)
+            for alias in {phrase, bare, phrase[1:], phrase[2:]}:
+                owner = table.get(alias)
+                if owner is not None and owner != tractate:
+                    return False  # another tractate's "לקמן"
+    return True
+
+
+def relative_commentary_citation(rr, content, start, end, position, ref_factory):
+    """(Ref, start, end, direction) of a failed "<Rashi/Tosafot> לקמן/לעיל <daf><amud> [ד"ה X]".
+
+    ``position`` is the line's own Bavli place: its Sefaria context in a commentary on
+    a tractate, or its daf heading in a non-Sefaria "X על <tractate>" (talmud_positions).
+    The relative word then counts that tractate's dapim, so the citation is the named
+    commentary on that tractate at the printed amud, on the stated side of the line.
+    The amud must exist with text; a printed DH narrows it only to the one segment it
+    opens (commentary_dh_citation's matcher); otherwise the amud itself is the
+    target, unless that heading opens a segment only on an adjacent amud, or its
+    words are absent from the amud yet open a segment elsewhere in the commentary. Another named work in the clause, a gloss or self-reference on the
+    commentary, an open quotation of another author, or any doubt leaves it unlinked.
+    """
+    if (ref_factory is None or position is None or not getattr(rr, 'resolution_failed', False)
+            or getattr(rr, 'text_rebuilt', False) or getattr(rr, 'is_ambiguous', False)
+            or not _is_talmud_source(position, ref_factory)):
+        return None
+    parts = list(getattr(rr.raw_entity, 'raw_ref_parts', ()) or ())
+    kinds = [getattr(getattr(part, 'type', None), 'name', None) for part in parts]
+    # The model may tag a d-prefixed daf ("ד"י ע"א") as DH; the text is parsed below.
+    if (not set(kinds) <= {'NAMED', 'RELATIVE', 'NUMBERED', 'DH'} or kinds.count('NAMED') != 1
+            or 'RELATIVE' not in kinds or not {'NUMBERED', 'DH'} & set(kinds)):
+        return None
+    named = _plain_quotes(getattr(parts[kinds.index('NAMED')], 'text', '') or '').strip(' ([')
+    if _dh_family(named) is None:
+        return None  # the only named part must be the writer, never a tractate or work
+    tractates = _own_tractates(position, ref_factory)
+    if len(tractates) != 1:
+        return None
+    tractate = tractates[0]
+    text, offsets = _visible_with_offsets(content)
+    vs, ve = _visible_at(offsets, start), _visible_at(offsets, end)
+    lead = re.compile(r'[^א-ת]*').match(text, vs).end()
+    if lead >= ve or (lead and re.match(r'[א-ת"\']', text[lead - 1])):
+        return None
+    match = _WRITER_RELATIVE_RE.match(text, lead)
+    if match is None or match.start('daf') >= ve:
+        return None
+    family = _dh_family(match['writer'])
+    if family is None or match['daf'] in ('ע"א', 'ע"ב', 'ד"ה'):
+        return None  # "לקמן ע"ב." may close a sentence after the other amud
+    letters = re.sub(r'[^א-ת]', '', match['daf'])
+    daf = _canonical_number(letters)
+    if daf is None and len(letters) > 1 and letters[0] == 'ד':
+        daf = _canonical_number(letters[1:])  # "דצ"ו ע"ב" is דף צ"ו
+    if daf is None or daf < 2:
+        return None
+    side = _PUNCT_SIDE.get(match['mark'] or '') or match['amud']
+    direction = _relative_side(match['rel'])
+    prefix = text[:match.start()]
+    if not _writer_relative_owner_is_clear(prefix, match['writer'], tractate):
+        return None
+    base = _on_stated_side(_amud_ref(tractate, daf, side, ref_factory), position, direction)
+    if base is None:
+        return None
+    title = f'{family} on {tractate}'
+    amud = _amud_ref(title, daf, side, ref_factory)
+    if (amud is None or amud.index.title != title
+            or _commented_tractates(amud, ref_factory) != [tractate] or not target_has_text(amud)):
+        return None
+    target, close = amud, match.end()
+    dh = _WRITER_RELATIVE_DH_RE.match(text, match.end())
+    if dh is not None:
+        mark = dh['dhmark'].lstrip('ו').lstrip('ב')
+        if (mark.startswith('ת') and family != 'Tosafot') or (mark.startswith('ר') and family != 'Rashi'):
+            return None
+        cited, spans, closed = _dh_cited_words(text, dh.end())
+        if cited:
+            segment, _best, opens = _dh_segment_matches(title, daf, (side,), cited, closed, ref_factory)
+            if not opens:
+                # A heading found only on an adjacent amud contradicts the printed one
+                # (or Sefaria pages it elsewhere): neither amud is proved.
+                at = 2 * daf - (side == 'א')
+                for near in (at - 1, at + 1):
+                    if _dh_segment_matches(title, (near + 1) // 2, ('א' if near % 2 else 'ב',),
+                                           cited, closed, ref_factory)[0] is not None:
+                        return None
+                # Words absent from the printed amud that open a heading elsewhere in
+                # the commentary: a misprinted daf ("פ'." for "ס'."), not a lost heading.
+                if (not _dh_words_in(cited, _dh_tokens(amud.text('he').as_string(), limit=None))
+                        and any(_dh_prefix_length(cited, opening) == len(cited)
+                                for opening in _commentary_openings(title, ref_factory))):
+                    return None
+            # Otherwise the printed amud stands: Sefaria's text may lack that
+            # heading (Tosafot on Shabbat 72b:1:2 is empty), and no segment is guessed.
+            if segment is not None and target_has_text(segment):
+                used = _dh_prefix_length(cited, _dh_tokens(segment.text('he').as_string()))
+                target, close = segment, spans[used - 1][1]
+    return target, offsets[match.start()], offsets[close - 1] + 1, direction
 
 
 _YSS_WRITER_RE = re.compile(r'(?<![א-ת"\'])ו?[הבדכלמש]{0,3}(?:יש"ש|ים של שלמה)(?:\s+ז"ל)?\s*$')
