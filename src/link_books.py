@@ -3903,7 +3903,7 @@ def _pick_ref(rr, last_ref=None):
 
 # The clause names a Mishnah (or a work numbered like it) rather than the Gemara:
 # "במשנה (ברכות ו, ב)", "ובירושלמי (ברכות ו, ב)", "ברע"ב (ברכות ו, ב)".
-_MISHNAH_CUE_RE = re.compile(
+_BAVLI_MISHNAH_CUE_RE = re.compile(
     r"(?<![א-ת])[ובדלהכש]{0,3}(?:משנ[הת]|משנתנו|משניות|מתני(?:תין)?|מתני['׳]|מתנ['׳]|ירושלמי|ירוש['׳]|ירו['׳]"
     r"|תוספתא|תוספתות|פיה[\"״]מ|פיהמ[\"״]ש|פירוש\s+המשני|ברטנורא|ברטנורה|רע[\"״]ב|תוי[\"״]ט|תויו[\"״]ט"
     r"|תוספות\s+יו[\"״]ט|תפארת\s+ישראל|מלאכת\s+שלמה)(?![א-ת])")
@@ -4040,7 +4040,7 @@ def quoted_bavli_reading(rr, content, citation_starts=(), source_ref=None, sourc
     if any(_CHAPTER_LEAD_RE.match(_alias_text(part.text)) for part in parts[1:]):
         return None
     start, end = rr.raw_entity.span.range
-    if _MISHNAH_CUE_RE.search(" ".join(clause_before(content, start)) + " " + _plain_quotes(content[start:end])):
+    if _BAVLI_MISHNAH_CUE_RE.search(" ".join(clause_before(content, start)) + " " + _plain_quotes(content[start:end])):
         return None
     if _mishnah_based_source(source_ref, source_title):
         return None
