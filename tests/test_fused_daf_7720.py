@@ -225,6 +225,10 @@ class FusedDafTest(unittest.TestCase):
                          [('בגיטין דל"א ע"א', 'Gittin 31a')])
         self.assertEqual(self.sites('מלשון הגמ\' ברכות דט"ז אלא'), [('ברכות דט"ז', 'Berakhot 16')])
         self.assertEqual(self.sites('בש"ס פסחים דמ"ד האספו'), [])
+        # ... unless a quotation verb introduces the place word (שו"ת משנה הלכות ד 2636).
+        self.assertEqual(self.sites('טהור כמבואר בש"ס שבת דל"ד מה דינו'), [('שבת דל"ד', 'Shabbat 34')])
+        self.assertEqual(self.sites('ועיין בש"ס פסחים דמ"ד האספו'), [('פסחים דמ"ד', 'Pesachim 44')])
+        self.assertEqual(self.sites('טהור, בש"ס שבת דל"ד מה דינו'), [])
         # D4: a writer just before a bracket opened by a chapter.
         for text in ('כמ"ש בירושלמי [פ"ג דסוטה די"ט א\']', 'וכ"כ בר"ן (פ"ב דכתובות דכ"ו)',
                      'והרא"ש (פ"ק דחולין די"ד)', 'בחידושי הרשב"א (רפ"ג דברכות דכ"א ע"א)'):

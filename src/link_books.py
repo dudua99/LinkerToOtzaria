@@ -11839,7 +11839,16 @@ def _fused_daf_lead(content, start, prefix, chain):
         return None
     stem = last[1:] if last.startswith('ו') and len(last) > 2 else last
     if last in _FUSED_DAF_LEADS or stem in _FUSED_DAF_LEADS:
-        return 'place' if last in _FUSED_DAF_PLACE_LEADS or stem in _FUSED_DAF_PLACE_LEADS else 'quote'
+        if last not in _FUSED_DAF_PLACE_LEADS and stem not in _FUSED_DAF_PLACE_LEADS:
+            return 'quote'
+        # A place word the writer introduces with a quotation verb is a location:
+        # "כמבואר בש"ס נדה דל"ד", "ועיין במסכת שבת דע"ז".
+        prior = words[-2] if len(words) > 1 else ''
+        prior_stem = prior[1:] if prior.startswith('ו') and len(prior) > 2 else prior
+        if any(word in _FUSED_DAF_LEADS and word not in _FUSED_DAF_PLACE_LEADS
+               for word in (prior, prior_stem)):
+            return 'quote'
+        return 'place'
     # "בפ"ק דחולין די"ג", "בפרק הבונה דשבת דק"ד": the chapter's own tractate.
     if prefix in ('', 'ד'):
         for word in clause[:3]:
