@@ -2708,6 +2708,10 @@ def process_batch(
                 if ref is None and not failed and not text_rebuilt:
                     # "דבר'" is Deuteronomy, not "ד" + "בר'" (Otzaria/otzaria#6755).
                     ref = alias_ref = exact_alias_ref(rr, content, relative_source, context_ref_factory)
+                if ref is None and not failed and not text_rebuilt and context_ref_factory is not None:
+                    # "(ברכות ו, ב) כל אדם שיש בו יראת שמים": daf 6b, not Mishnah 6:2.
+                    ref = quoted_bavli_reading(rr, content, citation_starts, relative_source,
+                                               bk.canonical_he_title)
                 original_ref = ref
                 if not failed and (not text_rebuilt or getattr(rr, "resets_emitted_history", False)):
                     # A citation this book drops is not an antecedent for the next "שם".
@@ -3864,6 +3868,171 @@ def _pick_ref(rr, last_ref=None):
         cands = [r.ref for r in rr.resolved_raw_refs if r.ref]
         return disambiguate_bavli(cands)
     return rr.ref if rr.ref else None
+
+
+# The clause names a Mishnah (or a work numbered like it) rather than the Gemara:
+# "במשנה (ברכות ו, ב)", "ובירושלמי (ברכות ו, ב)", "ברע"ב (ברכות ו, ב)".
+_MISHNAH_CUE_RE = re.compile(
+    r"(?<![א-ת])[ובדלהכש]{0,3}(?:משנ[הת]|משנתנו|משניות|מתני(?:תין)?|מתני['׳]|מתנ['׳]|ירושלמי|ירוש['׳]|ירו['׳]"
+    r"|תוספתא|תוספתות|פיה[\"״]מ|פיהמ[\"״]ש|פירוש\s+המשני|ברטנורא|ברטנורה|רע[\"״]ב|תוי[\"״]ט|תויו[\"״]ט"
+    r"|תוספות\s+יו[\"״]ט|תפארת\s+ישראל|מלאכת\s+שלמה)(?![א-ת])")
+# Its own title says the source is built on the Mishnah, the Yerushalmi or the Tosefta:
+# "X על (ה)משנה/משניות/ירושלמי/תוספתא", an edition of one, or a commentary named for it.
+_MISHNAH_SOURCE_TITLE_RE = re.compile(
+    r"(?:^|\s)(?:על\s+)?(?:ה)?(?:משניות|ירושלמי|תוספתא)(?![א-ת])|על\s+(?:ה)?משנה(?![א-ת])|^משנה\s+ראשונה"
+    r"|תפארת\s+ישראל|תוספות\s+יו[\"״]?ט|מלאכת\s+שלמה|ברטנורא|ברטנורה|רע[\"״]ב|תוי[\"״]ט|פני\s+משה|קרבן\s+העדה"
+    r"|מראה\s+הפנים|שיירי\s+קרבן|חסדי\s+דוד|מנחת\s+ביכורים|מנחת\s+בכורים|פירוש\s+המשניות")
+
+
+def _tractate_key(title: str) -> str:
+    return re.sub(r"[^a-z]", "", title.lower())
+
+
+def _mishnah_based_source(source_ref, source_title) -> bool:
+    """A Mishnah/Yerushalmi/Tosefta commentary (by its catalog, or by its own title).
+
+    Their writers number the Mishnah's chapters and mishnayot, so "(ברכות ו, ב)"
+    there is not evidence of a daf, whatever words follow it.
+    """
+    categories = list(getattr(getattr(source_ref, "index", None), "categories", None) or ())
+    if categories[:1] in (["Mishnah"], ["Tosefta"]) or categories[:2] == ["Talmud", "Yerushalmi"]:
+        return True
+    return bool(_MISHNAH_SOURCE_TITLE_RE.search(_plain_quotes(source_title or "")))
+
+
+def _qe_plain(tokens):
+    """Quotation tokens with every content word weighing one (a number too), as _qe_holds_run reads them."""
+    return [None if token is None else (token[0], bool(token[1])) for token in tokens]
+
+
+def _qe_before_proves(before, ref) -> bool:
+    """Whether the words just before a citation are a quotation of ``ref`` that ends at it.
+
+    "... עשאוה כמצולה שאין בה דגים (ברכות ט ב)": a tight run of _QE_PROOF content
+    words (one of them long) whose last word is among the last _QE_BEFORE_REACH
+    words before the citation. Words further back tell the story, not the source.
+    """
+    if not before or not _qe_may_prove(before):
+        return False
+    target = _qe_target(ref)
+    if target is None:
+        return False
+    words = [i for i, token in enumerate(before) if token is not None]
+    reach = set(words[-_QE_BEFORE_REACH:])
+    return any(run[0] >= _QE_PROOF and run[1] >= 1 and run[5] >= _QE_PROOF_LONG and i in reach
+               for run, _j, i in _qe_runs(before, target, "free"))
+
+
+def _qe_holds_before(before, ref) -> bool:
+    """Whether ``ref`` holds more than one content word of a run that ends at the citation."""
+    if not before:
+        return False
+    target = _qe_target(ref)
+    if target is None:
+        return False
+    plain = _qe_plain(before)
+    words = [i for i, token in enumerate(plain) if token is not None]
+    reach = set(words[-_QE_BEFORE_REACH:])
+    return any(run[0] > 1 and i in reach for run, _j, i in _qe_runs(plain, target, "free"))
+
+
+def _qe_mishnah_holds(after, before, mishnah) -> bool:
+    """Whether the Mishnah holds words of the quotation at a citation, so they may be quoted from it.
+
+    A run of two content words where the quotation begins (after the citation) or
+    ends (before it), or a run as strong as a proof anywhere in either.
+    """
+    if after and _qe_holds_run(after, mishnah):
+        return True
+    if _qe_holds_before(before, mishnah):
+        return True
+    return any(tokens and quote_evidence(_qe_plain(tokens), mishnah, anchored="free").score >= _QE_PROOF
+               for tokens in (after, before))
+
+
+def _amud_marked_numeral(rr, content) -> bool:
+    """Whether a lone daf numeral carries an amud mark inside its bracket: "[חולין ו'.]", "(סנה' ה':)".
+
+    "." and ":" mark amud a and b; no mishnah is numbered by them. The mark must
+    follow the numeral at once, and the numeral stand inside an open "(" or "["
+    that closes after it: a period after the bracket ends a sentence.
+    """
+    parts = list(getattr(rr.raw_entity, "raw_ref_parts", ()) or ())
+    if len(parts) != 2:
+        return False
+    raw_start = rr.raw_entity.span.range[0]
+    numeral_end = raw_start + parts[1].span.range[1]
+    mark = re.match(r"['׳]?[.:]", content[numeral_end:numeral_end + 2])
+    if mark is None:
+        return False
+    head = content[max(0, raw_start - 40):numeral_end]
+    tail = content[numeral_end + mark.end():numeral_end + mark.end() + 80]
+    opened = max(head.rfind("("), head.rfind("[")) > max(head.rfind(")"), head.rfind("]"))
+    shut = re.search(r"[()\[\]]", tail)
+    return opened and shut is not None and shut.group() in ")]"
+
+
+def quoted_bavli_reading(rr, content, citation_starts=(), source_ref=None, source_title=""):
+    """The Bavli daf of a citation the resolver also reads as its tractate's Mishnah, proved by quotation.
+
+    "(ברכות ו, ב) כל אדם שיש בו יראת שמים" is both Berakhot 6b and Mishnah Berakhot
+    6:2, and the drop policy loses it. Most writers mean the daf, but the address
+    alone never says so. Only positive evidence decides: the words quoted right after
+    it (quote_chooses: the daf proves them, the Mishnah holds no run of them) or right
+    before it (a run ending at the citation, _qe_before_proves), or an amud mark on a
+    lone daf numeral inside its bracket ("[חולין ו'.]", _amud_marked_numeral). A Mishnah that holds
+    a run of either quotation, a chapter-shaped address ("(פ' ט')"), a clause or a
+    source that names the Mishnah, the Yerushalmi or the Tosefta, a writer who owns
+    the address (citation_local_attribution), an "שם", a
+    relative word or a third reading all leave it ambiguous (dropped, as before).
+    """
+    if not getattr(rr, "is_ambiguous", False) or getattr(rr, "resolution_failed", False):
+        return None
+    readings = [r for r in getattr(rr, "resolved_raw_refs", ()) or () if getattr(r, "ref", None) is not None]
+    if len(readings) != 2 or any(getattr(r, "context_type", None) is not None for r in readings):
+        return None
+    bavli = [r.ref for r in readings if _bavli_tractate_itself(r.ref.index)]
+    mishnah = [r.ref for r in readings if r.ref.index.title.startswith("Mishnah ")
+               and list(getattr(r.ref.index, "categories", None) or ())[:1] == ["Mishnah"]
+               and getattr(r.ref.index, "dependence", None) is None]
+    if len(bavli) != 1 or len(mishnah) != 1:
+        return None
+    bavli, mishnah = bavli[0], mishnah[0]
+    if _tractate_key(mishnah.index.title[len("Mishnah "):]) != _tractate_key(bavli.index.title):
+        return None
+    if not _quote_narrowable(bavli):
+        return None  # a chapter's range ("(פ' ט')"), never one daf
+    parts = list(getattr(rr.raw_entity, "raw_ref_parts", ()) or ())
+    kinds = [getattr(getattr(part, "type", None), "name", None) for part in parts]
+    if len(parts) < 2 or kinds[0] != "NAMED" or any(kind != "NUMBERED" for kind in kinds[1:]):
+        return None
+    if any(_CHAPTER_LEAD_RE.match(_alias_text(part.text)) for part in parts[1:]):
+        return None
+    start, end = rr.raw_entity.span.range
+    if _MISHNAH_CUE_RE.search(" ".join(clause_before(content, start)) + " " + _plain_quotes(content[start:end])):
+        return None
+    if _mishnah_based_source(source_ref, source_title):
+        return None
+    if citation_local_attribution(content, start, end):
+        # "ופי' התוס' וראשונים בשט"מ (כתובות ג')": a named writer's place, which a
+        # new recovery never turns into a Gemara link (as for text-rebuilt citations).
+        return None
+    stop = next((at for at in citation_starts if at >= end), None)
+    after = quote_after_citation(content, end, stop)
+    before = quote_before_citation(content, start)
+    if _qe_mishnah_holds(after, before, mishnah):
+        return None  # the words may be quoted from the Mishnah
+    if quote_chooses(after, mishnah, [bavli]) is not None or _qe_before_proves(before, bavli):
+        return bavli
+    if (_amud_marked_numeral(rr, content) and _WHOLE_DAF_RE.match(bavli.normal())
+            and len(getattr(mishnah, "sections", ()) or ()) == 1
+            and (sum(1 for token in after if token is not None and token[1]) < _QE_PROOF
+                 or _qe_holds_run(after, bavli))):
+        # "[חולין ו'.]": the whole daf. Words quoted after it that the daf does not
+        # hold contradict the printed address ("(ב"ב ה'.) אין לך צדיק וצדיק שאינו
+        # נכוה מחופתו של חברו" is 75a): then nothing is linked.
+        return bavli
+    return None
 
 
 def _alias_text(text: str) -> str:
