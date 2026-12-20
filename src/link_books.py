@@ -11274,11 +11274,11 @@ _FUSED_DAF_WEAK_LEADS = frozenset({
 # מלאכות ...): after a weak lead they need a printed amud.
 _FUSED_DAF_RISKY = frozenset({
     'קל', 'מד', 'סד', 'מט', 'קו', 'יט', 'כג', 'עה', 'נט', 'לט', 'יא', 'כא', 'פא',
-    'עא', 'עב', 'עז', 'מא', 'מב', 'טז', 'מז', 'קסד'})
+    'עא', 'עב', 'עז', 'מא', 'מב', 'טז', 'מז', 'קסד', 'לד'})
 # Of those, the ones that open a new clause after a place word: "במסכת שבת דע"ז
 # איתקש לנדה" (דעבודה זרה), "בש"ס פסחים דמ"ד" (דמאן דאמר).
 _FUSED_DAF_CLAUSE_OPENERS = frozenset({
-    'קל', 'מד', 'סד', 'מט', 'קו', 'יט', 'כג', 'עה', 'נט', 'לט', 'יא', 'כא', 'פא', 'עא', 'עז'})
+    'קל', 'מד', 'סד', 'מט', 'קו', 'יט', 'כג', 'עה', 'נט', 'לט', 'יא', 'כא', 'פא', 'עא', 'עז', 'לד'})
 # A numbered or named chapter of the same tractate: "בפ"ק דחולין די"ג".
 _FUSED_DAF_CHAPTER_RE = re.compile(r'ו?[בדמל]?[רס]?פ"(?:ק|[א-ט]|י[א-ט]?|כ)|ו?[בדמל]?פ(?:רק|\')')
 # Writers, other works and self-reference that own a following tractate address.
@@ -11376,6 +11376,9 @@ def fused_daf_sites(content, books, in_range, chapter_ok=None):
             continue  # "במסכת שבת דע"ז" (דעבודה זרה) needs a quotation verb or an amud
         if _fused_daf_owned_after(content, end):
             continue
+        if side is None and letters in _FUSED_DAF_RISKY and _fused_daf_repeated_phrase(
+                content, match.start('num'), match.end()):
+            continue  # "היאך ס"ד דחמורות ... בהא דאמרו בזבחים דס"ד דחמורות": סלקא דעתך
         chain[end] = lead
         if match['num']:
             found.append((match.start(), end, title, _numeral(letters), side))
@@ -11462,6 +11465,16 @@ def _fused_daf_lead(content, start, prefix, chain):
     if last in _FUSED_DAF_WEAK_LEADS or stem in _FUSED_DAF_WEAK_LEADS:
         return 'weak'
     return None
+
+
+def _fused_daf_repeated_phrase(content, number_start, number_end):
+    """The numeral and its Aramaic continuation ("ס"ד דחמורות") recur elsewhere in the line."""
+    following = re.match(r'[ \t]+(ד[א-ת]{3,})(?![א-ת"״׳\'])', content[number_end:number_end + 40])
+    if following is None or number_start < 0:
+        return False
+    phrase = _plain_quotes(content[number_start:number_end] + ' ' + following[1])
+    plain = _plain_quotes(content)
+    return plain.count(phrase) > 1
 
 
 def _fused_daf_owner(word):
