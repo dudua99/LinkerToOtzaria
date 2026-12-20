@@ -563,15 +563,17 @@ class LocalAttributionTest(unittest.TestCase):
         for prefix in ('בגיטין (דף ב.) וכן ', 'בגיטין (דף ב.) ' + 'דיון ' * 250 + 'כדתנן התם '):
             rows = self.records(prefix + anchor + ')', anchor,
                 [('NAMED', 'בפ"ק'), ('NUMBERED', 'דף ב.')])
-            self.assertEqual(rows, [])
+            # The printed "בגיטין (דף ב.)" may be its own citation (paren_daf_citations).
+            self.assertEqual([r for r in rows if r.start >= len(prefix)], [])
         for prefix in ('ביצה היא מאכל וכן ', 'בגיטין (דף ב.) ובשבועות (דף ב.) וכן '):
             rows = self.records(prefix + anchor + ')', anchor,
                 [('NAMED', 'בפ"ק'), ('NUMBERED', 'דף ב.')])
-            self.assertEqual([r.target_ref for r in rows], ['Shevuot 2a'])
+            self.assertEqual([r.target_ref for r in rows if r.start >= len(prefix)], ['Shevuot 2a'])
+        prefix = 'בגיטין (דף ב.) וכדאיתא '
         for context, expected in ((None, ['Shevuot 2a']), ('CURRENT_BOOK', [])):
-            rows = self.records('בגיטין (דף ב.) וכדאיתא ' + anchor + ')', anchor,
+            rows = self.records(prefix + anchor + ')', anchor,
                 [('NAMED', 'בפ"ק'), ('NUMBERED', 'דף ב.')], refs=['Shevuot 3a'], context_type=context)
-            self.assertEqual([r.target_ref for r in rows], expected)
+            self.assertEqual([r.target_ref for r in rows if r.start >= len(prefix)], expected)
 
     def test_postfix_commentary_after_parenthetical_qualifier_is_not_gemara(self):
         anchor = 'בפ"ק (דף ב.'
