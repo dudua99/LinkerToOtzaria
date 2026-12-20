@@ -1,4 +1,4 @@
-"""A daf-only bracket after its tractate or a Bavli chapter's own name.
+"""A daf-only bracket after its tractate or a Bavli chapter's own name, and neutral leads.
 
 "כדאמרינן בברכות (דף נא.)", "מהא דפסחים (דף עא)", "בפרק מפנין (דף קכ"ח)": the bracket
 holds only the daf. "בפסוק (דברים ז, יב)", "במדרש [שמו"ר א, כז]": a word that names no
@@ -6,6 +6,8 @@ work before a complete address. Each is read only under positive evidence and ne
 where a writer, another work, a self-reference, another tractate or an NER citation
 owns the words.
 """
+import sys
+import types
 import unittest
 from unittest import mock
 
@@ -174,6 +176,103 @@ class ParenDafTest(unittest.TestCase):
             with self.subTest(before=before, after=after):
                 self.assertEqual(self.cites(before + 'כדאמרינן בברכות (דף נא.) טרוקו' + after),
                                  [('בברכות (דף נא.)', 'Berakhot 51a')])
+
+
+class _Part:
+    def __init__(self, type_name, start, end, text):
+        self.type = types.SimpleNamespace(name=type_name)
+        self.span = types.SimpleNamespace(range=(start, end))
+        self.text = text
+
+    def realign_to_new_raw_ref(self, *_):
+        return self
+
+
+def _raw(content, citation_text, parts):
+    start = content.index(citation_text)
+    found, cursor = [], 0
+    for type_name, part_text in parts:
+        at = citation_text.index(part_text, cursor)
+        found.append(_Part(type_name, at, at + len(part_text), part_text))
+        cursor = at + len(part_text)
+    raw = types.SimpleNamespace(span=types.SimpleNamespace(range=(start, start + len(citation_text))),
+                                raw_ref_parts=found, lang='he')
+    raw.subspan = lambda sl: types.SimpleNamespace(
+        range=(start + found[sl.start].span.range[0], start + len(citation_text)))
+    return raw
+
+
+def _index(title, categories, dependence=None):
+    return types.SimpleNamespace(title=title, categories=categories, dependence=dependence, base_text_titles=None)
+
+
+class NeutralLeadTest(unittest.TestCase):
+    def setUp(self):
+        fake = types.ModuleType('sefaria.model.linker.ref_part')
+        fake.RawRef = lambda span, lang, parts: types.SimpleNamespace(span=span, parts=parts)
+        for name in ('sefaria', 'sefaria.model', 'sefaria.model.linker'):
+            mock.patch.dict(sys.modules, {name: sys.modules.get(name) or types.ModuleType(name)}).start()
+        mock.patch.dict(sys.modules, {'sefaria.model.linker.ref_part': fake}).start()
+        self.addCleanup(mock.patch.stopall)
+
+    def address(self, content, citation_text, parts, target):
+        resolver = types.SimpleNamespace(resolve_raw_ref=lambda *_: types.SimpleNamespace(
+            is_ambiguous=False, ref=target, context_type=None))
+        linker = types.SimpleNamespace(_ref_resolver=resolver)
+        rr = types.SimpleNamespace(raw_entity=_raw(content, citation_text, parts))
+        result = lb.neutral_parenthesized_address(linker, rr, content, None)
+        return None if result is None else result[0].normal()
+
+    def target(self, normal, title, categories, dependence=None):
+        return types.SimpleNamespace(normal=lambda: normal, index=_index(title, categories, dependence))
+
+    def test_each_neutral_word_fits_its_own_kind_of_work(self):
+        deut = self.target('Deuteronomy 7:12', 'Deuteronomy', ['Tanakh', 'Torah'])
+        psalms = self.target('Psalms 18:6', 'Psalms', ['Tanakh', 'Writings'])
+        rabbah = self.target('Shemot Rabbah 1:27', 'Shemot Rabbah', ['Midrash', 'Aggadah', 'Midrash Rabbah'])
+        content = 'ובזה יבואר בפסוק (דברים ז, יב) והיה עקב'
+        verse = [('NAMED', 'בפסוק ('), ('NAMED', 'דברים'), ('NUMBERED', 'ז'), ('NUMBERED', 'יב')]
+        self.assertEqual(self.address(content, 'בפסוק (דברים ז, יב', verse, deut), 'Deuteronomy 7:12')
+        content = 'כמו שאמרו במדרש [שמו"ר א, כז] על זה'
+        midrash = [('NAMED', 'במדרש'), ('NAMED', 'שמו"ר'), ('NUMBERED', 'א'), ('NUMBERED', 'כז')]
+        self.assertEqual(self.address(content, 'במדרש [שמו"ר א, כז', midrash, rabbah), 'Shemot Rabbah 1:27')
+        # "במדרש (תהלים יח, ו)" is Midrash Tehillim, not the psalm.
+        content = 'כמו שאמרו במדרש (תהלים יח, ו) על זה'
+        parts = [('NAMED', 'במדרש'), ('NAMED', 'תהלים'), ('NUMBERED', 'יח'), ('NUMBERED', 'ו')]
+        self.assertIsNone(self.address(content, 'במדרש (תהלים יח, ו', parts, psalms))
+        # A verse word does not fit a midrash.
+        content = 'ובזה יבואר בפסוק (שמו"ר א, כז) והיה'
+        parts = [('NAMED', 'בפסוק'), ('NAMED', 'שמו"ר'), ('NUMBERED', 'א'), ('NUMBERED', 'כז')]
+        self.assertIsNone(self.address(content, 'בפסוק (שמו"ר א, כז', parts, rabbah))
+
+    def test_writers_and_works_are_never_neutral(self):
+        exodus = self.target('Exodus 4', 'Exodus', ['Tanakh', 'Torah'])
+        content = 'ועיין בזוהר (שמות ד) על זה'
+        parts = [('NAMED', 'בזוהר'), ('NAMED', 'שמות'), ('NUMBERED', 'ד')]
+        self.assertIsNone(self.address(content, 'בזוהר (שמות ד', parts, exodus))
+        content = 'ועיין רש"י עה"פ (שמות ד) על זה'
+        parts = [('NAMED', 'עה"פ'), ('NAMED', 'שמות'), ('NUMBERED', 'ד')]
+        self.assertIsNone(self.address(content, 'עה"פ (שמות ד', parts, exodus))
+        self.assertEqual(self.address('ועיין עה"פ (שמות ד) על זה', 'עה"פ (שמות ד', parts, exodus), 'Exodus 4')
+
+    def test_a_gemara_word_needs_the_bavli(self):
+        bb = self.target('Bava Batra 141a', 'Bava Batra', ['Talmud', 'Bavli', 'Seder Nezikin'])
+        rashi = self.target('Rashi on Bava Batra 141a', 'Rashi on Bava Batra',
+                            ['Talmud', 'Bavli', 'Rishonim'], dependence='Commentary')
+        content = 'וכן הוא בהש"ס (ב"ב קמא, א) ע"ש'
+        parts = [('NAMED', 'בהש"ס'), ('NAMED', 'ב"ב'), ('NUMBERED', 'קמא'), ('NUMBERED', 'א')]
+        with mock.patch.object(lb, '_fused_daf_books', return_value=(('Bava Batra', ('ב"ב',)),)):
+            self.assertEqual(self.address(content, 'בהש"ס (ב"ב קמא, א', parts, bb), 'Bava Batra 141a')
+            self.assertIsNone(self.address(content, 'בהש"ס (ב"ב קמא, א', parts, rashi))
+
+    def test_bracket_parts(self):
+        content = 'ובזה יבואר בפסוק [בראשית ב, טז] ויצו'
+        raw = _raw(content, 'בפסוק [בראשית ב, טז', [('NAMED', 'בפסוק ['), ('NAMED', 'בראשית'),
+                                                     ('NUMBERED', 'ב'), ('NUMBERED', 'טז')])
+        self.assertEqual(lb.bracketed_address_parts(raw, content), 1)
+        raw = _raw(content, 'בפסוק [בראשית ב, טז] ויצו', [('NAMED', 'בפסוק ['), ('NAMED', 'בראשית'),
+                                                          ('NUMBERED', 'ב'), ('NUMBERED', 'טז')])
+        self.assertIsNone(lb.bracketed_address_parts(raw, content))
 
 
 if __name__ == '__main__':

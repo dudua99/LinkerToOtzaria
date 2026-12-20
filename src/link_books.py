@@ -2856,6 +2856,14 @@ def process_batch(
                         quoted_ibid = abbreviated_biblical_ibid_ref(
                             linker, rr, content, start, end, context_ref_factory)
                     ref = quoted_ibid
+                if (ref is None and not relative and failed and regrouped is None
+                        and source_relative is None and named_work is None):
+                    # "בפסוק (דברים ז, יב)", "במדרש [שמו"ר א, כז]": last, after every other recovery.
+                    regrouped = neutral_parenthesized_address(linker, rr, content, context_object)
+                    if regrouped is not None:
+                        ref, (start, end), chapters, regrouped_alias = regrouped
+                        if end > rr.raw_entity.span.range[1]:
+                            covered = (line_index, end)
                 if ref is None and not relative:
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
@@ -4678,6 +4686,143 @@ def parenthesized_address(linker, rr, content: str, context_ref):
     chapters = tuple(c for c in named_chapters(lead, target) if c.overlaps(target))
     chapters += tuple(c for c in phrase if all(c.normal() != k.normal() for k in chapters))
     return target, span_range, chapters, bool(resolved.is_ambiguous)
+
+
+# -- A neutral word before a bracketed address ("בפסוק (דברים ז, יב)") ----------
+#
+# The NER joins a word that names no work to the explicit address after it
+# ("הש"ס (ב"ב קמא, א)", "במדרש [שמו"ר א, כז]", "הה"ד (תהלים קל"ו י')"), sometimes
+# with the bracket itself ("בפסוק ("). Tried only after every other recovery
+# failed. Each closed list fits only its own kind of target: "במדרש (תהלים יח, ו)"
+# is Midrash Tehillim, "בזוהר (שמות ...)" the Zohar; a writer or another work in the
+# clause before owns the address.
+_NEUTRAL_LEAD_RES = {
+    'verse': re.compile(r'ו?[בהמל]?ה?פסוק|ו?ה?ה"ד|ו?עה"[פכ]|ו?(?:כד|ד|ו)?כתיב|ו?ש?נאמר|ו?שנא\''),
+    'gemara': re.compile(r'ו?[דמבכ]?ה?(?:ש"ס|גמ\'|גמרא|תלמוד|תלמודא|סוגיא|סוגיין)'),
+    'mishnah': re.compile(r'ו?[דמבכ]?ה?(?:משנה|משנתנו|מתני\'|מתניתין)|ו?(?:כד|ד)?תנן|ו?ש?שנינו'),
+    'midrash': re.compile(r'ו?[דמבכ]?ה?(?:מדרש|מד\'|מדרשים)'),
+    'generic': re.compile(
+        r'ו?(?:עיין|עי\'|ע\'|עיי\'|יעויין|ראה|עוד)|ו?(?:כד|ד|מד)?(?:איתא|אי\'|אמרינן|אמרי\')'
+        r'|ו?(?:ש|כד|ד)?אמרו|ו?(?:כ|ד|כד)?מבואר|ו?(?:כמבו\'|מבו\')|ו?(?:ע"פ|עפ"י)|ו?[כד]?(?:חז"ל|רז"ל)'),
+}
+_NEUTRAL_IBID_RE = re.compile(r'ו?שם(?: שם)?')
+_NEUTRAL_GENERIC_CATEGORIES = frozenset({'Tanakh', 'Mishnah', 'Tosefta', 'Midrash'})
+
+
+def _neutral_lead_kind(part):
+    """The kind of target a neutral lead part admits, or None."""
+    text = _NIQQUD_RE.sub('', _plain_quotes(part.text)).strip(' ([')
+    if part.type.name == 'IBID':
+        return 'generic' if _NEUTRAL_IBID_RE.fullmatch(text) else None
+    if part.type.name != 'NAMED':
+        return None
+    return next((kind for kind, regex in _NEUTRAL_LEAD_RES.items() if regex.fullmatch(text)), None)
+
+
+def _neutral_lead_fits(kind, ref) -> bool:
+    index = ref.index
+    if getattr(index, 'dependence', None) or getattr(index, 'base_text_titles', None):
+        return False
+    category = _top_category(index)
+    if kind == 'verse':
+        return category == 'Tanakh'
+    if kind == 'gemara':
+        return bool(_bavli_tractate_itself(index))
+    if kind == 'mishnah':
+        return category == 'Mishnah'
+    if kind == 'midrash':
+        return category == 'Midrash'
+    return (category in _NEUTRAL_GENERIC_CATEGORIES or bool(_bavli_tractate_itself(index))
+            or list(getattr(index, 'categories', None) or ())[:2] == ['Talmud', 'Yerushalmi'])
+
+
+def bracketed_address_parts(raw_entity, content: str) -> int | None:
+    """Like parenthesized_address_parts(any_lead=True), for "(" or "[", glued or not.
+
+    "בפסוק (דברים ז, יב", "במדרש [שמו"ר א, כז": the lead part may end with the bracket.
+    """
+    raw_start, raw_end = raw_entity.span.range
+    text = content[raw_start:raw_end]
+    opens = [i for i, c in enumerate(text) if c in '([']
+    if len(opens) != 1 or ')' in text or ']' in text:
+        return None
+    paren = opens[0]
+    parts = list(raw_entity.raw_ref_parts)
+    first = next((i for i, part in enumerate(parts) if part.span.range[0] > paren), None)
+    if not first or any(part.span.range[1] > paren + 1 for part in parts[:first]):
+        return None
+    address = [part.type.name for part in parts[first:]]
+    if not set(address) <= _PAREN_ADDRESS_TYPES or "NAMED" not in address or "NUMBERED" not in address:
+        return None
+    return first
+
+
+def neutral_parenthesized_address(linker, rr, content: str, context_ref):
+    """(Ref, (start, end), chapters, False) of a failed citation's bracketed address, or None.
+
+    The lead parts are neutral words that fit the address's work, or (for a Bavli
+    address) a chapter phrase of its own tractate (chapter_phrase_chapters); the
+    clause before names no writer, work or other tractate. Only when the address
+    resolves alone and unambiguously, outside the current book.
+    """
+    raw = rr.raw_entity
+    first = bracketed_address_parts(raw, content)
+    if first is None:
+        return None
+    lead_parts = raw.raw_ref_parts[:first]
+    kinds = [_neutral_lead_kind(part) for part in lead_parts]
+    rest = ' '.join(_NIQQUD_RE.sub('', _plain_quotes(part.text)).strip(' ([')
+                    for part, kind in zip(lead_parts, kinds) if kind is None)
+    raw_start, raw_end = raw.span.range
+    clause, _ = _paren_daf_clause(content, raw_start)
+    if any(_paren_daf_owned_word(word) and not re.search(r'[א-ת]["״][א-ת]', word) for word in clause) or (
+            rest and (_phrase_writer_words(_phrase_tokens(rest)) or any(
+                _paren_daf_owned_word(word) and not re.search(r'[א-ת]["״][א-ת]', word)
+                for word in _phrase_tokens(rest)))):
+        return None  # a writer or another work owns the address
+    from sefaria.model.linker.ref_part import RawRef
+
+    try:
+        span = raw.subspan(slice(first, None))
+    except AssertionError:
+        return None
+    parts = [part.realign_to_new_raw_ref(raw.span, span) for part in raw.raw_ref_parts[first:]]
+    resolved = linker._ref_resolver.resolve_raw_ref(context_ref, RawRef(span, raw.lang, parts))
+    if resolved is None or resolved.is_ambiguous or resolved.ref is None:
+        return None
+    if getattr(getattr(resolved, "context_type", None), "name", None) == "CURRENT_BOOK":
+        return None
+    target = resolved.ref
+    text = content[raw_start:raw_end]
+    bracket = min(i for i in (text.find('('), text.find('[')) if i >= 0)
+    chapters = ()
+    if not rest:
+        if not all(_neutral_lead_fits(kind, target) for kind in kinds):
+            return None
+    else:
+        # "גמרא פ' הניזיקין (גיטין נו, א)": the rest must place the daf in its own tractate.
+        if not _bavli_tractate_itself(target.index) or any(
+                kind is not None and not _neutral_lead_fits(kind, target) for kind in kinds):
+            return None
+        close = content.find(')' if text[bracket] == '(' else ']', raw_start + bracket)
+        if _phrase_attributed(content, raw_start, rest, close):
+            return None
+        address = content[raw_start + bracket:close if close >= 0 else len(content)]
+        chapters = chapter_phrase_chapters(rest, target, address)
+        if chapters is None:
+            return None
+    own = frozenset()
+    if _bavli_tractate_itself(target.index):
+        books = _fused_daf_books()
+        alias_map = _paren_daf_pattern(books)[2]
+        own = alias_map.get(target.index.title, frozenset())
+        if any(_paren_daf_other_tractate(word, alias_map[''] - own) for word in clause):
+            return None
+    if any(_paren_daf_owned_word(word, own) or _paren_daf_author_title(clause, i) for i, word in enumerate(clause)):
+        return None
+    if clause and clause_names_a_work(linker, clause + _phrase_tokens(rest), getattr(target.index, 'title', None)):
+        return None
+    return target, span.range, chapters, False
 
 
 # -- A chapter phrase before a parenthesized Bavli address (Otzaria/otzaria#7372) --
