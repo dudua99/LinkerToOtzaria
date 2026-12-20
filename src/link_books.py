@@ -13195,13 +13195,27 @@ def _sentence_before(content, start, limit=250):
     return text[ends[-1]:] if ends else text
 
 
+def _sk_work_title(ref) -> str:
+    """A note's work: its index title, or the commentary node it names inside a
+    multi-commentary index ("Peri Megadim on Yoreh De'ah, Mishbezot Zahav 43:9")."""
+    title = str(getattr(getattr(ref, "index", None), "title", ""))
+    try:
+        normal = ref.normal()
+    except Exception as error:
+        if not isinstance(error, (AttributeError, TypeError, ValueError)):
+            raise
+        return title
+    found = re.fullmatch(r"(.+?) \d+(?::\d+)*", normal or "")
+    return found.group(1) if found and found.group(1).startswith(title) else title
+
+
 def _sk_commentator_named(ref, anchor, before, strict=False) -> bool:
     """Whether the anchor (or the words just before it) names the target commentator
     itself, in a single section or with that section printed, and no other writing.
 
     ``strict`` (``before`` is the anchor's whole sentence): no other commentator of
     _SK_COMMENTATORS is named after it either."""
-    title = str(getattr(getattr(ref, "index", None), "title", ""))
+    title = _sk_work_title(ref)
     entry = next((e for e in _SK_COMMENTATORS if title.startswith(e[0])), None)
     if entry is None:
         return False
@@ -13255,8 +13269,8 @@ def hundred_note_misread(ref, anchor, ref_factory, source_ref=None, before="", s
     if sections[-1] != 100 + note:
         return None
     rest = _plain_quotes(anchor).replace(notes[0].group(), " ")
-    title = str(getattr(ref.index, "title", ""))
-    own = str(getattr(getattr(source_ref, "index", None), "title", "")) == title
+    title = _sk_work_title(ref)
+    own = str(getattr(getattr(source_ref, "index", None), "title", "")) == str(getattr(ref.index, "title", ""))
     if own and any(title.startswith(e[0]) for e in _SK_COMMENTATORS):
         # "לקמן סק"ז" in Sha'arei Teshuvah: the resolver read the commentary's own
         # note, which needs no name.
@@ -13581,8 +13595,9 @@ def split_folded_daf_list(rr, content, ref_factory):
             or getattr(rr, 'text_rebuilt', False)):
         return ()
     ref = getattr(rr, 'ref', None)
-    if ref is None or getattr(getattr(rr, 'context_type', None), 'name', None) is not None:
+    if ref is None:
         return ()
+    contextual = getattr(getattr(rr, 'context_type', None), 'name', None) is not None
     raw = rr.raw_entity
     start, end = raw.span.range
     named_end = _daf_list_address(rr, start, end)
@@ -13604,6 +13619,8 @@ def split_folded_daf_list(rr, content, ref_factory):
         chapter_lead = content[start:start + raw.raw_ref_parts[named_at[-2]].span.range[1]]
         if not re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*[)\]]", content[end:]):
             return ()  # the bracket closes at the citation's end
+    elif contextual:
+        return ()  # a context's reading; only a printed tractate in its bracket is rebuilt
     elif kinds[0] != 'NAMED':
         # "כ"ז בב"ב דף ע"ו א'": "כ"ז" (כל זה) read as a number before the tractate,
         # and folded with its amud into 89a. One such word alone may lead the name;

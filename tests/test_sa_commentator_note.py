@@ -30,7 +30,8 @@ class NoteRef:
         if title not in KNOWN_TITLES:
             raise ValueError(normal)
         self.value = normal
-        self.index = NS(title=title)
+        # Sefaria's Peri Megadim is one index per section; Mishbezot Zahav is its node.
+        self.index = NS(title=title.split(', ')[0] if title.startswith('Peri Megadim on ') else title)
         self.sections = self.toSections = [int(siman), int(note)]
 
     def normal(self):

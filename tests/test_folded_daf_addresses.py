@@ -96,8 +96,10 @@ class FoldedDafAddressTest(unittest.TestCase):
         self.linker = NS(_ref_resolver=NS(get_ref_part_title_trie=lambda: NS(
             get_continuations=lambda *_a, **_k: (None, None))))
 
-    def records(self, text, anchor, parts, refs, source='דבר אליהו', context=None):
+    def records(self, text, anchor, parts, refs, source='דבר אליהו', context=None, contextual=False):
         rr = citation(text, anchor, parts, [Ref(r) for r in refs])
+        if contextual:
+            rr.context_type = NS(name='CURRENT_BOOK')  # the resolver's reading came from context
         self.linker.bulk_link = lambda *_a, **_k: [NS(resolved_refs=[rr])]
         rows = lb.process_batch(self.linker, lb.BookKey('DictaToOtzaria', source), [(3, text, context)],
                                 self.fail, context_ref_factory=Ref)[0]
@@ -204,8 +206,12 @@ class FoldedDafAddressTest(unittest.TestCase):
         anchor = 'בפרק חלק (סנהדרין קב ב'
         parts = [('NAMED', 'בפרק חלק'), ('NAMED', 'סנהדרין'), ('NUMBERED', 'קב'), ('NUMBERED', 'ב')]
         with mock.patch.object(lb, '_book_chapters', return_value=(chelek,)):
-            self.assertEqual(self.records(text, anchor, parts, ['Sanhedrin 90b']),
-                             [('Sanhedrin 102b', 'סנהדרין קב ב')])
+            for contextual in (False, True):  # the resolver reached 90b through the line's context
+                self.assertEqual(self.records(text, anchor, parts, ['Sanhedrin 90b'], contextual=contextual),
+                                 [('Sanhedrin 102b', 'סנהדרין קב ב')], contextual)
+            # Without a chapter's name a context's reading is not rebuilt.
+            plain, plain_anchor = 'מה שאמרו (סנהדרין קב ב) מנשה', 'סנהדרין קב ב'
+            self.assertEqual(self.records(plain, plain_anchor, parts[1:], ['Sanhedrin 90b'], contextual=True), [])
             # An amud outside the named chapter: the printed address contradicts it.
             text2, anchor2 = text.replace('קב ב', 'כב ב'), anchor.replace('קב ב', 'כב ב')
             parts2 = parts[:2] + [('NUMBERED', 'כב'), ('NUMBERED', 'ב')]
