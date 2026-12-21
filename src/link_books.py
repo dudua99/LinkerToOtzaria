@@ -16391,9 +16391,17 @@ def _pa_mishnah_ref(bracket, work, tractate, chapter, unit=None, last=None):
     return bracket.ref(f'{title} {chapter}' + (f':{unit}' if unit else '') + (f'-{last}' if unit and last else ''))
 
 
+_PA_MISHNAH_CHAPTER_NAME_RE = re.compile(r"[ )\]:,.]*[בד]?(?:פרק|פ') ")
+
+
 def _pa_mishnah_quotes(bracket):
-    """The words quoted right after the bracket and right before it."""
-    return (quote_after_citation(bracket.content, bracket.raw_close + 1),
+    """The words quoted right after the bracket and right before it.
+
+    "בתוספתא דזבחים [פ"ט ה"ח] בפרק אין בין דברי רבן גמליאל" names the chapter: its first words
+    are no evidence for the unit.
+    """
+    chapter_name = _PA_MISHNAH_CHAPTER_NAME_RE.match(bracket.text, bracket.close + 1)
+    return (() if chapter_name else quote_after_citation(bracket.content, bracket.raw_close + 1),
             quote_before_citation(bracket.content, bracket.raw_open))
 
 

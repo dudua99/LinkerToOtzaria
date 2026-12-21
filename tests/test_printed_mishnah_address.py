@@ -169,6 +169,9 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             ('(תוספתא סוטה פ"ז ה"ב)', [('תוספתא סוטה פ"ז ה"ב', "Tosefta Sotah 7")]),
             ('(תוספתא סוטה פ"ז ה"ב) כיצד שבועת הדיינין הנשבע בבית דין',
              [('תוספתא סוטה פ"ז ה"ב', "Tosefta Sotah 7:2")]),
+            # After "בפרק" the same words are the chapter's name, which proves no unit.
+            ('(תוספתא סוטה פ"ז ה"ב) בפרק כיצד שבועת הדיינין הנשבע בבית דין',
+             [('תוספתא סוטה פ"ז ה"ב', "Tosefta Sotah 7")]),
             ('תניא בתוספתא (ב"מ פ"א)', [('ב"מ פ"א', "Tosefta Bava Metzia 1")]),
             ('בתוספתא דכלים פרק כיפת (ב"ב פ"ב)', [('ב"ב פ"ב', "Tosefta Kelim Batra 2")]),
         ))
