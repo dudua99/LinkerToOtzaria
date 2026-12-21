@@ -88,11 +88,15 @@ class OwnerTest(OwnerCase):
             ('<b>תוס</b>\'', 'writer'), ('כדפירש"י', 'writer'), ('הרשב"א ז"ל', 'writer'), ('וכ"כ תוס\'', 'writer'),
             ('הראש יוסף', 'work'), ('ובמשנה ברורה', 'work'), ('הנמק"י', 'work'), ('וע"ע בראשונים', 'work'),
             ('[רש"י]', 'writer'), ('הרשב"א (שם)', 'writer'), ('ועמ"ש', 'self'), ("ע' ר' שמואל", 'work'),
-            ('כמו שכתבתי', 'self'), ('הר"ן,', 'writer'),
+            ('כמו שכתבתי', 'self'), ('הר"ן,', 'writer'), ('והב"ח', 'writer'), ('ב"ח', 'writer'),
+            ('ר"ש', 'writer'), ('עי\' ר"ש', 'writer'), ('תוס\' (שם), ר"ש', 'writer'),
         ):
             with self.subTest(lead=lead):
                 owner = self.owner(f'דבר. {lead} (|ברכות דף נד.)')
                 self.assertEqual((owner[0], owner.kind), (0, kind))
+        for lead, names in (('והר"ש', ('ר"ש משאנץ',)), ('הר"ש', ('ר"ש משאנץ',)), ('ור"ש', ()), ('והב"ח', ())):
+            with self.subTest(names=lead):
+                self.assertEqual(self.owner(f'{lead} (|ברכות דף נד.)').names, names)
 
     def test_marks_between_the_lead_and_the_address(self):
         for text in ('ועיין הריטב״א (|ברכות דף נד.)', "ועיין הריטב''א (|ברכות דף נד.)", 'ועיין הריטב"א  [|ברכות דף נד.]',
@@ -111,12 +115,23 @@ class OwnerTest(OwnerCase):
             'אמר ר"ע', 'דאמר רב נחמן', "ואמר ר' שמואל", 'מאמר חז"ל', 'וכמ"ש חז"ל', 'ארז"ל', 'כדאיתא בגמרא', 'בפרק המפקיד', 'וכמ"ש',
             'כתב הרא"ש דאיתא בגמ\'', 'וכתב הרשב"א דאמרינן', 'והוכיח הריטב"א מהא ד', 'הביאו תוס\' מהגמ\'',
             'ועפימ"ש', 'והקב"ה', 'כדאמרינן לקמן', 'והא דתנן', 'ת"ר', 'כתב הריטב"א דמותר.', 'שנאמר ו"טפח',
-            'פרק הכותב', 'בס"ד', 'כמה דוכתי', 'כדאיתא בספר שמואל',
+            'אין כח ביד ב"ח לטרוף', 'הסדר שסדרו לב"ח', 'הדין ד"כל מילתא', 'כר"ש בן מנסיא', 'דאמר ר"ש', 'מחלוקת ת"ק ור"ש', 'כר"י וכר"ש', 'אין יוצאין מידי מזבח בבדק הבית',
+            'פירוש התואר אב במה שהוא זוכה לבנו', 'והדר דה"ג', 'דאמר משה רבינו', 'פרק הכותב', 'בס"ד', 'כמה דוכתי', 'כדאיתא בספר שמואל',
         ):
             with self.subTest(lead=lead):
                 self.assertIsNone(self.owner(f'{lead} (|שבת ז.) טקסט'))
 
     def test_words_between_the_writer_and_the_address(self):
+        for lead, names in (('שכתב הר"מ ז"ל בפירושו למשנה', None), ('הרמב"ם בפי\' משניות', ('רמב"ם',)),
+                            ('ואמ"ו הגר"ע איגר בתוספותיו למשנה', ('תוספות רבי עקיבא איגר',)),
+                            ('הגרעק"א במשניות', ('תוספות רבי עקיבא איגר',)), ('וראה עוד במפרשי המשניות', ())):
+            with self.subTest(lead=lead):
+                owner = self.owner(f'{lead} (|בכורות פ"ה מ"ב)')
+                self.assertIsNotNone(owner)
+                self.assertEqual(owner.names, names if names is not None else owner.names)
+        for lead in ('הקשה על המשנה', 'כדאמרינן במשניות', 'וכמו ששנינו במשנה'):
+            with self.subTest(lead=lead):
+                self.assertIsNone(self.owner(f'{lead} (|בכורות פ"ה מ"ב)'))
         owner = self.owner('וכתבו התוס\' בפרק הגוזל בתרא (|ב"ק קיג.)')
         self.assertEqual((owner[0], owner[1], owner.clear), (3, "התוס'", True))
         for text in ('וכן פירש רש"י על פסוק (|בראשית ט, יד)', 'וכן פירש רש"י בפרשת נח בפסוק (|בראשית ט, יד)',

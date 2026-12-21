@@ -16096,7 +16096,8 @@ _PA_NAME_WORDS = {
     **dict.fromkeys(("פי'", 'פירוש', 'פרוש', "פיר'"), 'פירוש'),
     **dict.fromkeys(("הג'", "הגה'", 'הגהת', 'הגהות'), 'הגהות'),
     'רבנו': 'רבינו', 'מקובצות': 'מקובצת', 'שטה': 'שיטה', 'נמוקי': 'נימוקי', 'ריטב"ה': 'ריטב"א',
-    'יו"ט': 'יום טוב', 'רעק"א': 'רבי עקיבא איגר', 'רע"א': 'רבי עקיבא איגר', 'שי"ף': 'שיף',
+    'יו"ט': 'יום טוב', 'רעק"א': 'רבי עקיבא איגר', 'רע"א': 'רבי עקיבא איגר',
+    'גרעק"א': 'רבי עקיבא איגר', 'שי"ף': 'שיף',
 }
 # A writer's printed names -> the names Sefaria gives his commentaries (empty: not there, or
 # not by the page). A name of the library itself needs no entry (_pa_commentaries).
@@ -16137,10 +16138,12 @@ _PA_WRITERS = {
     'רמב"ם': ('רמב"ם',),
     **dict.fromkeys(('פיה"מ', 'פיהמ"ש', 'פהמ"ש', 'פירוש המשניות', 'פירוש המשנה', 'פירוש המשניות לרמב"ם', 'פירוש המשנה לרמב"ם',
                      'פיה"מ לרמב"ם', 'פיהמ"ש לרמב"ם', 'משניות לרמב"ם'), ('רמב"ם',)),
-    'תוספות רבי עקיבא איגר': ('תוספות רבי עקיבא איגר',), 'ר"ש משאנץ': ('ר"ש משאנץ',), 'מלאכת שלמה': ('מלאכת שלמה',),
+    # On the Talmud his name alone may be the novellae, the glosses or a responsum: no such work there, no link.
+    **dict.fromkeys(('תוספות רבי עקיבא איגר', 'רבי עקיבא איגר', 'גר"ע איגר'), ('תוספות רבי עקיבא איגר',)),
+    'ר"ש משאנץ': ('ר"ש משאנץ',), 'מלאכת שלמה': ('מלאכת שלמה',),
 }
 # Names that are also something else: a sage or a date without the article or a "ב" ("ר"ש", "ר"ב").
-_PA_ARTICLED_NAMES = {'ר"ש': ('ר"ש משאנץ',), 'ר"ב': ('ברטנורא',), 'ש"מ': ()}
+_PA_ARTICLED_NAMES = {'ר"ש': ('ר"ש משאנץ',), 'ר"ב': ('ברטנורא',), 'ש"מ': (), 'ב"ח': ()}
 # "בר"ח (במדבר כח, יא)" is the new moon; these are named only on the Talmud.
 _PA_TALMUD_NAMES = frozenset({'ר"ח', 'יעב"ץ', 'רמ"ה', 'מהר"ם', 'תו"י', 'רא"ה'})
 
@@ -16148,6 +16151,10 @@ _PA_TALMUD_NAMES = frozenset({'ר"ח', 'יעב"ץ', 'רמ"ה', 'מהר"ם', 'ת�
 _PA_TALMUD_PLACE_RE = re.compile(
     r"(?P<prefix>ו?(?:כד|[שדכ])?[בהלמד]{0,2})(?:גמרא|גמ'?|גמר'|ש\"ס|תלמוד|תלמודא|תלמודינו|סוגיא|סוגיין|סוגית|סוגיית|סוגי'|"
     r"שמעתין|שמעתא|ברייתא|ברייתות|ברית'|מימרא|משנה|משנת|משנתנו|משנתינו|משניות|מתני'?|מתניתין|מתנית'|מסכת|מס'|מסכתא)")
+# "הר"מ בפירושו למשנה (פרה פ"ט מ"ו)", "בחזון נחום על המשניות (...)": a commentary on the Mishnah, not the Mishnah.
+_PA_ON_MISHNA_RE = re.compile(
+    r"(?:[ושדכהב]{0,2}(?:פי'|פירוש|פירושו|פירושם|פירושיו|ביאורו|חידושיו|תוספותיו|הגהותיו|גליון|גליוני|מפרשי) [להב]?(?:משנה|משניות)"
+    r"|על ה?משניות)")
 # Words that quote it: "כדאמרינן (שבת ז.)", "ת"ר (...)", "מאמר חז"ל (...)", "ילפינן מהא (...)".
 _PA_TALMUD_SPEECH_RE = re.compile(
     r"ו?[כדשמה]{0,3}(?:אמרינן|אמרי'|אמרי|אמרו|אמרם|אמרום|איתא|אית'|אי'|תנן|תנינן|תניא|תני'|תני|תנא|תנו|שנינו|גרסינן|גרסי'|גר'|"
@@ -16164,7 +16171,12 @@ _PA_DISCOURSE = frozenset((
     'בי"ד ב"ד בנ"י כנ"י ק"ש רה"ר רה"י יוה"כ יוהכ"פ עוה"ז עוה"ב עו"כ עכו"ם נ"ח ר"ה בהמ"ד בהמ"ק ביהמ"ד ביהמ"ק גמ"ח ח"ו מה"ש מדה"ת מה"ד '
     'גזה"כ גזיה"כ תוכ"ד כ"י ל"א י"א י"מ י"ל צ"ל נ"ל א"א א"ש אח"ז אח"כ משו"ה מש"ה מ"ה תנ"ך תוה"ק ר"ל ס"פ ר"פ סו"פ פ"ר פ"ק רפ"ק ספ"ק י"י הו"ד '
     'רשב"י רשב"ל רבב"ח ריב"ז ריה"ג ר"ט ר"פ ר"ע ר"מ ר"א ר"י ר"ג ר"נ ר"ל ב"ש ב"ה ריב"ל רשב"ג ת"ק חכ"א ח"א ח"ב ח"ג ח"ד נ"ט ש"ץ '
-    'בס"ד בסה"ד סד"ה נח\' ש"ח ש"ש מז"ל כמשז"ל שז"ל ז"א ע"ז ע"כ ע"ש עי"ש יעו"ש הנז"ל כש"נ ריה"ז קרי"ס יצי"מ אדה"ר חוה"מ יו"ט ב"נ ע"ה א"ל').split())
+    'בס"ד בסה"ד סד"ה נח\' ש"ח ש"ש מז"ל כמשז"ל שז"ל ז"א ע"ז ע"כ ע"ש עי"ש יעו"ש הנז"ל כש"נ ריה"ז קרי"ס יצי"מ אדה"ר חוה"מ יו"ט ב"נ ע"ה א"ל '
+    'ראב"א ראב"י ר"ש ר"ז ע"א י"ט בב"מ ב"ב ב"מ ב"ק ג"פ פא"מ מ"א מק"א במק"ד').split())
+# The same, but only as they stand: "דה"ג בפ' הישן" is a reading, "בה"ג (חולין ...)" a work.
+_PA_PLAIN_WORDS = frozenset({'ה"ג', 'דה"ג', 'וה"ג', 'הכותב', "הל'"})
+# Nouns that name a work only near the address: "בספר הפלאה בהכותב [...]", "פירוש התואר אב במה שהוא ... (...)".
+_PA_NOUNS = frozenset({'פירוש', 'ספר', "ס'", 'שיטה', 'הלכות', 'רבינו', 'ביאור', 'לשון', 'קונטרס'})
 _PA_OWN_NOTE_RE = re.compile(r'ו?ע(?:יי)?מ(?:"ש|ש"כ)')  # "ועמ"ש (שבת לא.)": see what I wrote
 _PA_REVERED = frozenset({'ז"ל', 'זצ"ל', 'זצוק"ל', 'זללה"ה', 'זלה"ה', 'נר"ו', 'שליט"א'})
 _PA_CAPTION_WORD_RE = re.compile(r'ו?[בס]{0,2}(?:תו?|ר)?ד"ה')
@@ -16178,7 +16190,7 @@ _PA_POINTS_OF_VIEW = frozenset({'שיטת', 'תלמידי', 'תלמיד'})
 _PA_WRITING_WORDS = frozenset({'כתב', 'כתבו', "כ'", "כת'", 'פירש', 'פירשו', "פי'", 'ביאר', 'ביארו', 'שכתב', 'שכתבו', 'דכתב', 'דכתבו'})
 _PA_OWN_PLACES = frozenset({
     'בפירושו', "בפי'", 'בחידושיו', 'בחדושיו', "בחי'", 'בפיה"מ', 'בפיהמ"ש', 'כאן', 'בפסוק', 'במקומו', 'להדיא', 'בחומש',
-    'המשנה', 'המשניות'})
+    'המשנה', 'המשניות', 'בתוספותיו', 'בפירושם', 'בביאורו'})
 # Between two writers these hand the address to the second: "הר"ן הביא דעת תוס' (ב"מ סו.)".
 _PA_BRINGS_RE = re.compile(
     r"ו?[דשכ]?(?:הביא|הביאו|הבי'|מביא|מביאים|ציין|ציינו|הוכיח|הוכיחו|בשם|משם|הקשה|הקשו|ע\"פ|עפ\"י|עפ\"ד|דלא|עיין|עי'|ע'|וע\"ע|ע\"ע|ועי'|ראה)")
@@ -16244,7 +16256,7 @@ _PA_BOOKS = frozenset((
 # "ע"ע בראשונים (קידושין ז.)": those who write on the page, not the page.
 _PA_WRITERS_AT_LARGE = frozenset({'ראשונים', 'אחרונים', 'מפרשים', 'פוסקים', 'הראשונים', 'האחרונים', 'המפרשים', 'הפוסקים'})
 # "שנאמר ו"טפח (סוכה ז.)", "ש"דומיא (...)": a quotation opened after a prefix, not an abbreviation.
-_PA_OPEN_QUOTE_RE = re.compile(r'[ושדהכלמב]{1,2}"[א-ת]{3,}')
+_PA_OPEN_QUOTE_RE = re.compile(r'[ושדהכלמב]{1,2}"[א-ת]{2,}')
 
 
 def _pa_name_word(word):
@@ -16282,8 +16294,15 @@ def _pa_name_at(items, at):
             name = _pa_name([first, *words[1:]])
             if name in _PA_WRITERS:
                 return size, prefix, _PA_WRITERS[name], 'writer'
-            if name in _PA_ARTICLED_NAMES and prefix[-1:] in ('ה', 'ב'):
-                return size, prefix, _PA_ARTICLED_NAMES[name], 'writer'
+            if name in _PA_ARTICLED_NAMES:
+                if prefix[-1:] in ('ה', 'ב') or name == 'ב"ח' and not prefix and at == 0:
+                    return size, prefix, _PA_ARTICLED_NAMES[name], 'writer'
+                before = items[1] if len(items) > 1 else ('', '')
+                if name == 'ר"ש' and at == 0 and prefix in ('', 'ו') and first[:1] == 'ר' and (
+                        not before[0] or before[1] or _PA_SEE_RE.fullmatch(before[0])):
+                    # "2. ר"ש (ערלה פ"ג מ"ז) - ..." opens with a writer; "דאמר ר"ש", "כר"ש" is the Tanna.
+                    return size, prefix, _PA_ARTICLED_NAMES[name] if not prefix else (), 'writer'
+                continue
             if name in works or name in books:
                 return size, prefix, (name,), 'work'
     return None
@@ -16426,12 +16445,13 @@ def _pa_unknown_owner(items, at):
     before = items[at + 1][0] if at + 1 < len(items) and not items[at + 1][1] else ''
     stems = {stem for _, stem in _pa_stems(word)} | {word}
     if (stems & _PA_DISCOURSE or word.endswith('ספר') and at and items[at - 1][0] in _pa_scripture_words()
-            or stems & {"ה'", 'לעיל', 'לקמן', 'להלן', 'למעלה', 'למטה'} or word in ('הכותב', "הל'")
-            or word in ('המדרש', 'רבינו', 'מדרש') and before in ('בית', 'לבית', 'בבית', 'מבית', 'משה')):
+            or stems & {"ה'", 'לעיל', 'לקמן', 'להלן', 'למעלה', 'למטה'} or word in _PA_PLAIN_WORDS or at == 0 and word == 'הלכות'
+            or at > 3 and any(_pa_name_word(stem) in _PA_NOUNS for stem in stems)
+            or word in ('המדרש', 'מדרש') and before.endswith('בית') or word == 'רבינו' and before.endswith('משה')):
         # "כדאמרינן לקמן [פסחים ק"ד ע"א]": the tractate is printed, and it is the Talmud's.
         return 'self' if _PA_OWN_NOTE_RE.fullmatch(word) else None
-    if _PA_OPEN_QUOTE_RE.fullmatch(word):
-        return None
+    if _PA_OPEN_QUOTE_RE.fullmatch(word) or stems & _PA_ARTICLED_NAMES.keys():
+        return None  # "אין כח ביד ב"ח לטרוף (...)" is a creditor, not the Bach
     if stems & _PA_WRITERS_AT_LARGE:
         return 'work'
     if is_self_writing(word) or _PA_OWN_NOTE_RE.fullmatch(word):
@@ -16452,6 +16472,7 @@ def _pa_read_lead(items):
         return None, False
     apart = bool(items[0][1])  # "הר"ן, (נדרים כז.)": only a name touching the mark
     back, verb, revered = 0, None, False
+    on_mishna = None
     heading = 0  # "רש"י ד"ה הכי גרסינן (...)": the words of a heading are not the clause's
     for at, (word, mark) in enumerate(items[:_PA_LEAD_WORDS]):
         if at and mark:
@@ -16481,11 +16502,16 @@ def _pa_read_lead(items):
         if named:
             size, prefix, names, kind = named
             gap, caption = _pa_gap([word for word, _ in reversed(items[:at])])
+            if kind == 'work' and size > 1 and not gap and names[0] not in _pa_books():
+                back += 1  # "אין יוצאין מידי ... בדק הבית" is no title there
+                continue
             clear = (gap and not apart and _pa_named_alone(items, at, size, prefix, names)
                      and not (back and _pa_name_word(word).lstrip('ושדבהלמכ') == 'ר"ח'))  # "של ר"ח בראש השנה (...)"
             return _PaOwner(back, word, kind, names, clear, caption), False
         place = _PA_TALMUD_PLACE_RE.fullmatch(word)
-        if place:
+        if place and at + 1 < len(items) and not items[at + 1][1] and _PA_ON_MISHNA_RE.fullmatch(f'{items[at + 1][0]} {word}'):
+            on_mishna = _PaOwner(back, word, 'work')
+        elif place:
             after = at + 1
             while after < len(items) and items[after][0] in _PA_HONORIFICS and not items[after][1]:
                 after += 1
@@ -16496,7 +16522,8 @@ def _pa_read_lead(items):
         elif _PA_TALMUD_SPEECH_RE.fullmatch(word):
             return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), True
         else:
-            kind = _pa_unknown_owner(items, at) or ('work' if revered else None)
+            kind = _pa_unknown_owner(items, at) or (
+                'work' if revered and not any(stem in _PA_DISCOURSE for _, stem in _pa_stems(word)) else None)
             if kind == 'work' and word in _PA_OWN_PLACES:
                 after = at + 1
                 while after < len(items) and items[after][0] in _PA_HONORIFICS and not items[after][1]:
@@ -16511,7 +16538,7 @@ def _pa_read_lead(items):
             break
         revered = False
         back += 1
-    return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), False
+    return on_mishna or (_PaOwner(verb[0], verb[1], 'verb') if verb else None), False
 
 
 def _pa_list_owner(text, items):
