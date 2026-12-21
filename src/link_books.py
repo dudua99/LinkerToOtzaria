@@ -16485,8 +16485,8 @@ def _pa_tanakh_continued(bracket, pos, prev):
     lead = text[bracket.open + 1:pos].rstrip(' ')[-1:]
     lead = lead if lead in (',', ';', '.', ':') else ' '
     verses = _PA_TANAKH_VERSES_RE.match(text, at, close)
-    if verses is None:
-        return
+    if verses is None or lead != ';' and re.fullmatch(r'ע"[אב]', verses['v']):
+        return  # "(תהלים לז ע"א)": some book's page
 
     def exists(verse):
         return bracket.ref(f'{book} {chapter}:{verse}') is not None
@@ -16683,6 +16683,9 @@ def _pa_tanakh_dashed_ref(bracket, pos, end, book, chapter, second, spelling, wh
 _PA_TANAKH_BEFORE_RES = tuple(re.compile(
     rf"(?<![א-ת\"'])(?P<prefix>{prefix}){_PA_TANAKH_NAME}(?:[ ]*-?[ ]*(?P<part>[אב])'?)?[ ,:]*$")
     for prefix in ('', r"(?!ו?[דש]?משפטים)(?:ו?[בדמש]{0,2}(?:ספר|ס')[ ]+|ו?[שדכ]?[בדמ]|ו?ש)"))
+# "דבראשית (מ"ב ב') ד"ה ההוא נהורא": a page of the Zohar or a place in the writer's own book; but
+# "מלכים (ב' י"ח ל"ב), ד"ה (ב' ל"א ה')" is Chronicles.
+_PA_TANAKH_HEADWORD_RE = re.compile(r"""[ )\].,:]*ו?ב?ד"ה(?![ ]*[(\[])""")
 # Words after which an unprefixed book's name is a place: "עיין ישעיה (ב, ג)".
 _PA_TANAKH_PLACE_LEADS = frozenset({
     'עיין', "עי'", "ע'", 'ראה', "ר'", 'כמבואר', 'מבואר', 'כמפורש', 'מפורש', 'כדאיתא', 'הנביא', 'בנביא',
@@ -16736,7 +16739,7 @@ def tanakh_name_before_citations(content, taken, ref_factory, *, linker=None, so
         if _PA_TANAKH_PLACE_RE.match(text, _pa_tanakh_skip(text, open_at + 1), close_at) is None:
             continue
         named = _pa_tanakh_named_before(content, text, at, open_at)
-        if named is None:
+        if named is None or _PA_TANAKH_HEADWORD_RE.match(text, close_at + 1):
             continue
         start, book, spelling, unproven = named
         bracket = _PrintedBracket(text, open_at, close_at, content, at[open_at], at[close_at], ref_factory,

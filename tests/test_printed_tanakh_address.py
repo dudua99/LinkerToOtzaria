@@ -164,6 +164,7 @@ class PrintedTanakhAddressTest(unittest.TestCase):
             # "א'" is the book's part: I Chronicles 20:6.
             ('[דה"א, י"א, כ"ג; א\', כ\', ו\']', [('דה"א, י"א, כ"ג', 'I Chronicles 11:23')]),
             ('(בראשית כ"ב ע"ב)', []),  # some book's page
+            ('(תהלים צב ע"א) שנאתי השומרים', []),
             ('(משפטים טו)', []),  # the portion, not "from שפטים"
             ('(שופטים יז, ח)', []),  # or Deuteronomy 17:8, in the portion
             ('(מ"ב ט)', []),  # Mishnah Berurah
@@ -229,6 +230,8 @@ class PrintedTanakhAddressTest(unittest.TestCase):
             ('ורש"י בישעיה (יז, ה)', []),
             ('במדרש ישעיה (יז, ה)', []),
             ('בישעיה (יז עד פסוק ה)', []),  # "until", not 74
+            ('ובהיכל דישעיה (יז ה) ד"ה ההוא נהורא', []),
+            ('בישעיה (יז, ה), ד"ה (ב\' א\')', [('בישעיה (יז, ה)', 'Isaiah 17:5')]),
             ('בישעיה (יז)', []),  # may be a note's number
             ('בישעיה (יז, ה וצ"ע)', []),
             ('בישעיה הנביא (יז, ה)', []),
