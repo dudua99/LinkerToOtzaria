@@ -16163,7 +16163,8 @@ _PA_BAVLI_BOOK_RE = re.compile(
     r"דברי (?:יחזקאל|מלכיאל)|אמרי משה|זכר יצחק|שב שמעתתא|עמודי (?:אש|אור)|טורי אבן|גליון הש\"ס|שיטה מקובצת|"
     r"נחל יצחק|ים של שלמה|שלמי נדרים|פתחי נדה|דבר שאול|מכתם|מאירי|ראשונים|אחרונים|מפרשים|(?:רב|רבינו) אלפס|"
     r"(?:רבינו|רבנו|ר'|רב) (?:יונה|חננאל|גרשום|תם|ירוחם|ניסים|ניסים גאון|האי|האי גאון)|(?:אבן|ר\"י) מי?גא?ש|הלכותיו|"
-    r"ה\"ה|הה\"מ|עתוס'|קונ'|קונטרס)$")
+    r"כפות תמרים|פורת יוסף|חמדת שלמה|ראשית בכורים|תורת גיטין|אשר לשלמה|גבורת ארי|בן יהוידע|עצמות יוסף|"
+    r"מנחת אברהם|זבח תודה|קרבן העדה|חתם סופר|ה\"ה|הה\"מ|עתוס'|קונ'|קונטרס)$")
 # "ועי' X (שבת ז. ח.)": whatever X is, the reader is sent to it, not to the Gemara.
 _PA_BAVLI_LOOK_RE = re.compile(r"ו?(?:עיין|עי'|ע'|עיי'|ראה|ע\"ע|יעוי'|יעויין|כ\"כ|מש\"כ|כמש\"כ|הביא|הביאו|ציין|תמה)")
 _PA_BAVLI_TALMUDIC_RE = re.compile(
@@ -16321,6 +16322,11 @@ def _pa_bavli_chapter_and_law(bracket, start, end):
 _PA_BAVLI_ITEM_RE = re.compile(r"(?:^|[ .:])(?:\d{1,3}|[א-ת]{1,2})[.)][ ]+(?P<words>[^.,:;()\[\]]{2,40})$")
 
 
+# "ה<b>עצמות יוסף</b> (קידושין סא.)": a prefix left outside the bold marks the name of a writer or a book.
+_PA_BAVLI_BOLD_NAME_RE = re.compile(
+    r"(?<![א-ת])[ודכשמבלה]{1,3}<b>(?P<words>[^<>]{2,40})</b>[\s:]*(?:<small>\s*)?$")
+
+
 def _pa_bavli_sent_to_a_book(bracket, ref):
     """Whether the words before the bracket are one more work of a list, or what "ועי'" sends to.
 
@@ -16328,6 +16334,9 @@ def _pa_bavli_sent_to_a_book(bracket, ref):
     ורבי דוד בונפיד (פסחים קז.)": at most three words, none of the Talmud and no chapter of it.
     """
     words = bracket.lead_words
+    bold = _PA_BAVLI_BOLD_NAME_RE.search(bracket.content[max(0, bracket.raw_open - 80):bracket.raw_open])
+    if bold and not any(_PA_BAVLI_TALMUDIC_RE.fullmatch(word) for word in bold['words'].split()):
+        return True
     if re.match(r"[)\]][ ]*-[ ]", bracket.text[bracket.close:bracket.close + 4]):
         item = _PA_BAVLI_ITEM_RE.search(bracket.text[max(0, bracket.open - 50):bracket.open].rstrip())
         if item and not any(_PA_BAVLI_TALMUDIC_RE.fullmatch(word) for word in item['words'].split()):
