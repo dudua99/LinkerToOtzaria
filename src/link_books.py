@@ -2690,6 +2690,7 @@ def process_batch(
         base_source = bool(_bavli_tractate_itself(getattr(relative_source, 'index', None)))
         targum_leads = None  # lazily scan this line once, shared by its Torah citations
         emitted = {}  # id(citation) -> (index in records, code-point end) of its first record
+        tosefta_shown = {}  # what this line's Tosefta citations were shown as (tosefta_edition_ref)
         line_first_record = len(records)
         citations = list(recoverable_citations(linker, doc.resolved_refs, content, relative_source,
                                                context_ref_factory))
@@ -2998,7 +2999,7 @@ def process_batch(
                 if ref is None and not relative:
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
-                bavli_display = None  # the Bavli chapter a Mishnah chapter reading is shown as
+                bavli_display = edition = None  # the Bavli chapter a Mishnah chapter reading is shown as
                 # The quoted words (or a printed commentator's note), not ibid history, proved this work.
                 quote_proven = sa_note
                 if (ref is not None and context_ref_factory is not None and not text_rebuilt
@@ -3384,6 +3385,13 @@ def process_batch(
                     last_ref = recovered_citation = history_ref
                 if bavli_display is not None and target_ref == ref.normal():
                     target_ref = bavli_display.normal()
+                if target_ref == ref.normal() and relative_direction is None and local_target_ref is None:
+                    # "בתוספתא דב"ק (פ"ט ה"ה)": the edition and the halakhah the writer cites.
+                    edition = tosefta_edition_ref(
+                        ref, content, start, end, context_ref_factory, stop=quote_stop,
+                        source_title=bk.canonical_he_title, shown=tosefta_shown)
+                    if edition:
+                        target_ref = edition.normal()
                 if (target_ref == ref.normal() and relative_direction is None
                         and local_target_ref is None and context_ref_factory is not None
                         and _quote_narrowable(ref)):
@@ -3401,14 +3409,15 @@ def process_batch(
                 if has_non_bmp:
                     start = u16_at[start]
                     end = u16_at[end]
-                records.append(LinkRecord(
-                    book_key=bk, line_index=line_index,
-                    start=start, end=end, target_ref=target_ref,
-                    source_hash=src_hash,
-                    context_ref=record_context,
-                    relative_direction=relative_direction,
-                ))
-                emitted.setdefault(id(rr), (len(records) - 1, code_point_end))
+                if edition is not False:  # else no link, but the "שם" history goes on as if there were
+                    records.append(LinkRecord(
+                        book_key=bk, line_index=line_index,
+                        start=start, end=end, target_ref=target_ref,
+                        source_hash=src_hash,
+                        context_ref=record_context,
+                        relative_direction=relative_direction,
+                    ))
+                    emitted.setdefault(id(rr), (len(records) - 1, code_point_end))
                 lemma_dropped = False
                 portion_context = None
                 history_restored = history_stopped = False
@@ -16063,14 +16072,18 @@ class _PrintedBracket:
         return self._boundary
 
     def ref(self, name):
-        """``ref_factory(name)`` with text, or None for an address that does not exist."""
-        try:
-            ref = self.ref_factory(name)
-        except Exception as error:
-            if _is_input_error(error) or isinstance(error, (ValueError, IndexError, KeyError)):
-                return None
-            raise
-        return ref if ref is not None and target_has_text(ref) else None
+        return _pa_ref(name, self.ref_factory)
+
+
+def _pa_ref(name, ref_factory):
+    """``ref_factory(name)`` with text, or None for an address that does not exist."""
+    try:
+        ref = ref_factory(name)
+    except Exception as error:
+        if _is_input_error(error) or isinstance(error, (ValueError, IndexError, KeyError)):
+            return None
+        raise
+    return ref if ref is not None and target_has_text(ref) else None
 
 
 # == PA ownership ==
@@ -17047,9 +17060,14 @@ def _pa_mishnah_quotes(bracket):
     "בתוספתא דזבחים [פ"ט ה"ח] בפרק אין בין דברי רבן גמליאל" names the chapter: its first words
     are no evidence for the unit.
     """
-    chapter_name = _PA_MISHNAH_CHAPTER_NAME_RE.match(bracket.text, bracket.close + 1)
-    return (() if chapter_name else quote_after_citation(bracket.content, bracket.raw_close + 1),
-            quote_before_citation(bracket.content, bracket.raw_open))
+    return _pa_mishnah_quotes_at(bracket.content, bracket.raw_open, bracket.raw_close + 1)
+
+
+def _pa_mishnah_quotes_at(content, start, end, stop=None):
+    """_pa_mishnah_quotes of a citation that stands at ``content[start:end]``."""
+    chapter_name = _PA_MISHNAH_CHAPTER_NAME_RE.match(
+        _plain_quotes(_NIQQUD_RE.sub('', content[end:end + 80])))
+    return () if chapter_name else quote_after_citation(content, end, stop), quote_before_citation(content, start)
 
 
 def _pa_mishnah_proved(quotes, ref):
@@ -17059,7 +17077,7 @@ def _pa_mishnah_proved(quotes, ref):
                                 or _qe_before_proves(before, ref))
 
 
-def _pa_mishnah_checked(bracket, quotes, unit, chapter):
+def _pa_mishnah_checked(ref_factory, quotes, unit, chapter):
     """(ref, proved) of a printed unit against the words quoted at the bracket.
 
     "(אבות ד', כ"ב) יפה שעה אחת בתשובה": the quotation is 4:17 of the library's edition
@@ -17076,10 +17094,10 @@ def _pa_mishnah_checked(bracket, quotes, unit, chapter):
         match = quote_evidence(before, chapter, anchored='free')
     if not match.proves:
         return unit, False
-    found = quote_narrowed_ref(match, chapter, bracket.ref_factory)
+    found = quote_narrowed_ref(match, chapter, ref_factory)
     if found is None or found.sections[:2] != found.toSections[:2]:
         return chapter, True
-    return bracket.ref(f"{chapter.normal()}:{found.sections[1]}"), True
+    return _pa_ref(f"{chapter.normal()}:{found.sections[1]}", ref_factory), True
 
 
 def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, letter, last, comma, single, daf=None):
@@ -17118,13 +17136,11 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         whole = ref('tosefta', chapter)
         if whole is None or unit is None:
             return whole
-        vilna, other = ref('tosefta', chapter, unit), ref('lieberman', chapter, unit)
-        if _pa_mishnah_proved(quotes, vilna):
-            return vilna
-        if _pa_mishnah_proved(quotes, other):
-            return other
-        found, proved = _pa_mishnah_checked(bracket, quotes, vilna, whole)
-        return found if proved else whole if vilna is not None or other is not None else None
+        if ref('tosefta', chapter, unit) is None and ref('lieberman', chapter, unit) is None:
+            return None
+        return _pa_tosefta_cited(whole.index.title, chapter, unit, last, quotes,
+                                 _pa_tosefta_around(bracket.content, bracket.raw_open, bracket.raw_close + 1)
+                                 if single else ((), ()), bracket.ref_factory)[0]
     if work is None and letter == 'ה' and _PA_MISHNAH_YERUSHALMI_BOOK_RE.search(bracket.source_title):
         work = 'yerushalmi'  # a commentary on it: "וכן הוא ביבמות (פ"ח ה"ב)"
     if work == 'yerushalmi':
@@ -17137,7 +17153,7 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         if not marked and comma and unit <= 2:  # "(ירוש' יומא ה,א)": the Venice edition's daf 5a
             return printed_unit if _pa_mishnah_proved(quotes, printed_unit) else None
         # "(ירושלמי מעשרות פ"ג ה"ז)": other editions divide a chapter into more halakhot.
-        return _pa_mishnah_checked(bracket, quotes, printed_unit, whole)[0] or whole
+        return _pa_mishnah_checked(bracket.ref_factory, quotes, printed_unit, whole)[0] or whole
     if letter == 'ה':
         # No work is named: only the one work whose halakhah holds the words quoted here.
         proved = [found for found in (ref('yerushalmi', chapter, unit), ref('tosefta', chapter, unit))
@@ -17175,7 +17191,7 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         return whole
     if last:
         return mishnah
-    found, proved = _pa_mishnah_checked(bracket, quotes, mishnah, whole)
+    found, proved = _pa_mishnah_checked(bracket.ref_factory, quotes, mishnah, whole)
     if not proved and found is not None and tractate == 'Avot' and unit > _PA_MISHNAH_AVOT_SHARED.get(chapter, 0):
         return whole
     return found
@@ -17301,6 +17317,219 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
                                     and not _pa_mishnah_proved(_pa_mishnah_quotes(bracket), ref)):
             result.append((raw_start, raw_end, ref))
     return result
+
+
+# The ordinary path. Sefaria reads "בתוספתא דב"ק (פ"ט ה"ה)" as Lieberman's edition wherever it
+# has one, but the numbers writers print are the Vilna edition's: over the library the words
+# quoted at 840 such citations are the printed halakhah of the Vilna text in 78 of 100, of
+# Lieberman's in 7, and elsewhere in the rest.
+_PA_TOSEFTA_TITLE_RE = re.compile(r"(?P<vilna>Tosefta (?P<tractate>[A-Z][A-Za-z ]+?))(?P<lieberman> \(Lieberman\))?")
+# "תוספתא שבת (ליברמן) ח כג", "תוספתא (פ"ב הי"ג, מהד' ליברמן)": what names his edition, in the
+# citation or next to it.
+_PA_TOSEFTA_LIEBERMAN = r"(?:ליברמן|ליברמאן|ליבערמאן|ליבערמן)(?![א-ת])"
+_PA_TOSEFTA_LIEBERMAN_RE = re.compile(_PA_TOSEFTA_LIEBERMAN)
+_PA_TOSEFTA_LIEBERMAN_AFTER_RE = re.compile(
+    r"[ )\],.(\[\"']*(?:ב?(?:מהדורת|מהדורה|מהדו'|מהד'|הוצאת|הוצ'|דפוס|נוסח|לפי)[ ]+)?(?:הגר\"ש[ ]+|ר\"ש[ ]+)?[\"']?"
+    + _PA_TOSEFTA_LIEBERMAN)
+_PA_TOSEFTA_LIEBERMAN_BEFORE_RE = re.compile(_PA_TOSEFTA_LIEBERMAN + r"[ )\],.(\[\"']*$")
+# Its hundreds of citations say "(ליברמן)", and the few that leave it out count his halakhot too.
+_PA_TOSEFTA_LIEBERMAN_BOOKS = frozenset({'מיקרופדיה תלמודית'})
+_PA_TOSEFTA_AROUND = 40    # words read on each side of a citation ...
+_PA_TOSEFTA_AROUND_PROOF = 5  # ... and the content words of one run among them that confirm a printed number
+
+
+def _pa_tosefta_around(content, start, end):
+    """The words around a citation, also past brackets and sentences: "[פ"ה ה"ט] תניא. שנים שהיו ..."."""
+    reach = 12 * _PA_TOSEFTA_AROUND
+    after = quote_evidence_tokens(content[end:end + reach])
+    before = quote_evidence_tokens(content[max(0, start - reach):start])
+    if _PA_MISHNAH_CHAPTER_NAME_RE.match(_plain_quotes(_NIQQUD_RE.sub('', content[end:end + 80]))):
+        after = ()  # "(תוספתא סוטה פ"ז ה"ב) בפרק כיצד שבועת הדיינין": the chapter's name, as in its own quotation
+    return after[:_PA_TOSEFTA_AROUND], before[-_PA_TOSEFTA_AROUND:]
+
+
+def _pa_tosefta_confirmed(around, cited, whole):
+    """Whether a long run of the words around a citation is ``cited``'s, and no other unit's of its chapter.
+
+    Enough to confirm a number that is printed, not to choose another one.
+    """
+    for tokens in around if cited is not None else ():
+        if not _qe_may_prove(tokens):
+            continue
+        match = quote_evidence(tokens, cited, anchored='free')
+        if (match.proves and match.score >= _PA_TOSEFTA_AROUND_PROOF and match.tight >= 2
+                and (cited.normal() == whole.normal() or match.score > max(
+                    (run[0] for run, _j, _i in _pa_tosefta_other_runs(tokens, cited, whole)), default=0))):
+            return True
+    return False
+
+
+def _pa_tosefta_other_runs(tokens, cited, whole):
+    """The runs of ``tokens`` in the units of ``whole`` other than ``cited``."""
+    target = _qe_target(whole)
+    own = _qe_chosen_segments(cited, target)
+    return [found for found in _qe_runs(tokens, target, 'free')
+            if target.seg_of[found[0][3]] not in own and target.seg_of[found[1]] not in own]
+
+
+def _pa_tosefta_cited(vilna, chapter, unit, last, quotes, around, ref_factory):
+    """(Ref, proved) of "<Tosefta tractate> chapter:unit" as writers print it.
+
+    In this order: the printed halakhah of the Vilna edition, or of Lieberman's, that holds
+    the words quoted at the citation; the halakhah of that chapter which holds them; the
+    chapter. "תוספתא (ב"מ פ"א ה"ז) הודאת בעל דין כמאה עדים" is Vilna's 1:6 and Lieberman's
+    1:10, and "(ב"מ פי"א הכ"ג) כופין בני העיר" is Lieberman's 11:23 (Vilna's 11 ends at 14).
+    """
+    address = f'{chapter}' + (f':{unit}' if unit else '') + (f'-{last}' if last and last != unit else '')
+    editions = []
+    vilna = _pa_tosefta_plain(vilna)
+    for title in (vilna, f'{vilna} (Lieberman)'):
+        whole = _pa_ref(f'{title} {chapter}', ref_factory)
+        if whole is not None:
+            editions.append((whole, _pa_ref(f'{title} {address}', ref_factory)))
+    if not editions:
+        return None, False
+    found = []
+    for whole, cited in editions:
+        chosen = []
+        for side in ((quotes[0], ()), ((), quotes[1])):
+            # Asked of the chapter alone: a stronger run in another halakhah beats the printed one.
+            held, proved = _pa_mishnah_checked(ref_factory, side, None, whole)
+            other = held if unit and proved and len(held.sections) > 1 else None
+            if _pa_mishnah_proved(side, cited) and (other is None or cited.contains(other)):
+                return cited, True
+            chosen.append(other)
+        found.append(chosen[0] or chosen[1])
+    printed = editions[0][1]
+    for at, chosen in enumerate(found):
+        if chosen is None:
+            continue
+        if at and printed is not None and (_qe_holds_run(quotes[0], printed) or _qe_holds_before(quotes[1], printed)):
+            return printed, True  # the same halakhah in the Vilna edition, in other words
+        return chosen, True
+    for whole, cited in editions:
+        if _pa_tosefta_confirmed(around, cited, whole):
+            return cited, True
+    return editions[0][0], False
+
+
+# "בתוספתא (פ"ח הי"ב)", "[שם ה"ד]", "(פ"ו ה"ו)" name no tractate: the one Sefaria gives comes from
+# the citation before. In "קובץ שיטות קמאי על בבא מציעא" that was Shabbat, and the words quoted are
+# Bava Metzia's 8:12. Of 166 such citations whose words were found, 80 were in another tractate.
+_PA_TOSEFTA_WORD = r"[ושדכבלמה]{0,4}(?:תוספתא|תוספת'|תוספ'|תוס')"
+_PA_TOSEFTA_WORD_RE = re.compile(rf"(?<![א-ת]){_PA_TOSEFTA_WORD}(?![א-ת])")
+_PA_TOSEFTA_IBID_RE = re.compile(r"(?<![א-ת])[ושדכבלמה]{0,2}שם(?![א-ת])")
+_PA_TOSEFTA_NAMELESS_RE = re.compile(
+    rf"(?:{_PA_TOSEFTA_WORD}|[ושדכבלמה]{{0,2}}(?:שם|פרק|פ'|הלכה|הל'|ה'|ריש|סוף|לעיל)"
+    r"|[ושדכבלמה]{0,2}[רס]?פ\"[א-ת]{1,2}|[ושדכבלמה]{0,2}(?:הל?|פ)\"?[א-ת]{0,2}\"[א-ת])")
+_PA_TOSEFTA_OF_RE = re.compile(r"[ )\],.]*(?:ד(?:מסכת[ ]+|מס'[ ]*)?|מסכת[ ]+)" + _PA_MISHNAH_NAME)
+# "ואמרינן במסכת שקלים [תוספתא פ"ב ה"ד]", "והא דתניא בטבול יום [תוספתא", "בתוספתא דבבא
+# מציעא. [פ"ב ה"ט]"; not "ומכת בכורים (תוספתא פ"ב, ה"א)", nor "ומנחת בכורים (תוספתא פ"א ה"ו)".
+_PA_TOSEFTA_LED_RE = re.compile(
+    rf"(?<![א-ת\"'])(?:(?P<work>{_PA_TOSEFTA_WORD})[ ]+|(?:[ושדכבלמה]{{0,4}}(?:תניא|תנינן|תנן|תני|איתא)[ ]+(?:נמי[ ]+)?)"
+    rf"|[ושדכבלמה]{{0,4}}(?:מסכת[ ]+|מס'[ ]*))[ושדכבלמה]{{0,4}}{_PA_MISHNAH_NAME}[ .,:]*[\[(][ ]*$")
+_PA_TOSEFTA_HILKHOT_RE = re.compile(r"[ )\],.]*[ושדכבלמ]{0,3}(?:הלכות|הל'|ה')[ ]")
+# "קובץ שיטות קמאי על חולין"; "יכין נגעים" and "... הלכות מקואות" only agree with a tractate.
+_PA_TOSEFTA_BOOK_RE = re.compile(
+    r"(?:^| )(?P<on>על (?:משנה |תלמוד ירושלמי |ירושלמי |מסכת )?)?" + _PA_MISHNAH_NAME + "$")
+_PA_TOSEFTA_NAMED_RE = re.compile(r"(?<![א-ת\"'])[ושדכבלמה]{0,4}" + _PA_MISHNAH_NAME)
+_PA_TOSEFTA_NEAR = 250
+
+
+def _pa_tosefta_plain(title):
+    """"Tosefta Ta'anit" as Lieberman's "Tosefta Taanit (Lieberman)" spells it; Sefaria reads both."""
+    return (title or '').replace("'", '')
+
+
+def _pa_tosefta_title(name):
+    tractate = _PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name)]
+    return _pa_tosefta_plain(f"Tosefta {'Oktsin' if tractate == 'Oktzin' else tractate}")
+
+
+def _pa_tosefta_nameless(anchor):
+    """Whether a citation prints nothing but the work, "שם" and numbers."""
+    if _PA_TOSEFTA_NAMED_RE.search(anchor):  # "בתוספתא דע"ז פ"ז"
+        return False
+    words = re.findall(r"[א-ת\"']*[א-ת][א-ת\"']*", anchor)
+    return bool(words) and all(_PA_TOSEFTA_NAMELESS_RE.fullmatch(word) or _pa_mishnah_number(word) for word in words)
+
+
+def tosefta_edition_ref(ref, content, start, end, ref_factory, *, stop=None, source_title='', shown=None):
+    """What to show for a citation that Sefaria resolved to the Tosefta: a Ref, None to keep
+    its own, or False for no link.
+
+    Display only: the "שם" history keeps Sefaria's reading. ``shown`` holds, for the citations
+    before it on the line, what each address was shown as: "(שם)" repeats a halakhah that a
+    quotation proved, and "תוספתא שם כה" after "(ליברמן) ח כג" goes on in his edition.
+    """
+    title = _PA_TOSEFTA_TITLE_RE.fullmatch(_pa_tosefta_plain(getattr(getattr(ref, 'index', None), 'title', None)))
+    if (title is None or ref_factory is None or _top_category(ref.index) != 'Tosefta'
+            or len(ref.sections) not in (1, 2) or ref.sections[0] != ref.toSections[0]):
+        return None
+    shown = {} if shown is None else shown
+    vilna, key = title['vilna'], ref.normal()
+    anchor = _pa_view(content[start:end])[0]
+    before, after = _pa_view(content[max(0, start - _PA_TOSEFTA_NEAR):start])[0], _pa_view(content[end:end + 80])[0]
+    ibid = _PA_TOSEFTA_IBID_RE.search(anchor) is not None
+    if title['lieberman']:
+        if (_PA_TOSEFTA_LIEBERMAN_RE.search(anchor) or _PA_TOSEFTA_LIEBERMAN_BEFORE_RE.search(before)
+                or _PA_TOSEFTA_LIEBERMAN_AFTER_RE.match(after) or source_title in _PA_TOSEFTA_LIEBERMAN_BOOKS
+                or ibid and shown.get('lieberman') == vilna):
+            shown['lieberman'] = vilna
+            return None
+        shown.pop('lieberman', None)
+    # The tractates it may be of, and the one it is of when no quotation decides.
+    titles, default = [vilna], vilna
+    if _pa_tosefta_nameless(anchor):
+        of = _PA_TOSEFTA_OF_RE.match(after)
+        if of is None:
+            of = _PA_TOSEFTA_LED_RE.search(before)
+            if of is not None and not of['work'] and not _PA_TOSEFTA_WORD_RE.search(anchor):
+                of = None  # "ירושלמי חלה [פ"א ה"ח]"
+        if of is not None:  # "ובתוספתא פ"ז דעירובין", cut before the tractate
+            titles = [default] = [_pa_tosefta_title(of['name'])]
+        else:
+            if ibid and vilna in shown:
+                default = shown[vilna]  # "[פ"ב ה"ב] ... [שם ה"ד]": where the first one was found, or None
+            book = _PA_TOSEFTA_BOOK_RE.search(_plain_quotes(source_title))
+            own = book and _pa_tosefta_title(book['name'])
+            near = [_pa_tosefta_title(name['name']) for name in _PA_TOSEFTA_NAMED_RE.finditer(before)]
+            titles += [found for found in (default, own, *near[-1:]) if found and found != vilna]
+            commented = book is not None and book['on'] is not None
+            itself = own and vilna.startswith(own)  # "Kelim" is three in the Tosefta
+            if itself and default == vilna and not ibid:
+                pass
+            elif not _PA_TOSEFTA_WORD_RE.search(anchor) and not ibid or _PA_TOSEFTA_HILKHOT_RE.match(after):
+                default = None  # "בפ"ג ה"ו מה' מעילה"
+            elif default == vilna and ibid:
+                # "מקואות פ"ט מ"ה ... בתוספתא (שם פ"ו ה"א)" after Bava Kamma, and in a commentary
+                # an "שם" with no tractate near it.
+                if (not vilna.startswith(near[-1]) if near else commented and not itself and vilna not in shown):
+                    default = None
+            elif default == vilna and (commented or vilna not in near):
+                default = None
+    else:
+        shown[vilna] = vilna
+        if len(ref.sections) == 1:
+            return None
+    quotes = _pa_mishnah_quotes_at(content, start, end, stop)
+    around = _pa_tosefta_around(content, start, end)
+    unit = ref.sections[1:] + ref.toSections[1:]
+    unproved = None
+    for at in dict.fromkeys(titles):
+        cited, proved = _pa_tosefta_cited(at, ref.sections[0], *(unit or (None, None)), quotes, around, ref_factory)
+        if proved:
+            shown[key], shown[vilna] = cited, at
+            return cited
+        if at == default:
+            unproved = cited
+        elif cited is not None and unproved is None and _pa_tosefta_confirmed(around, cited, cited):
+            unproved, default = cited, at  # the words are in this chapter, but not where they are printed
+    shown[vilna] = default
+    before_it = shown.get(key)
+    if before_it is not None and _pa_tosefta_plain(before_it.index.title).replace(' (Lieberman)', '') in titles:
+        return before_it
+    return unproved or False
 # == end PA family: mishnah, yerushalmi, tosefta ==
 
 # == PA family: midrash, zohar ==
