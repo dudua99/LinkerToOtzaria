@@ -16339,7 +16339,7 @@ def _pa_mishnah_governor(bracket):
         if work not in ('baraita', 'gemara') and (
                 i and words[i - 1] in _PA_MISHNAH_BOOK_LEADS
                 or i + 1 < len(words) and words[i + 1] in _PA_MISHNAH_BOOK_TAILS
-                or i and re.match("ו?(?:ל|במשנ)", word) and (
+                or i and re.match("ו?(?:ל|במשנ|במתנ)", word) and (
                     not _PA_MISHNAH_SEE_RE.fullmatch(words[i - 1])
                     and _paren_daf_owned_word(words[i - 1])  # "בש"ק לירושלמי", "רש"ש במשניות"
                     or words[i - 1] in ('ליקוטים', 'בליקוטים', 'גדול', 'סדר'))  # "אור גדול במשניות"
