@@ -16215,6 +16215,7 @@ _PA_MISHNAH_WORKS = (
 # "פירוש המשנה", "כסף משנה", "על הירושלמי": a book on the work, not the work.
 _PA_MISHNAH_BOOK_LEADS = _MISHNAH_BOOK_LEADS | frozenset({'על', 'פירוש', 'בפירוש', "פי'", "בפי'",
                                                          'פני', 'נועם', 'שערי', 'גליון', 'חידושי'})
+_PA_MISHNAH_BOOK_LEAD_RE = re.compile(r"ו?[שדכ]?[בלמה]?(?:נועם|שערי|פני|גליון|גליוני|חידושי|חי'|ביאורי|הגהות)")
 _PA_MISHNAH_BOOK_TAILS = frozenset({'אחרונה', 'ראשונה', 'ברורה', 'למלך', 'תורה', 'הלכה', 'שכיר', 'כסף', 'לחם'})
 # Commentaries on these works that are named by plain words.
 _PA_MISHNAH_COMMENTARY_RE = re.compile(
@@ -16340,7 +16341,7 @@ def _pa_mishnah_governor(bracket):
         if work is None:
             continue
         if work not in ('baraita', 'gemara') and (
-                i and words[i - 1] in _PA_MISHNAH_BOOK_LEADS
+                i and (words[i - 1] in _PA_MISHNAH_BOOK_LEADS or _PA_MISHNAH_BOOK_LEAD_RE.fullmatch(words[i - 1]))
                 or i + 1 < len(words) and words[i + 1] in _PA_MISHNAH_BOOK_TAILS
                 or i and re.match("ו?(?:ל|במשנ|במתנ)", word) and (
                     not _PA_MISHNAH_SEE_RE.fullmatch(words[i - 1])
