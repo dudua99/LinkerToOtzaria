@@ -16552,6 +16552,7 @@ def _pa_mishnah(bracket, pos, prev):
 _PA_MISHNAH_NAMED_RE = re.compile(
     r"(?<![א-ת\"'])(?P<lead>(?:(?:ו?[שדכ]?[בדלמה]?(?:מסכת|מס'|סוף|ריש|שלהי|שילהי)|ו?[שדכ]?ב?מ')[ ]+)*)"
     r"(?P<prefix>ו?[שדכ]?[בדלמ]?)" + _PA_MISHNAH_NAME + r"[ ]*$")
+_PA_MISHNAH_EDITOR_RE = re.compile(r"[ ]*(?P<open>\[)[ ]*")
 
 
 def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None,
@@ -16560,26 +16561,44 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
     "בירושלמי דביצה (פ"ב הל' ד')", "בתוספתא דב"ק (פ"ט ה"ה)". A name with an article is
     no tractate: "משנת השבת (פרק ו)" is a book.
 
-    The chapter must be printed as one ("פ"א", "פרק א"). The arguments are
+    The chapter must be printed as one ("פ"א", "פרק א"). In "במ' ערלה (פ"א) [פ"ב מ"י]" the
+    editor's square brackets replace the chapter before them. The arguments are
     printed_address_citations'; the work is chosen by the same rules.
     """
     if ref_factory is None or not _PA_PREFILTER_RE.search(content):
         return []
     text, at = _pa_view(content)
     result = []
-    for open_at, close_at in _pa_brackets(text):
-        base = max(0, open_at - 60)
-        name = _PA_MISHNAH_NAMED_RE.search(text[base:open_at])
-        if name is None or name.start() == 0 and base:
-            continue
+
+    def printed_address(open_at, close_at):
+        """(start, address) of the bracket's one address, or None."""
         pos = open_at + 1
         while pos < close_at and text[pos] == ' ':
             pos += 1
         address = max((found for found in _pa_mishnah_address(text, pos, close_at, plain=False)
                        if found[6] is None and _PA_TAIL_RE.match(text, found[0], close_at).end() == close_at),
                       key=lambda found: found[0], default=None)
-        if address is None:
+        return address and (pos, address)
+
+    brackets = dict(_pa_brackets(text))
+    for open_at, close_at in brackets.items():
+        base = max(0, open_at - 60)
+        name = _PA_MISHNAH_NAMED_RE.search(text[base:open_at])
+        if name is None or name.start() == 0 and base:
             continue
+        printed = printed_address(open_at, close_at)
+        if printed is None:
+            continue
+        editor = _PA_MISHNAH_EDITOR_RE.match(text, close_at + 1) if text[open_at] == '(' else None
+        if editor is not None:
+            heads = list(_pa_mishnah_address(text, editor.end(), len(text), plain=False))
+            if heads and heads[0][1] != printed[1][1] and not any(found[6] for found in heads):
+                opened = editor.start('open')
+                printed = printed_address(opened, brackets[opened]) if opened in brackets else None
+                if printed is None:
+                    continue
+                close_at = brackets[opened]
+        pos, address = printed
         start = base + name.start()
         raw_start, raw_end = at[start], at[close_at] + 1
         if (any(left < raw_end and raw_start < right for left, right in taken)
