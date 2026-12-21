@@ -172,6 +172,13 @@ class PrintedTanakhAddressTest(unittest.TestCase):
             ('(משפטים טו)', []),  # the portion, not "from שפטים"
             ('(שופטים יז, ח)', []),  # or Deuteronomy 17:8, in the portion
             ('(מ"ב ט)', []),  # Mishnah Berurah
+            ('שנאמר בבבלי (מ"ב ט) משוגע', []),  # a page of the tractate being discussed
+            ('שנאמר בפרק הזהב (מ"ב ט) משוגע', []),
+            ('(דה"א א, יא, ב)', []),  # the part again: I Chronicles 11:2
+            ('(מלכים א ז נ ושם ח יב)', [('מלכים א ז נ', 'I Kings 7:50'), ('ושם ח יב', 'I Kings 8:12')]),
+            ('(מלכים א ז נ ושם ב ט)', [('מלכים א ז נ', 'I Kings 7:50')]),  # or II Kings 9
+            ('והיה כבר בארנו (ישעיה סימן יז) קמה וזרעו', []),  # a section of the commentary
+            ('(תהלים צב, א; ע"ז יט)', []),  # tractate Avodah Zarah
             ('(מלכים ח, יב)', []),  # which part?
         ))
         self.check(self.printed, (
@@ -192,9 +199,21 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         self.assertEqual(self.printed('כדכתיב (ישעיה יז, ז) והיה כאסף קציר קמה וזרעו שבלים יקצור'), [])
         self.assertEqual(self.printed('כדכתיב (ישעיה יז, ה) והיה כאסף קציר קמה וזרעו שבלים יקצור'),
                          [('ישעיה יז, ה', 'Isaiah 17:5')])
+        # The colon after the bracket opens its quotation.
+        self.assertEqual(self.printed('וקשר ונשאר בו עוללות. (ישעיה יז, ה ז): והיה כאסף קציר קמה'),
+                         [('ישעיה יז, ה', 'Isaiah 17:5'), ('ז', 'Isaiah 17:7')])
+        # A list of verses, and a range: the quotation is of none of their chapters.
+        quotation = 'והיה כאסף קציר קמה וזרעו שבלים יקצור'
+        for printed in ('ויקרא כו, כג כה', 'ויקרא כו, כג-כח'):
+            self.assertEqual(self.printed(f'{quotation} ({printed})'), [])
+        self.assertEqual(self.printed(f'{quotation} (ישעיה יז, ה ו)'),
+                         [('ישעיה יז, ה', 'Isaiah 17:5'), ('ו', 'Isaiah 17:6')])
+        self.assertEqual(self.printed(f'{quotation} (ישעיה י, ו; יז, ה)'),
+                         [('ישעיה י, ו', 'Isaiah 10:6'), ('יז, ה', 'Isaiah 17:5')])
 
     def test_another_work_owns_the_address(self):
-        for lead in ('ועיין במדרש', 'וכדפירש"י בחומש', 'וראה בספר רינת יצחק'):
+        for lead in ('ועיין במדרש', 'וכדפירש"י בחומש', 'וראה בספר רינת יצחק', 'וכן כתב רבינו בחיי',
+                     'ראיתי <b>בבעל הטורים</b>', 'במדרש שוחר טוב'):
             with self.subTest(lead):
                 self.assertEqual(self.printed(f'{lead} (ישעיה יז, ה).'), [])
         # The verse itself is quoted, or its book is named.
