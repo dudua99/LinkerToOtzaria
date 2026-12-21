@@ -39,6 +39,8 @@ class _Ref:
 class _Case(unittest.TestCase):
     source = 'פרי צדיק'
     proven = touched = ()
+    uneven = {}  # the chapters the editions cut apart have their own test
+    scores = {}  # content words of the quotation that stand there, when not 5
 
     def setUp(self):
         self.addCleanup(mock.patch.stopall)
@@ -48,8 +50,10 @@ class _Case(unittest.TestCase):
                                                'Shoftim': ('Yalkut Shimoni on Torah', 907, 923),
                                                'Judges': ('Yalkut Shimoni on Nach', 37, 76),
                                                'Psalms': ('Yalkut Shimoni on Nach', 613, 889)}),
-                ('_pa_mz_touches', lambda _bracket, ref, _others: ref.normal() in self.touched),
-                ('_pa_mz_quotes', lambda _bracket, ref: ref.normal() in self.proven),
+                ('_PA_RABBAH_UNEVEN', self.uneven), ('_pa_mz_touches', lambda _bracket, ref, _others: ref.normal() in self.touched),
+                ('_pa_mz_sides', lambda _bracket: [()] if self.proven else []),
+                ('_pa_mz_score', lambda _bracket, ref, proof=True: (
+                    self.scores.get(ref.normal(), 5) if ref.normal() in self.proven else 0)),
                 ('_pa_mz_quoted', lambda _bracket, refs: next(
                     (ref for ref in refs if ref is not None and ref.normal() in self.proven), None))):
             mock.patch.object(lb, name, value).start()
@@ -110,13 +114,29 @@ class MidrashTest(_Case):
         self.check((('(ב"ר וישב פ"ד ה)', 'Bereshit Rabbah 84:5'), ('(ב"ר בראשית פ"ד ה)',)))
 
     def test_the_quotation_moves_a_section_by_the_edition(self):
-        chosen = _Ref('Shemot Rabbah 3:10')
-        tokens = [('א', True)] * 9
-        with mock.patch.object(lb, 'quote_after_citation', lambda *_: tokens), \
-                mock.patch.object(lb, '_qe_holds_run', lambda _tokens, _ref: False), \
-                mock.patch.object(lb, 'quote_chooses', lambda _tokens, _base, refs: next(
-                    ((None, ref) for ref in refs if ref.normal() == chosen.normal()), None)):
-            self.check((('(שמו"ר ג, ט)', 'Shemot Rabbah 3:10'), ('(שמו"ר ג, ה)', 'Shemot Rabbah 3:5')))
+        self.proven = ('Shemot Rabbah 7:4',)
+        self.check((('(שמו"ר ז, ב)', 'Shemot Rabbah 7:4'), ('(שמו"ר ז, ד)', 'Shemot Rabbah 7:4'),
+                    ('(שמו"ר ז, ב; ז, ג)', 'Shemot Rabbah 7:2', 'Shemot Rabbah 7:3')))
+        self.scores = {'Shemot Rabbah 7:4': 4}  # perhaps the verse that both sections open with
+        self.check((('(שמו"ר ז, ב)', 'Shemot Rabbah 7'),))
+        self.proven, self.scores = ('Shemot Rabbah 7:4', 'Shemot Rabbah 7:2'), {'Shemot Rabbah 7:4': 6}
+        self.check((('(שמו"ר ז, ב)', 'Shemot Rabbah 7:2'), ('(שמו"ר ז, ג)', 'Shemot Rabbah 7')))
+        self.scores = {'Shemot Rabbah 7:4': 8}
+        self.check((('(שמו"ר ז, ב)', 'Shemot Rabbah 7:4'),))
+
+    def test_the_quotation_moves_a_chapter(self):
+        self.proven = ('Vayikra Rabbah 16',)
+        self.check((('(ויק"ר פט"ו)', 'Vayikra Rabbah 15'),))
+        self.scores = {'Vayikra Rabbah 16': 6}
+        self.check((('(ויק"ר פט"ו)', 'Vayikra Rabbah 16'), ('(ויק"ר פי"א)', 'Vayikra Rabbah 11'),
+                    ('(ויק"ר פט"ו ופט"ז)', 'Vayikra Rabbah 15', 'Vayikra Rabbah 16')))
+
+    def test_a_chapter_the_editions_cut_apart(self):
+        with mock.patch.object(lb, '_PA_RABBAH_UNEVEN', {'Bereshit Rabbah': {63}}):
+            self.check((('(ב"ר ס"ג, א)', 'Bereshit Rabbah 63'), ('(ב"ר י"ב, א)', 'Bereshit Rabbah 12:1'),
+                        ('(ב"ר ס"ג, א-ב)', 'Bereshit Rabbah 63')))
+            self.proven = ('Bereshit Rabbah 63:1',)
+            self.check((('(ב"ר ס"ג, א)', 'Bereshit Rabbah 63:1'),))
 
     def test_the_verse_of_a_scroll_must_be_proven(self):
         self.check((('(קה"ר ד, ט)', 'Kohelet Rabbah 4'), ('(איכ"ר א, ב)', 'Eikhah Rabbah 1')))
@@ -145,7 +165,7 @@ class MidrashTest(_Case):
 
     def test_a_tanna_debei_eliyahu_chapter_must_be_proven(self):
         self.proven = ('Tanna DeBei Eliyahu Rabbah 9',)
-        self.check((('(תדב"א רבה פ"ט)', 'Tanna DeBei Eliyahu Rabbah 9'), ('(תדב"א רבה פ"ח)',), ('(תדב"א פ"ט)',)))
+        self.check((('(תדב"א רבה פ"ט)', 'Tanna DeBei Eliyahu Rabbah 9'), ('(תדב"א רבה פ"ח)',), ('(תדב"א רבה פ"ה)',), ('(תדב"א פ"ט)',)))
 
     def test_a_sifra_address_must_be_proven(self):
         self.proven = ('Sifra, Tzav, Section 1:8', 'Sifra, Emor, Chapter 9')

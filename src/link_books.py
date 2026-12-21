@@ -16028,7 +16028,7 @@ _PA_TAIL_RE = re.compile(r"[ .,;:]*(?:(?:וש\"נ|ו?ע\"ש|ו?עיי\"ש|ו?ע�
 class _PrintedBracket:
     """One bracket and its surroundings, as the families see it."""
     __slots__ = ('text', 'open', 'close', 'content', 'raw_open', 'raw_close', 'ref_factory', 'linker',
-                 'source_title', 'source_ref', '_words', '_boundary')
+                 'source_title', 'source_ref', 'shared', '_words', '_boundary')
 
     def __init__(self, text, open_at, close_at, content, raw_open, raw_close, ref_factory, linker,
                  source_title, source_ref):
@@ -16036,6 +16036,7 @@ class _PrintedBracket:
         self.content, self.raw_open, self.raw_close = content, raw_open, raw_close
         self.ref_factory, self.linker = ref_factory, linker
         self.source_title, self.source_ref = source_title or '', source_ref
+        self.shared = False  # whether it holds more than one address
         self._words = None
 
     @property
@@ -16211,17 +16212,53 @@ def _pa_mz_resolve(bracket, base):
     return _pa_owned_ref(bracket, owner, base) if owner and base is not None else base
 
 
+def _pa_mz_sides(bracket):
+    """The words after and before the bracket, each when it is long enough to prove a place."""
+    return [tokens for tokens in (quote_after_citation(bracket.content, bracket.raw_close + 1),
+                                  quote_before_citation(bracket.content, bracket.raw_open))
+            if sum(1 for token in tokens or () if token is not None and token[1]) >= _QE_PROOF]
+
+
+def _pa_mz_score(bracket, ref, proof=True):
+    """Content words of the longest run beside the bracket that proves ``ref``; 0 when none does.
+
+    A run may stand anywhere in the clause: "ואיתא במדרש רבי פלוני פתח" leads into it,
+    and before the bracket the quotation is what ends at it.
+    """
+    matches = [quote_evidence(tokens, ref, anchored="free") for tokens in _pa_mz_sides(bracket)] if ref else ()
+    return max((match.score for match in matches if match.proves or not proof), default=0)
+
+
+def _pa_mz_quotes(bracket, ref):
+    return _pa_mz_score(bracket, ref) > 0
+
+
 def _pa_mz_quoted(bracket, refs):
     """The one of ``refs`` that holds the words quoted beside the bracket while no other does, or None."""
     refs = [ref for ref in refs if ref is not None]
-    for tokens in (quote_after_citation(bracket.content, bracket.raw_close + 1),
-                   quote_before_citation(bracket.content, bracket.raw_open)):
-        if sum(1 for token in tokens if token is not None and token[1]) < _QE_PROOF:
-            continue
-        proven = [ref for ref in refs if quote_evidence(tokens, ref).proves]
+    for tokens in _pa_mz_sides(bracket):
+        proven = [ref for ref in refs if quote_evidence(tokens, ref, anchored="free").proves]
         if len(proven) == 1 and not any(_qe_holds_run(tokens, ref) for ref in refs if ref is not proven[0]):
             return proven[0]
     return None
+
+
+def _pa_mz_chosen(bracket, base, others, move, doubt=None):
+    """(ref, whether the quotation proves it): ``base`` or the one of ``others`` it clearly stands in.
+
+    A run of ``move`` words, three more than in ``base``, moves the address. One of ``doubt``
+    words gives None: a verse that two sections open with proves neither of them.
+    """
+    own = _pa_mz_score(bracket, base, proof=False)
+    if bracket.shared:  # "(שמו"ר פ' מו ופ' מז)": the words may be of the other address
+        others = ()
+    scored = sorted(((_pa_mz_score(bracket, ref), -i) for i, ref in enumerate(others)), reverse=True)
+    best = scored[0][0] if scored else 0
+    if best >= max(move, own + 3) and (len(scored) == 1 or best - scored[1][0] >= 2):
+        return others[-scored[0][1]], True
+    if doubt and best >= max(doubt, own + 2):
+        return None, False
+    return base, _pa_mz_score(bracket, base) > 0
 
 
 def _pa_mz_touches(bracket, ref, others):
@@ -16267,6 +16304,16 @@ _PA_RABBAH_SECTION_RE = re.compile(
 # unless the quotation proves the rest.
 _PA_RABBAH_CHAPTER_ONLY = frozenset({'Kohelet Rabbah', 'Shir HaShirim Rabbah', 'Eikhah Rabbah', 'Ruth Rabbah',
                                      'Devarim Rabbah', 'Bamidbar Rabbah'})
+# Chapters that the editions cut into other sections ("ב"ר ס"ב, ג" is 62:2 here): of the
+# citations beside a quotation, more than one in sixteen stands in another section of the
+# chapter. Of the other chapters' citations one in sixty does, by a slip of the writer.
+_PA_RABBAH_UNEVEN = {
+    'Bereshit Rabbah': frozenset((4, 11, 12, 15, 17, 33, 42, 43, 44, 46, 55, 57, 62, 63, 65, 66, 68, 69, 71, 78, 80,
+                                  81, 84, 87, 89, 92, 95, 97, 98, 100)),
+    'Shemot Rabbah': frozenset((1, 3, 5, 12, 16, 20, 25, 27, 30, 31, 32, 37, 48)),
+    'Vayikra Rabbah': frozenset((7, 10, 12, 17, 19, 21)),
+    'Esther Rabbah': frozenset((3,))}
+_PA_RABBAH_LONGEST = 40  # sections in a chapter
 # The section each portion of a Torah book opens with, and the book's last: "(מ"ר וישב
 # פרשה ז)" counts within the portion, and is not section 7 of Bereshit Rabbah.
 _PA_RABBAH_PORTION_STARTS = {
@@ -16365,40 +16412,35 @@ def _pa_rabbah_ref(bracket, title, chapters, section, to, verse=False):
     if len(refs) > 1:
         return _pa_mz_resolve(bracket, _pa_mz_quoted(bracket, refs))
     base = refs[0] if refs else None
-    if base is not None and section is not None and not verse:
+    if base is None:
+        if title in ('Kohelet Rabbah', 'Shir HaShirim Rabbah') and section is not None:
+            base = bracket.ref(f'{title} {chapters[0]}')  # a running section beyond the chapter's verses
+    elif not verse and _pa_mz_sides(bracket):
+        chapter = next(number for number in chapters if re.match(rf'{title} {number}(?::|$)', base.normal()))
+        near = [f'{title} {number}{tail}' for number in (chapter - 1, chapter + 1) if number > 0]
+        if section is None:
+            base = _pa_mz_chosen(bracket, base, _pa_mz_refs(bracket, near), move=6)[0]
+        else:
+            sections = [f'{title} {chapter}:{number}' for number in range(1, _PA_RABBAH_LONGEST + 1)
+                        if not section <= number <= (to or section)]
+            base, proven = _pa_mz_chosen(bracket, base, _pa_mz_refs(bracket, sections + ([] if to else near)),
+                                         move=5, doubt=3)
+            if base is None or not (proven or _pa_rabbah_even(title, chapter)):
+                base = bracket.ref(f'{title} {chapter}')
+    elif section is not None and not verse:
         chapter = next(number for number in chapters if base.normal().startswith(f'{title} {number}:'))
-        if not to:
-            base = _pa_mz_shifted(bracket, base, [f'{title} {near}:{number}' for near, number in (
-                (chapter, section - 2), (chapter, section - 1), (chapter, section + 1), (chapter, section + 2),
-                (chapter - 1, section), (chapter + 1, section)) if near > 0 and number > 0])
-        if title in _PA_RABBAH_CHAPTER_ONLY and not _pa_mz_quotes(bracket, base):
+        if not _pa_rabbah_even(title, chapter):
             base = bracket.ref(f'{title} {chapter}')
-    elif base is None and title in ('Kohelet Rabbah', 'Shir HaShirim Rabbah') and section is not None:
-        base = bracket.ref(f'{title} {chapters[0]}')  # a running section beyond the chapter's verses
     return _pa_mz_resolve(bracket, base)
 
 
-def _pa_mz_shifted(bracket, base, names):
-    """``base``, or the one near section of ``names`` that holds the quotation while ``base`` does not.
-
-    Editions divide a chapter of midrash a section earlier or later here and there.
-    """
-    if base is None:
-        return None
-    for tokens in (quote_after_citation(bracket.content, bracket.raw_close + 1),
-                   quote_before_citation(bracket.content, bracket.raw_open)):
-        if sum(1 for token in tokens or () if token is not None and token[1]) < _QE_PROOF or _qe_holds_run(tokens, base):
-            continue
-        chosen = quote_chooses(tokens, base, [ref for ref in map(bracket.ref, names) if ref is not None])
-        if chosen is not None:
-            return chosen[1]
-    return base
+def _pa_mz_refs(bracket, names):
+    return [ref for ref in map(bracket.ref, names) if ref is not None]
 
 
-def _pa_mz_quotes(bracket, ref):
-    return any(quote_evidence(tokens, ref).proves for tokens in (
-        quote_after_citation(bracket.content, bracket.raw_close + 1),
-        quote_before_citation(bracket.content, bracket.raw_open)))
+def _pa_rabbah_even(title, chapter):
+    """Whether the sections of that chapter are numbered here as in the editions the writers cite."""
+    return title not in _PA_RABBAH_CHAPTER_ONLY and chapter not in _PA_RABBAH_UNEVEN.get(title, ())
 
 
 # -- The other midrashim: a chapter, or a siman within a portion --
@@ -16516,13 +16558,17 @@ def _pa_midrash_ref(bracket, title, number, last, found):
     base = bracket.ref(f'{title} {number}')
     if re.search('פ"[א-ט]$', found[0]) and number + 80 <= last:  # "שוח"ט פ"א": psalm 1 or 81
         return _pa_mz_quoted(bracket, (base, bracket.ref(f'{title} {number + 80}')))
-    base = _pa_mz_shifted(bracket, base, [f'{title} {near}' for near in (number - 2, number - 1, number + 1, number + 2)
-                                          if 0 < near <= last])
+    # Editions divide some of these works a chapter or two earlier or later.
+    proven = False
+    if base is not None:
+        near = (number - 2, number - 1, number + 1, number + 2)
+        base, proven = _pa_mz_chosen(
+            bracket, base, _pa_mz_refs(bracket, [f'{title} {n}' for n in near if 0 < n <= last]), move=6)
     # Tanna deBei Eliyahu is cut into other chapters in each edition: "פכ"ג" is chapter 25 here.
     unproven = title == 'Tanna DeBei Eliyahu Rabbah' or (
         number <= _PA_SIFREI_TORAH_CHAPTERS.get(title, 0)
         and not (found['mark'] or '').endswith(('סקא', "פיס'", "פסי'", "פס'")))
-    return None if unproven and base is not None and not _pa_mz_quotes(bracket, base) else base
+    return None if unproven and not proven else base
 
 
 def _pa_tanchuma_ref(bracket, portion, number, buber):
@@ -16821,6 +16867,8 @@ def _pa_items(bracket, families=None, prev=None):
 def _pa_bracket_links(bracket, items, at, taken, rejected):
     """The links of a parsed bracket: one agreed target each, on no span that is taken or was refused."""
     text, content, result = bracket.text, bracket.content, []
+    items = list(items or ())
+    bracket.shared = len(items) > 1
     for start, end, resolves in items:
         raw_start, raw_end = at[start], at[end - 1] + 1
         if text[end - 1] == '"' and content[raw_end - 1:raw_end + 1] in ("''", '׳׳', '’’', '‘‘'):
