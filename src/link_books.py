@@ -12224,10 +12224,10 @@ def _paren_daf_unknown_acronym(word) -> bool:
     """An acronym _paren_daf_owned_word rejects only for being unknown ("ובדמ"י").
 
     It may still be ordinary discourse, so a quotation's proof can accept the address.
-    With the article it names a writer or a book ("הפ"י", "וכהט"א"): never.
+    With the article, or after "see in", it names a writer or a book ("הפ"י", "עברא"ש"): never.
     """
     return bool(re.search(r'[א-ת]["״][א-ת]', word)) and not (
-        re.match(r'ו?[דכשבלמ]{0,2}ה[א-ת]+["״]|ו?[א-ת]?מהר|ו?[א-ת]?מוהר', word) or _fused_daf_owner(word) or is_self_writing(word)
+        re.match(r'ו?[דכשבלמ]{0,2}ה[א-ת]+["״]|ו?[א-ת]?מהר|ו?[א-ת]?מוהר|ו?עי?ב(?!ש["״]ס|ו["״]?ז|ז["״]ל)[א-ת]*["״]', word) or _fused_daf_owner(word) or is_self_writing(word)
         or _PHRASE_WRITER_RE.match(word) or _PAREN_DAF_BOOK_WORD_RE.fullmatch(word)
         or _PAREN_DAF_WRITING_RE.fullmatch(word) or _PAREN_DAF_WORK_WORD_RE.fullmatch(word))
 
