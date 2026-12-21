@@ -16161,7 +16161,7 @@ _PA_BAVLI_BOOK_RE = re.compile(
     r"פרי (?:מגדים|חדש)|פני (?:יהושע|משה)|מנחת חי?נוך|צפנת פענח|אבני (?:נזר|מי?לואים)|קצות החו?שן|חזון איש|"
     r"דברי (?:יחזקאל|מלכיאל)|אמרי משה|זכר יצחק|שב שמעתתא|עמודי (?:אש|אור)|טורי אבן|גליון הש\"ס|שיטה מקובצת|"
     r"נחל יצחק|ים של שלמה|שלמי נדרים|פתחי נדה|דבר שאול|מכתם|מאירי|ראשונים|אחרונים|מפרשים|(?:רב|רבינו) אלפס|"
-    r"(?:רבינו|רבנו|ר'|רב) (?:יונה|חננאל|גרשום|תם|ירוחם|ניסים|ניסים גאון|האי|האי גאון)|(?:הרב )?אבן מי?גא?ש|הלכותיו)$")
+    r"(?:רבינו|רבנו|ר'|רב) (?:יונה|חננאל|גרשום|תם|ירוחם|ניסים|ניסים גאון|האי|האי גאון)|(?:אבן|ר\"י) מי?גא?ש|הלכותיו)$")
 # "ועי' X (שבת ז. ח.)": whatever X is, the reader is sent to it, not to the Gemara.
 _PA_BAVLI_LOOK_RE = re.compile(r"ו?(?:עיין|עי'|ע'|עיי'|ראה|ע\"ע|יעוי'|יעויין|כ\"כ|מש\"כ|כמש\"כ|הביא|הביאו|ציין|תמה)")
 _PA_BAVLI_TALMUDIC_RE = re.compile(
@@ -16315,6 +16315,10 @@ def _pa_bavli_chapter_and_law(bracket, start, end):
     return False
 
 
+# "3. דף על הדף (עירובין דף יג:) - "בקובץ..."": a numbered item is the book it quotes from.
+_PA_BAVLI_ITEM_RE = re.compile(r"(?:^|[ .:])(?:\d{1,3}|[א-ת]{1,2})[.)][ ]+(?P<words>[^.,:;()\[\]]{2,40})$")
+
+
 def _pa_bavli_sent_to_a_book(bracket, ref):
     """Whether the words before the bracket are one more work of a list, or what "ועי'" sends to.
 
@@ -16322,6 +16326,10 @@ def _pa_bavli_sent_to_a_book(bracket, ref):
     ורבי דוד בונפיד (פסחים קז.)": at most three words, none of the Talmud and no chapter of it.
     """
     words = bracket.lead_words
+    if re.match(r"[)\]][ ]*-[ ]", bracket.text[bracket.close:bracket.close + 4]):
+        item = _PA_BAVLI_ITEM_RE.search(bracket.text[max(0, bracket.open - 50):bracket.open].rstrip())
+        if item and not any(_PA_BAVLI_TALMUDIC_RE.fullmatch(word) for word in item['words'].split()):
+            return True
     at = next((i for i in range(len(words) - 1, -1, -1) if _PA_BAVLI_LOOK_RE.fullmatch(words[i])), None)
     enough = 2
     if at is None:
