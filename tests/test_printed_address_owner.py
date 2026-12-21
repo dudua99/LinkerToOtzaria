@@ -178,6 +178,45 @@ class OwnerTest(OwnerCase):
                 lb._pa_owned_ref(bracket, lb._pa_owner(bracket), Ref('Shabbat 7a'))
 
 
+class SharedNamesTest(OwnerCase):
+    """One table of works' names, for the families and for the passes that read the tractate before the bracket."""
+
+    def test_a_work_of_the_table_owns_the_address(self):
+        for lead in ('ועיין בקהילות יעקב', 'כתב הקה"י', 'וכ"כ הכפו"ת', 'ובמל"מ', 'וכתב הכ"מ', 'של"ה', 'ילקוט יוסף', 'וע"ע חזון עובדיה',
+                     'וה<b>מקנה</b>', 'ועיין צאן קדשים', 'והקשה הבית יעקב', 'כתב רב האי', 'וכן בהלכותיו', 'ובמאירי', 'כתבו עתוס\''):
+            with self.subTest(lead=lead):
+                self.assertEqual(self.owner(f'{lead} (|שבת ז.)')[0], 0)
+
+    def test_the_sources_words_are_no_work(self):
+        for lead in ('הזכירה בברכת המזון', 'משום מראית העין', 'מדברי סופרים', 'תנא דבי אליהו', 'משנה היא בסדר טהרות', 'כדאי\' בכ"מ',
+                     'אמרו ז"ל', 'אמרו חכמינו ז"ל', 'ואמרו רז"ל', 'כדתנן', 'וכן במשנה', 'כדאיתא בס"פ המצניע',
+                     # A name that is also a phrase owns only the address right after it.
+                     'כפות תמרים כפת כתיב', 'פני משה כפני חמה', 'מוכרין צאן קדשים שנפל בה מום', 'הפלאה זו איני יודע מה היא'):
+            with self.subTest(lead=lead):
+                self.assertIsNone(self.owner(f'{lead} (|שבת ז.)'))
+        self.assertIsNotNone(self.owner('וכתב הקרן אורה דמותר (|שבת ז.)'))  # no phrase: the clause is his
+
+    def test_the_names_are_spelled_as_they_are_looked_up(self):
+        names, phrases = lb._pa_books()
+        self.assertLessEqual(phrases, names)
+        self.assertFalse(names & lb._PA_NOT_WORKS)
+        for name in names:
+            self.assertEqual(lb._pa_name(name.split()), name)
+        self.assertFalse(names & set(lb._PA_MISHNAH_LOOKUP) | names & set(lb._PA_TANAKH_TITLES))
+
+    def test_a_work_before_a_tractate(self):
+        for clause, address, owned in (
+            ('וכתב הקוב"ש', 'בשבת (דף ז.)', True), ('ועיין בצאן קדשים', 'במנחות (דף ז.)', True),
+            ('ראיתי בחזון נחום בפ"א', 'דטבול יום (מ"א)', True), ('ובסדרי טהרות על', 'מסכת כלים (דף ז.)', True),
+            ('תיבת גמא', '', False), ('', '', False),
+            ('לפי שאינו בתורת גיטין', 'וקדושין (כג:)', False), ('כדאמרינן בסדר עולם', 'ובשבת (דף פ"ז)', False),
+            ('מובא בחשוקי חמד פרק ב\' ומקורו בש"ס', 'נדרים (ט:)', False), ('לר\' יוסי ב"י', 'קידושין (דף י"ט)', False),
+            ('וה"ה', 'בכתובות (דף ז.)', False), ('גבי ברכת המזון', 'בברכות (דף ז.)', False),
+        ):
+            with self.subTest(clause=clause):
+                self.assertEqual(lb._paren_daf_work_named(clause.split(), address), owned)
+
+
 class OwnedRefTest(OwnerCase):
     def test_the_commentary_on_that_very_address(self):
         for text, base, target in (
@@ -253,6 +292,8 @@ class OwnerInTheEngineTest(OwnerCase):
         self.assertEqual(self.links('כדאיתא בגמרא (שבת ז.) דמותר'), ['Shabbat 7a'])
         self.assertEqual(self.links('וכתב ה<b>ריטב"א</b> (שבת ז:) דמותר'), ['Ritva on Shabbat 7b'])
         self.assertEqual(self.links('וכתב החשוקי חמד (שבת ז:) דמותר'), [])
+        self.assertEqual(self.links('ועיין צאן קדשים (שבת ז:) דמותר'), [])
+        self.assertEqual(self.links('דהזכירה בברכת המזון (שבת ז:) היא'), ['Shabbat 7b'])
 
 
 if __name__ == '__main__':

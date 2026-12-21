@@ -414,15 +414,18 @@ class ParenDafTest(unittest.TestCase):
                 self.assertEqual(self.cites(text), expected)
 
     def test_a_series_of_commentaries_owns_the_address(self):
-        text = 'וכמ"ש בפני יהושע במס\' כתובות [טז:] דכל'
+        text = 'וכמ"ש בזרע הארץ במס\' כתובות [טז:] דכל'  # a work only Sefaria's library names
         self.assertEqual(self.cites(text), [('במס\' כתובות [טז:]', 'Ketubot 16b')])
+        index = NS(title='Zera HaAretz on Ketubot', dependence='Commentary', base_text_titles=['Ketubot'], categories=['Talmud'],
+                   collective_title=None, nodes=NS(get_titles=lambda lang: ['זרע הארץ על כתובות', 'בדק הבית על תורת הבית']))
         model = types.ModuleType('sefaria.model')
-        model.library = NS(full_title_list=lambda lang: ['פני יהושע על כתובות', 'שער המלך על משנה תורה', 'כתובות', 'בדק הבית על תורת הבית'])
-        lb._commentary_series_names.cache_clear()
-        self.addCleanup(lb._commentary_series_names.cache_clear)
+        model.library, model.Term = NS(all_index_records=lambda: [index]), None
+        lb._pa_commentaries.cache_clear()
+        self.addCleanup(lb._pa_commentaries.cache_clear)
         with mock.patch.dict(sys.modules, {'sefaria': types.ModuleType('sefaria'), 'sefaria.model': model}):
             for case, expected in (
                 (text, []),
+                ('וכמ"ש בפני יהושע במס\' כתובות [טז:] דכל', []),
                 ('עיין הפני יהושע בכתובות (דף ז.) דכל', []),
                 ('כמ"ש בשער המלך בכתובות (דף ז.) דכל', []),
                 ('כמ"ש בפני יהושע בפרק קמא דכתובות (דף ז.) דכל', []),

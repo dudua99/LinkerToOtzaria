@@ -12151,7 +12151,7 @@ _PAREN_DAF_TITLE_HEADS = {'Yoma': re.compile(r'ו?[בדלמכ]{0,2}סדר'), 'Ch
 # "בחיבורי", "בביאורנו", "בספרו": the writer's (or another's) own book on the tractate.
 _PAREN_DAF_BOOK_WORD_RE = re.compile(
     r'ו?[בלמד]?(?:חיבור|חבור|ביאור|באור|פירוש|פרוש|הגהות|הגהת|חידוש|חדוש|קונטרס|ספר|מאמר|'
-    r'תשובת|תשובות|דרוש|דרושי|שיעור|שיעורי|רשימות|הערות|קובץ|שו"ת|ס\'|ח"[א-ת])(?:י|ינו|נו|יו|ו|ם|ה|ם)?')
+    r'תשובת|תשובות|דרוש|דרושי|שיעור|שיעורי|רשימות|הערות|קובץ|שו"ת|ס\'|קונ\'|ח"[א-ת])(?:י|ינו|נו|יו|ו|ם|ה|ם)?')
 # Rishonim's works on the Rif named by a plain word ("בבעל המאור", "במלחמות", "בהשגות").
 _PAREN_DAF_WORK_WORD_RE = re.compile(
     r'ו?[בדלמכ]?ה?(?:מאור|השגות|השגת|עיטור|אשכול|ראבי"ה|ראב"ן|תום\'|אסיפת|אסיפה)|ו?ב?ה?מלחמות')
@@ -12634,7 +12634,7 @@ def clause_names_a_work(linker, words, tractate=None) -> bool:
         for i in range(len(words) - n + 1):
             window = words[i:i + n]
             for variant in {" ".join([first, *window[1:]]) for first in _phrase_unprefixed(window[0])}:
-                if not variant or len(variant.split()) != n:
+                if not variant or len(variant.split()) != n or variant in _PA_NOT_WORKS:
                     continue
                 titles, _ = trie.get_continuations(variant, allow_partial=False)
                 if not titles or LEAF_TRIE_ENTRY not in titles:
@@ -12651,43 +12651,29 @@ def clause_names_a_work(linker, words, tractate=None) -> bool:
     return False
 
 
-# Commentaries on the tractates that Sefaria does not hold: "נסתפק בכפות תמרים בר"ה (דף ל"ב ע"ב)".
-_PAREN_DAF_SERIES = frozenset((
-    'כפות תמרים', 'תורת חיים', 'קרן אורה', 'ברכת הזבח', 'פנים מאירות', 'בכור שור', 'מגיני שלמה', 'מרומי שדה',
-    'אור חדש', 'מנחת אהרן', 'ראש יוסף', 'מחנה אפרים', 'בית לוי'))
-
-
-@functools.lru_cache(maxsize=1)
-def _commentary_series_names():
-    """The two- and three-word names of the works the library splits by the book explained:
-    "פני יהושע" of "פני יהושע על כתובות", "שער המלך" of "שער המלך על משנה תורה"."""
-    try:
-        from sefaria.model import library
-        titles = library.full_title_list('he')
-    except (ModuleNotFoundError, AttributeError):
-        return _PAREN_DAF_SERIES
-    names = (_NIQQUD_RE.sub('', _plain_quotes(title)).partition(' על ') for title in titles)
-    # "קדשי בדק הבית בפ"ק דזבחים", "באיזהו מקומן בזבחים [נ"ו א']": the Talmud's own terms.
-    return _PAREN_DAF_SERIES.union(name for name, on, _ in names if on and len(name.split()) in (2, 3)) - {
-        'בדק הבית', *_paren_chapter_table()}
-
-
-def _paren_daf_series_named(clause, address='', tractates=()) -> bool:
-    """"וכמ"ש בפני יהושע במס' ר"ה [טז:]": clause_names_a_work knows only a whole title.
+def _paren_daf_work_named(clause, address='', tractates=()) -> bool:
+    """"וכמ"ש בפני יהושע במס' ר"ה [טז:]", "כתב הקוב"ש בפסחים (מו.)": a work of the shared names.
 
     Only right before the address, or before "על מסכת ...": these names are also plain words ("למראית העין",
     "תמימים לבדק הבית ... בכריתות").
     """
-    names = _commentary_series_names() if len(clause) > 1 else ()
+    if not clause:
+        return False
     source = re.match(r'ו?(?:מ|דב)([^(\[<]+)', _plain_quotes(address))
-    if not names or source and source[1].strip() in tractates:
+    if source and source[1].strip() in tractates:
         return False  # "ראיית הקצות החושן מבבא בתרא [קנ"א ע"ב]": he argues from the Gemara
-    address = next((i for i, w in enumerate(clause) if _PHRASE_LOCATOR_RE.match(w) or _PHRASE_ORDINAL_LOCATOR_RE.match(w)
-                    or _PAREN_DAF_EDGE_RE.fullmatch(w)), len(clause))
-    return any(
-        ' '.join([first, *clause[at - n + 1:at]]) in names
-        for at in (address, *(i for i in range(address) if clause[i] == 'על')) for n in (2, 3) if n <= at
-        for first in {clause[at - n], *_phrase_unprefixed(clause[at - n]), re.sub('^ו?[בדלמכש]?ה', '', clause[at - n])})
+    place = next((i for i, w in enumerate(clause) if _PHRASE_LOCATOR_RE.match(w) or _PHRASE_ORDINAL_LOCATOR_RE.match(w)
+                  or _PAREN_DAF_EDGE_RE.fullmatch(w)), len(clause))
+    if address.startswith('ו') or any(t in _PAREN_DAF_GEMARA_GENRES for word in clause[place:]
+                                      for t in _phrase_unprefixed(word, _PHRASE_GENRE_PREFIXES)):
+        return False  # "כדאמרינן בסדר עולם ובשבת (דף פ"ז)", "בשבט מוסר פרק כה ומקורו בש"ס נדרים (ט:)"
+    items = [(word, '') for word in reversed(clause)]
+    for at in (place, *(i for i in range(place) if clause[i] == 'על')):
+        found = _pa_name_at(items, len(clause) - at) if at else None
+        # One word is a book only in the static names, not "ר' יוסי ב"י בקידושין (...)".
+        if found and (found[0] > 1 or found[2] and found[2][0] in _pa_books()[0]):
+            return True
+    return False
 
 
 _PAREN_DAF_RIF_SOURCE_RE = re.compile(r'נמוקי יוסף|נימוקי יוסף|רי"ף|שלטי הגבורים|המאור|מלחמת|מלחמות|רא"ש|מרדכי')
@@ -12786,7 +12772,7 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         stop = starts[min(bisect.bisect_left(starts, end), len(starts) - 1)]
         if doubt and not _paren_daf_quoted(content, start, end, ref, stop):
             continue
-        if clause and (clause_names_a_work(linker, clause, title) or _paren_daf_series_named(
+        if clause and (clause_names_a_work(linker, clause, title) or _paren_daf_work_named(
                 clause, address, alias_map[''])):
             continue  # "בפני יהושע בכתובות (דף ז.)"
         home = (chapters[chapter_index][0] if chapter_index is not None and chapter_index < len(chapters)
@@ -16525,7 +16511,7 @@ _PA_HONORIFICS = frozenset({
     'הקדוש', 'הנ"ל', 'שם', 'עה"ת', 'עה"פ', 'זלה"ה', 'ז"ל"ה'})
 # One printed form of a word that stands for another in a name.
 _PA_NAME_WORDS = {
-    **dict.fromkeys(("תוס'", 'תוס', "תוספ'", 'תוספ', 'תוספת', "תוספו'", "תו'", 'תוד"ה', 'תד"ה', 'תוספות'), 'תוספות'),
+    **dict.fromkeys(("תוס'", 'תוס', "תוספ'", 'תוספ', 'תוספת', "תוספו'", "תו'", 'תוד"ה', 'תד"ה', "עתוס'", 'תוספות'), 'תוספות'),
     **dict.fromkeys(('פרש"י', 'פירש"י', 'פרשי', 'פירשי', "רש'י", "פרש'י", 'רש"י'), 'רש"י'),
     **dict.fromkeys(("חי'", 'חדושי', 'חידושי'), 'חידושי'),
     **dict.fromkeys(("פי'", 'פירוש', 'פרוש', "פיר'"), 'פירוש'),
@@ -16580,8 +16566,9 @@ _PA_WRITERS = {
 # Names that are also something else: a sage or a date without the article or a "ב" ("ר"ש", "ר"ב").
 _PA_ARTICLED_NAMES = {'ר"ש': ('ר"ש משאנץ',), 'ר"ב': ('ברטנורא',), 'ש"מ': (), 'ב"ח': (),
                       'ר"נ': ('ר"ן',)}
-# "וכתב הר"מ (...)", "הר"א אלאשבילי (ברכות נ"ד ע"ב)": no Tanna or Amora takes the article.
-_PA_ARTICLED_RE = re.compile(r'[ושדכלמב]{0,2}הר"[א-ת]')
+# "וכתב הר"מ (...)", "הר"א אלאשבילי (ברכות נ"ד ע"ב)": no Tanna or Amora takes the article;
+# "הכ"מ" is Kesef Mishneh, "בכ"מ" is "in many places".
+_PA_ARTICLED_RE = re.compile(r'[ושדכלמב]{0,2}ה(?:ר"[א-ת]|כ"מ)')
 # "בר"ח (במדבר כח, יא)" is the new moon; these are named only on the Talmud.
 _PA_TALMUD_NAMES = frozenset({'ר"ח', 'יעב"ץ', 'רמ"ה', 'מהר"ם', 'תו"י', 'רא"ה'})
 
@@ -16672,25 +16659,80 @@ def _pa_commentaries():
     works = frozenset(name for name in works if 1 < len(name.split()) < 5 or '"' in name)
     works -= {f'{lead}{name}' for name in ours for lead in ('', 'ספר ', 'מסכת ', 'משנה ')}
     return {base: {name: tuple(sorted(found)) for name, found in names.items()}
-            for base, names in table.items()}, works - _PA_NOT_WORKS, frozenset(scripture)
+            for base, names in table.items()}, works - _PA_NOT_WORKS - {'משנה תורה'}, frozenset(scripture)
 
 
-# Titles that are ordinary words before an address.
-_PA_NOT_WORKS = frozenset({
-    'משנה תורה', 'דברי תורה', 'דברי חכמים', 'לשון חכמים', 'יום טוב', 'בית אל', 'בית יעקב', 'אור חדש', 'בית המלך'})
-# Books on the Talmud, Scripture and the Mishnah that Sefaria does not have, or has under another
-# name, as they are printed before an address on them.
-_PA_BOOKS = frozenset((
-    'חשוקי חמד|מכתם|ראש יוסף|תורת חיים|קרן אורה|עולת שלמה|חשק שלמה|ראשית בכורים|שפת אמת|שפ"א|טורי אבן|טור"א|טו"א|'
-    'נימוקי יוסף|נמק"י|נמוק"י|נמ"י|נ"י|מאור|בעל מאור|מאור קטן|מאור גדול|מלחמות|מלחמות השם|מלחמת השם|שלטי גבורים|שלטי הגבורים|'
-    'מהר"ם חלאווה|ר"י מגאש|ר"י מיגאש|ר"י בן מיגש|הר"י בן מיגש|ן\' מיגש|אבן מיגש|אבן מיגאש|בן מיגש|ר"י ן\' מיגש|רב אלפסי|אלפסי|'
-    'רבינו דוד|רבינו יונה|ר\' יונה|רבינו פרץ|רבינו גרשום|רבינו תם|תלמידי רבינו יונה|תוספות חדשים|תוספות חד מקמאי|שיטה לר"ן|'
-    'שיטה לתלמיד ר"ן|מהדורא קמא|מהדורא בתרא|מהרצ"ח|מהר"ץ חיות|מהר"צ חיות|חזון נחום|תורת זרעים|תורת גיטין|סדר זרעים|סדר טהרות|'
-    'ביאור גר"א|חידושי הגרי"ז|כתבי הגרי"ז|פורת יוסף|שיח יצחק|עיני שמואל|טל תורה|מרומי שדה|'
-    'מגיני שלמה|באר שמואל|לחם שמים|מלאכה שלמה|אנשי שם|תוספות אנשי שם|משנה ראשונה|משנה אחרונה|תפארת ישראל|אבי עזרי|קובץ שיעורים|'
-    'קהלות יעקב|אור גדול|גבורת ארי|יד דוד|יד מלאכי|מצפה איתן|אילת השחר|אהבת איתן|עצי ארזים|בית הבחירה|דרוש וחידוש|בית מאיר|'
-    'חכמת מנוח|חכמת שלמה|ים של שלמה|הגהות אשרי|הגהות אשר"י|הגהות מרדכי|קיקיון דיונה|תוספות רבינו פרץ|תוספות רבי פרץ|'
-    'תוספות ר\' פרץ|תוספות רבינו אלחנן|תוספות ר\' אלחנן|עבד המלך|אדרת אליהו|פת לחם|רינת יצחק|מנחת חינוך|תורה תמימה').split('|'))
+# Sefaria's titles that are the sources' own words wherever they stand before an address in the
+# library: "הזכרת מעין המאורע בברכת המזון (ברכות מט.)", "משום מראית העין (שבת קמו:)".
+_PA_NOT_WORKS = frozenset((
+    'דברי תורה|דברי חכמים|לשון חכמים|יום טוב|בית אל|בית המלך|ברכת המזון|דברי סופרים|דינא דגרמי|מראית העין|'
+    'מעשה רב|כתר מלכות|כתוב שם|תנא דבי אליהו|ידי משה|מתנות כהונה|אורים ותומים|הלכות שבת|תרומת הדשן|על אברהם|'
+    'מחצית השקל|אור החמה|ישראל קדושים|תורת אמך|דרכה של תורה|דברי שלום ואמת|חמשה חומשי תורה|סדר אליהו זוטא|עולת ראיה|'
+    'פרי עץ הדר|שיחת שדים|פרשת דרכים|בין המצרים|בית ישראל|בן סירא|שאילת שלום|הלכות שחיטה|סדר היום|שלח תשלח|'
+    'פתיל תכלת|אם למקרא|בדיקת הסכין|איזהו מקומן|עמו אנכי בצרה|כף אחת|בדק הבית|אגרא דכלה|על יוסף|מגילת תענית|תורת העולה|שמלה חדשה').split('|'))
+
+# The names of works as they are printed before an address: the library's own titles, and works
+# it cites and does not hold, that Sefaria lacks or spells otherwise. A name is here only if it
+# stands before addresses in the library as a book, and one family's name is every family's.
+_WORKS_ON_MISHNAH = tuple((
+    'תפארת ישראל|מלאכת שלמה|מלאכה שלמה|תורת זרעים|חזון יחזקאל|חסדי דוד|שושנים לדוד|אליהו רבא|דרך חיים|דרך החיים|'
+    'מגן אבות|מדרש שמואל|נחלת אבות|רוח חיים|פני משה|קרבן העדה|קרבן עדה|מראה הפנים|שיירי קרבן|שירי קרבן|ציון ירושלים|'
+    'עמודי ירושלים|גליוני הש"ס|גליון הש"ס|שנות אליהו|חזון נחום|תוספות יום טוב|תוספות אנשי שם|אנשי שם|תוספות חדשים|'
+    'סדרי טהרות|לחם שמים|מנחת ביכורים|מנחת בכורים|משנה ראשונה|משנה אחרונה|עלי תמר').split('|'))
+# Their address is a halakhah of Mishneh Torah: "אור שמח (מעשר שני ג, י)".
+_WORKS_ON_RAMBAM = tuple((
+    'אור שמח|כסף משנה|כס"מ|לחם משנה|לח"מ|מגיד משנה|משנה למלך|מל"מ|משנ"ל|משנל"מ|אבן האזל|מרכבת המשנה|דרך אמונה|'
+    'שער המלך|שעה"מ|מעשה רקח|הר המוריה|קרית ספר|יד החזקה|צפנת פענח|צפנת פנעח|הלכותיו').split('|'))
+_WORKS_ON_SCRIPTURE = tuple((
+    'שוחר טוב|עץ חיים|שכל טוב|הכתב והקבלה|פענח רזא|צרור המור|מגלה עמוקות|מנחת שי|תורה תמימה|אדרת אליהו|פת לחם|'
+    'ילקוט הגרשוני|משכיל לדוד|עבד המלך').split('|'))
+_WORKS_ON_TALMUD = tuple((
+    # Rishonim.
+    'מכתם|נימוקי יוסף|נמוקי יוסף|נמקי יוסף|נמק"י|נמוק"י|נמ"י|נ"י|מאור|בעל מאור|מאור קטן|מאור גדול|מלחמות|מלחמות השם|מלחמת השם|'
+    'שלטי גבורים|שלטי הגבורים|שלטי גיבורים|שלט"ג|מהר"ם חלאווה|מהר"ם חלאוה|מהר"ם חלואה|מהר"ם חלווה|מהר"ם חלוה|ר"י מגאש|ר"י מיגאש|'
+    'ר"י בן מיגש|הר"י בן מיגש|ן\' מיגש|אבן מיגש|אבן מיגאש|אבן מגאש|אבן מגש|בן מיגש|ר"י ן\' מיגש|רב אלפסי|אלפסי|רב אלפס|'
+    'רבינו אלפס|רבינו דוד|רבינו יונה|ר\' יונה|רב יונה|רבינו פרץ|רבינו גרשום|ר\' גרשום|רבינו תם|רבינו ירוחם|רבינו ניסים|רבינו האי|רב האי|ר"י מיגש|רב חננאל|'
+    'רבינו מנוח|רבינו פרחיה|רבינו קרשקש|ר\' קרשקש|רבינו יהונתן|ר\' יהונתן|רבינו יונתן|ר"י מלוניל|ר"י הזקן|ר"י מפאריש|'
+    'ר"י מקרקושא|מהר"ם לובלין|תלמידי רבינו יונה|תוספות חד מקמאי|תוספות יום הכיפורים|תוספות צרפת|תוספי צרפת|תוספות אנשי|'
+    'תוספות רבינו פרץ|תוספות רבי פרץ|תוספות ר\' פרץ|תוספות רבינו אלחנן|תוספות ר\' אלחנן|שיטה לר"ן|שיטה לתלמיד ר"ן|'
+    'קובץ שיטות קמאי|אסיפת זקנים|אסיפות זקנים|אס"ז|אוצר הגאונים|הגהות אשרי|הגהות אשר"י|הגהות אשירי|הגהות מרדכי|'
+    'הגהות מיימוניות|הגהות מיימוני|מרדכי השלם|דעת מרדכי|דברי מרדכי|האגודה|ההשלמה|הערוך|הרוקח|אבודרהם|שבולי הלקט|'
+    'שיבולי הלקט|ארחות חיים|שערי דורא|חידושי ראב"ד|של"ה|תורת הבית|תוה"ב|'
+    # Acharonim on the tractates.
+    'חשוקי חמד|נמוקי חמד|ראש יוסף|קרן אורה|קר"א|עולת שלמה|חשק שלמה|ראשית בכורים|שפת אמת|שפ"א|טורי אבן|טור"א|טו"א|ט"א|'
+    'מהדורא קמא|מהדורא בתרא|מהרצ"ח|מהר"ץ חיות|מהר"צ חיות|תורת גיטין|טיב גיטין|ביאור גר"א|חידושי הגרי"ז|כתבי הגרי"ז|'
+    'פורת יוסף|עיני שמואל|טל תורה|מרומי שדה|מגיני שלמה|באר שמואל|אבי עזרי|קובץ שיעורים|קובץ שעורים|קוב"ש|'
+    'קובץ הערות|קובץ ביאורים|קובץ שמועות|קובץ ענינים|קהלות יעקב|קהילות יעקב|קה"י|אור גדול|גבורת ארי|גבורות ארי|גבו"א|יד מלאכי|'
+    'מצפה איתן|אילת השחר|איילת השחר|אהבת איתן|עצי ארזים|בית הבחירה|דרוש וחידוש|חכמת מנוח|חכמת שלמה|ים של שלמה|קיקיון דיונה|'
+    'רינת יצחק|מנחת חינוך|מנחת חנוך|הפלאה|ההפלאה|המקנה|כפות תמרים|כפו"ת|ברכת הזבח|פנים מאירות|מנחת אהרן|מנחת אברהם|'
+    'שערי חיים|שער חיים|משנת רבי אהרן|משנת ר\' אהרן|באר שבע|לב אריה|לב ארי\'|אורח מישור|נתיבות הקדש|נתיבות הקודש|נתיבות המשפט|'
+    'ברכת אברהם|ברכת שמואל|ברכ"ש|עין יעקב|עיון יעקב|פרי מגדים|פרי חדש|אבני נזר|אבני מילואים|אבני מלואים|קצות החושן|קצות החשן|'
+    'חזון איש|חזו"א|דברי יחזקאל|דברי מלכיאל|אמרי משה|זכר יצחק|שב שמעתתא|עמודי אש|עמודי אור|שיטה מקובצת|נחל יצחק|שלמי נדרים|'
+    'פתחי נדה|דבר שאול|חמדת שלמה|עצמות יוסף|זבח תודה|מקדש דוד|מקד"ד|ערוך השלחן|ערוך השולחן|מהרי"ט אלגאזי|מהרי"ט אלגזי|'
+    'מחנ"א|חק נתן|מלא הרועים|עמק ברכה|תפארת יעקב|שאגת אריה|דברי שאול|ברכת ראש|אבן העוזר|נחלת דוד|אמרי הצבי|שלמי תודה|'
+    'משמרות כהונה|זכר יהוסף|מנחה חריבה|מהר"ם שיק|מהר"ם שי"ק|סדרי טהרה|תורת הקנאות|מרגליות הים|תבואות שור|דמשק אליעזר|'
+    'חכמת בצלאל|דרכי שמואל|יפה עינים|יפה עיניים|עינים למשפט|עין הבדולח|נחלת עזריאל|לבוש מרדכי|לבושי מרדכי|בנין שלמה|'
+    'יד אליעזר|יד יוסף|הר צבי|תורת רפאל|אלפסי זוטא|לחם חמודות|פחד יצחק|כנסת הראשונים|נימוקי גרי"ב|נימוקי הגרי"ב|'
+    # Lessons and collections of our time, and works of halakhah a tractate names a part of.
+    'חברותא|משמר הלוי|משמרת מועד|עמק סוכות|שמועת חיים|דבר יעקב|דברות משה|חקר הלכה|קונטרסי שעורים|קונטרסי שיעורים|'
+    'אוצר מפרשי התלמוד|חדושים ובאורים|חידושים ובאורים|חידושים וביאורים|רבינו חיים הלוי|גרש"ש|גר"ש שקאפ|גרנ"ט|מאור ישראל|'
+    'קובץ הלכות|ילקוט יוסף|חוט שני|חזון עובדיה|מעדני אשר|מעדני ארץ|נטעי גבריאל|הליכות משה|הליכות שלמה|שערי זבולון|'
+    'תפארת ירושלים|שבילי הלכה|יד הקטנה|יד קטנה|משפטי ארץ|אור לציון|פתחי מגדים|פתחא זוטא|אשי ישראל|משנה הלכות|צמח צדק|'
+    'שמירת שבת כהלכתה|חת"ס|כת"ס').split('|'))
+# Names that are also words of Scripture or of the sages: a book only with the address right after
+# them. "ועיין צאן קדשים (מנחות עח.)", but "מוכרין לו צאן קדשים שנפל בה מום, ואמר רב (...)".
+_WORKS_NAMED_BY_A_PHRASE = tuple((
+    'אמת ליעקב|קהלת יעקב|נפש חיה|אבן ישראל|שבט הלוי|בית יעקב|בית מאיר|בית הלוי|בית לוי|בית שמואל|בית אפרים|בית אברהם|מים חיים|'
+    'מים קדושים|כתב סופר|חתם סופר|שמן רוקח|גרש ירחים|אגודת אזוב|גאון יעקב|שמחת יום טוב|יד המלך|יד דוד|צאן קדשים|יום תרועה|'
+    'אורחות חיים|מחנה אפרים|עטרת חכמים|ושב הכהן|שער אפרים|פתחי שערים|לחם אבירים|אמרי אמת|מגילת ספר|אשר לשלמה|משאת המלך|'
+    'משאת משה|מקראי קודש|אור חדש|תורת חיים|מנחת אשר|מנחת יעקב|ישועות מלכו|מכתם לדוד|אילת אהבים|אהל יוסף|'
+    'שדה צופים|חיים ומלך|עצי ברושים|מאמר מרדכי|דברי חיים|שיח יצחק|שפתי חכמים|בן יהוידע|ענף יוסף|עץ יוסף|תורת האדם|ישר וטוב|לקח טוב|'
+    'הר המור|ברכת משה|ברכת אהרן|ברכת יצחק|שפתי חיים|דעת יוסף|פני חיים|בכור שור|'
+    'אור גדול|ארחות חיים|באר שבע|בית הבחירה|דבר שאול|דברי יחזקאל|דברי מרדכי|דמשק אליעזר|דרך חיים|הלכותיו|המקנה|הפלאה|'
+    'הר המוריה|זבח תודה|חברותא|חזון נחום|חכמת שלמה|חסדי דוד|טיב גיטין|יד החזקה|יפה עינים|כפות תמרים|לחם שמים|מאור גדול|'
+    'מהדורא בתרא|מהדורא קמא|מנחת בכורים|משכיל לדוד|משנה אחרונה|משנה ראשונה|נחלת אבות|עין הבדולח|'
+    'עמק ברכה|עץ חיים|עצי ארזים|עצמות יוסף|פורת יוסף|פחד יצחק|פני משה|פתחי נדה|קיקיון דיונה|קצות החשן|ראש יוסף|רב האי|'
+    'רב חננאל|רוח חיים|שב שמעתתא|שכל טוב|שער המלך|תורת גיטין|תורת הבית').split('|'))
 # "ע"ע בראשונים (קידושין ז.)": those who write on the page, not the page.
 _PA_WRITERS_AT_LARGE = frozenset({'ראשונים', 'אחרונים', 'מפרשים', 'פוסקים', 'הראשונים', 'האחרונים', 'המפרשים', 'הפוסקים'})
 # "שנאמר ו"טפח (סוכה ז.)", "ש"דומיא (...)": a quotation opened after a prefix, not an abbreviation.
@@ -16711,7 +16753,10 @@ def _pa_name(words):
 
 @functools.lru_cache(maxsize=1)
 def _pa_books():
-    return frozenset(_pa_name(book.split()) for book in _PA_BOOKS)
+    """(the names of works, those of them that are also a phrase) as _pa_name spells them."""
+    names, phrases = (frozenset(_pa_name(name.split()) for name in table) for table in (
+        (*_WORKS_ON_MISHNAH, *_WORKS_ON_RAMBAM, *_WORKS_ON_SCRIPTURE, *_WORKS_ON_TALMUD), _WORKS_NAMED_BY_A_PHRASE))
+    return names | phrases, phrases
 
 
 def _pa_stems(word):
@@ -16723,7 +16768,7 @@ def _pa_stems(word):
 def _pa_name_at(items, at):
     """(size, prefix, names, kind) of the longest name of a writer or a work that ends at ``items[at]``
     (words nearest the bracket first), or None."""
-    works, books = _pa_commentaries()[1], _pa_books()
+    works, books = _pa_commentaries()[1], _pa_books()[0]
     for size in (5, 4, 3, 2, 1):
         words = [word for word, _ in reversed(items[at:at + size])]
         if len(words) < size or any(mark for _, mark in items[at + 1:at + size]):
@@ -16949,7 +16994,7 @@ def _pa_read_lead(items):
         if named:
             size, prefix, names, kind = named
             gap, caption = _pa_gap([word for word, _ in reversed(items[:at])])
-            if kind == 'work' and size > 1 and not gap and names[0] not in _pa_books():
+            if kind == 'work' and not gap and (size > 1 and names[0] not in _pa_books()[0] or names[0] in _pa_books()[1]):
                 back += 1  # "אין יוצאין מידי ... בדק הבית" is no title there
                 continue
             clear = (gap and not apart and _pa_named_alone(items, at, size, prefix, names)
@@ -17221,21 +17266,6 @@ _PA_BAVLI_RAMBAM_SOURCE_RE = re.compile(r'משנה תורה|רמב"ם')
 _PA_BAVLI_RIF_AFTER_RE = re.compile(r"[ )\],]*(?:[במ]דפי|בדה\"ר|בדפיו|מדפיו)")
 
 
-# Works on the Talmud named by plain words, which the owner before the bracket may be:
-# "ועי' ערוך לנר (יבמות קיט.)" is its comment on that page. Not one of them in the library
-# stands before words quoted from the page itself.
-_PA_BAVLI_BOOK_RE = re.compile(
-    r"(?:^| )ו?[שדכ]?[בלמ]?ה?(?:ערוך (?:לנר|השו?לחן)|אור שמח|אבי עזרי|קהי?לות יעקב|קרן אורה|[נח]י?מוקי (?:יוסף|חמד)|"
-    r"חשוקי חמד|שפת אמת|מרכבת המשנה|תורת חיים|שער המלך|אבן האזל|עולת שלמה|ראש יוסף|(?:מגיד|כסף|לחם) משנה|"
-    r"משנה (?:למלך|ברורה)|שערי? חיים|חשק שלמה|שפתי חכמים|מרומי שדה|משנת ר(?:'|בי) [א-ת'\"]+|הפלאה|יד (?:דוד|רמה|רמ\"ה)|"
-    r"לב אריה|באר שבע|שיח יצחק|בית (?:יעקב|הבחירה|הלוי|מאיר|שמואל)|מצפה איתן|מגיני שלמה|מים קדושים|אורח מישור|"
-    r"איי?לת השחר|נתיבות (?:הקו?דש|המשפט)|ברכת (?:אברהם|שמואל)|טל תורה|(?:ענף|עץ) יוסף|(?:עיון|עין) יעקב|"
-    r"פרי (?:מגדים|חדש)|פני (?:יהושע|משה)|מנחת חי?נוך|צפנת פענח|אבני (?:נזר|מי?לואים)|קצות החו?שן|חזון איש|"
-    r"דברי (?:יחזקאל|מלכיאל)|אמרי משה|זכר יצחק|שב שמעתתא|עמודי (?:אש|אור)|טורי אבן|גליון הש\"ס|שיטה מקובצת|"
-    r"נחל יצחק|ים של שלמה|שלמי נדרים|פתחי נדה|דבר שאול|מכתם|מאירי|ראשונים|אחרונים|מפרשים|(?:רב|רבינו) אלפס|"
-    r"(?:רבינו|רבנו|ר'|רב) (?:יונה|חננאל|גרשום|תם|ירוחם|ניסים|ניסים גאון|האי|האי גאון)|(?:אבן|ר\"י) מי?גא?ש|הלכותיו|"
-    r"כפות תמרים|פורת יוסף|חמדת שלמה|ראשית בכורים|תורת גיטין|אשר לשלמה|גבורת ארי|בן יהוידע|עצמות יוסף|"
-    r"מנחת אברהם|זבח תודה|קרבן העדה|חתם סופר|ה\"ה|הה\"מ|עתוס'|קונ'|קונטרס)$")
 # "ועי' X (שבת ז. ח.)": whatever X is, the reader is sent to it, not to the Gemara.
 _PA_BAVLI_LOOK_RE = re.compile(r"ו?(?:עיין|עי'|ע'|עיי'|ראה|ע\"ע|יעוי'|יעויין|כ\"כ|מש\"כ|כמש\"כ|הביא|הביאו|ציין|תמה)")
 _PA_BAVLI_TALMUDIC_RE = re.compile(
@@ -17359,19 +17389,6 @@ def _pa_bavli_ref(bracket, title, first, last):
     return bracket.ref(f"{title} {first[0]}{side[first[1]]}-{last[0]}{side[last[1]]}")
 
 
-def _pa_bavli_owner(bracket, strength):
-    """_pa_owner, but the Mishnah printed in the Gemara owns no page: "שנינו במשנה (מכות ה:)"."""
-    owner = _pa_owner(bracket)
-    if owner is None or strength != 'marked' or not _PA_GENRE_RES[2][1].fullmatch(owner[1]):
-        return owner
-    words = bracket.lead_words
-    for i in range(len(words) - 1, -1, -1):
-        if not _PA_GENRE_RES[2][1].fullmatch(words[i]) and (
-                _paren_daf_owned_word(words[i]) or _paren_daf_author_title(words, i)):
-            return len(words) - 1 - i, words[i]
-    return None
-
-
 _PA_BAVLI_DOTTED_PAIR_RE = re.compile(r"(?<![א-ת\"'])([א-ת]{1,2})\. ([א-ת]{1,2})\.(?![א-ת\"'])")
 
 
@@ -17452,13 +17469,14 @@ def _pa_bavli_resolve(bracket, start, end, title, readings, caption=False):
             return None
         chosen = proven[0]
     ref, first, last, strength, chapter = chosen
-    owner = _pa_bavli_owner(bracket, strength)
+    owner = _pa_owner(bracket)
     if owner is not None:
         # "הקה"י (יומא טז)": a book's own section, not a daf.
         return None if strength == 'bare' else _pa_owned_ref(bracket, owner, ref)
     if _pa_bavli_chapter_and_law(bracket, start, end):
         return None
-    if _PA_BAVLI_BOOK_RE.search(' '.join(bracket.lead_words)) or _pa_bavli_sent_to_a_book(bracket, ref):
+    # "ו<b>ה"ה</b> (שבת טז כא)" is the Maggid Mishneh; elsewhere "the same holds", so no name of a work.
+    if bracket.lead_words[-1:] == ['ה"ה'] or _pa_bavli_sent_to_a_book(bracket, ref):
         return None
     fits = not caption and _pa_bavli_is_the_gemara(bracket, title, ref, strength)
     if not fits:
@@ -18058,12 +18076,6 @@ _PA_TANAKH_TWO_WORD_NAMES = frozenset(
     name.lstrip('ובד') for name in (*_PA_TANAKH_TITLES, 'תרי עשר', 'משנה תורה', 'עשרת הדברות') if ' ' in name)
 
 
-# Works and writers of two words laid out by the verses of the Torah.
-_PA_TANAKH_TWO_WORD_WORK_RE = re.compile(
-    r"ו?[שדכ]?[בהלמד]?(?:(?:רבינו|רבנו|ר') בחיי|בעל הטורים|שוחר טוב|עץ חיים|אור החיים|לקח טוב|שכל טוב|אבן עזרא"
-    r"|העמק דבר|הכתב והקבלה|פענח רזא|צרור המור|כלי יקר|צפנת פענח|מגלה עמוקות|מנחת שי|תורה תמימה)")
-
-
 def _pa_tanakh_work_word(word):
     """"במדרש", "בזוה"ק", "בילקוט", "תרגום": a work that is itself laid out by the verses."""
     return any(stem in _BP_WORK_OWNERS for stem in _phrase_unprefixed(word, _PHRASE_GENRE_PREFIXES)) or any(
@@ -18080,7 +18092,7 @@ def _pa_tanakh_owner(bracket):
         if _PA_TANAKH_SCRIPTURE_RE.fullmatch(words[i]) or _PA_TANAKH_NAMED_RE.fullmatch(words[i]):
             return None  # "כתיב (...)", "בש"א (ב, ג)"
         back = len(words) - 1 - i
-        if _pa_tanakh_work_word(words[i]) or _PA_TANAKH_TWO_WORD_WORK_RE.fullmatch(' '.join(words[max(0, i - 1):i + 1])):
+        if _pa_tanakh_work_word(words[i]):
             return back, words[i]
         owner = _pa_owner(bracket)
         if owner is not None and owner[0] <= back:
@@ -18260,6 +18272,8 @@ def _pa_tanakh_named_before(content, text, at, open_at):
             continue
         if (_paren_daf_owned_word(word) or _paren_daf_author_title(words, i) or _pa_tanakh_work_word(word)):
             return None
+    if not scripture and _paren_daf_work_named(words):
+        return None  # "ועיין בשפת אמת במדבר (ה, ו)"
     last = words[-1] if words else None
     placed = scripture or (boundary != 'comma' if last is None else
                            last in _PA_TANAKH_PLACE_LEADS or last.lstrip('ו') in _PA_TANAKH_PLACE_LEADS)
@@ -18414,21 +18428,16 @@ _PA_MISHNAH_BOOK_LEAD_RE = re.compile(r"ו?[שדכ]?[בל]?(?:נועם|שערי|
 _PA_MISHNAH_BOOK_TAILS = frozenset({'אחרונה', 'ראשונה', 'ברורה', 'למלך', 'תורה', 'הלכה', 'שכיר', 'כסף', 'לחם'})
 # Commentaries on these works that are named by plain words.
 _PA_MISHNAH_COMMENTARY_RE = re.compile(
-    r"(?<![א-ת])[ובהדלמכש]{0,3}(?:תפארת ישראל|מלאכת שלמה|תורת זרעים|חזון איש|חזון יחזקאל|חסדי דוד|שושנים לדוד"
-    r"|אליהו רבא|דרך חיים|מגן אבות|מדרש שמואל|נחלת אבות|רוח חיים|פני משה|קרבן העדה|מראה הפנים|שיירי קרבן|שירי קרבן"
-    r"|ציון ירושלים|עמודי ירושלים|גליוני הש\"ס|גליון הש\"ס|שנות אליהו|עזרת כהנים|חזון נחום|תוספות יום טוב"
-    r"|תוספות אנשי שם|סדרי טהרות|ק\"ע|קה\"ע|ש\"ק|שי\"ק|פנ\"מ|פ\"מ|מה\"פ|מרה\"פ|יעבץ|לחם שמים|מנחת ביכורים|מנחת בכורים|יכין|בועז|רע\"ב|ברטנורא|ברטנורה)"
-    r"(?![א-ת])")
+    r"(?<![א-ת])[ובהדלמכש]{0,3}(?:" + '|'.join(map(re.escape, _WORKS_ON_MISHNAH)) + r"|חזון איש|עזרת כהנים"
+    r"|ק\"ע|קה\"ע|ש\"ק|שי\"ק|פנ\"מ|פ\"מ|מה\"פ|מרה\"פ|יעבץ|יכין|בועז|רע\"ב|ברטנורא|ברטנורה)(?![א-ת])")
 
 # "במסכת אבות (אבות ג, ה)", "בפרק חלק": the place itself, not a work's title.
 _PA_MISHNAH_LOCATION_RE = re.compile(
     r"ו?[שדכ]?[בדמ]?(?:מסכת|מס'|פרק|פ'|סוף|ריש|סדר|" + '|'.join(
         sorted({re.escape(word) for name in _PA_MISHNAH_LOOKUP for word in name.split()})) + ')')
 
-# Commentaries on Rambam: "אור שמח (מעשר שני ג, י)" is his Hilkhot Maaser Sheni.
 _PA_MISHNAH_RAMBAM_RE = re.compile(
-    r"(?<![א-ת])[ובהדלמכש]{0,3}(?:אור שמח|כסף משנה|כס\"מ|לחם משנה|לח\"מ|מגיד משנה|משנה למלך|מל\"מ|משנ\"ל|משנל\"מ|אבן האזל"
-    r"|מרכבת המשנה|מנחת חינוך|דרך אמונה|שער המלך|שעה\"מ|מעשה רקח|הר המוריה|קרית ספר|יד החזקה|צפנת פענח)(?![א-ת\"])")
+    r"(?<![א-ת])[ובהדלמכש]{0,3}(?:" + '|'.join(map(re.escape, _WORKS_ON_RAMBAM)) + r"|מנחת חינוך)(?![א-ת\"])")
 _PA_MISHNAH_HILKHOT_RE = re.compile(r"[ושדכבלמ]{0,3}(?:הלכות|הל'|הלכו'|ה\"ל)")
 # Their acronyms, right before a bracket that prints the work: "תיו"ט (משנה, פרה ט, ה)".
 _PA_MISHNAH_ACRONYM_RE = re.compile(

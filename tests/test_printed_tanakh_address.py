@@ -235,6 +235,16 @@ class PrintedTanakhAddressTest(unittest.TestCase):
                 ('עיין דברי הימים (דברי הימים א יא, כג)', [('דברי הימים א יא, כג', 'I Chronicles 11:23')]),
             ))
 
+    def test_a_work_of_the_shared_names(self):
+        self.check(self.printed, (
+            ('ועיין במנחת שי (ישעיה יז, ה).', []),
+            ('ועיין עבד המלך לעיל (ישעיה יז, ה).', []),
+        ))
+        self.check(self.named, (
+            ('ועיין מנחת שי בישעיה (יז, ה).', []),
+            ('ועיין בישעיה (יז, ה).', [('בישעיה (יז, ה)', 'Isaiah 17:5')]),
+        ))
+
     def test_a_portion_and_its_verse(self):
         self.check(self.printed, (
             ('כתיב (וישב ל"ז ב\') אלה תולדות יעקב', [('וישב ל"ז ב\'', 'Genesis 37:2')]),
