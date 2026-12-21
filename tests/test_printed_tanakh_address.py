@@ -167,6 +167,7 @@ class PrintedTanakhAddressTest(unittest.TestCase):
             ('(ישעיה פו)', []),  # a page, not "פרק ו"
             ('(ישעי\' ה"א)', []),
             ('(תהלים מזמור צב)', []),  # Midrash Tehillim
+            ('(ישעיה יז פרק י)', []),
             ('(ישעיה יז ה, פרק י)', [('ישעיה יז ה', 'Isaiah 17:5')]),
             ('(תהלים צב ע"א) שנאתי השומרים', []),
             ('(משפטים טו)', []),  # the portion, not "from שפטים"

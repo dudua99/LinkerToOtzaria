@@ -16433,7 +16433,9 @@ def _pa_tanakh_portion_reading(bracket, pos):
 def _pa_tanakh_reading(bracket, pos, book, place, spelling, *, doubtful=False):
     end, chapter, verse, last, mark = place
     text, close = bracket.text, bracket.close
-    unproven = '?' if verse == 0 or doubtful and verse is None else None
+    # "(ויקרא כג פרק א)": the first chapter of a commentary on Leviticus 23.
+    unproven = '?' if verse == 0 or verse is None and (
+        doubtful or re.compile('[ ]+' + _PA_TANAKH_CHAPTER_WORD).match(text, end, close)) else None
     if mark == '-' and last is None and verse > chapter:
         # "(דברים יז-יא)" is 17:11, for no list descends; "(ישעיה מ-מח)" is a run of chapters
         # where chapter 40 has no verse 48; "(בראשית א-ג)" may be either.
