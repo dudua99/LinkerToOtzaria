@@ -83,6 +83,9 @@ class ChapterDafRecoveryTest(unittest.TestCase):
         module.RawRef = Raw
         module.LEAF_TRIE_ENTRY = 'leaf'
         mock.patch.dict(sys.modules, {'sefaria.model.linker.ref_part': module}).start()
+        # Only the NER citations are under test: the text pass over "בגיטין (דף עד.)" would add
+        # its own (correct) link, or not, depending on which test filled its caches first.
+        mock.patch.object(lb, 'paren_daf_citations', return_value=[]).start()
         mock.patch.object(lb, '_bavli_chapter_books', return_value=BOOKS).start()
         mock.patch.object(lb, '_book_chapters', side_effect=lambda title: next(
             (chapters for book, _, chapters in BOOKS if title == book), ())).start()

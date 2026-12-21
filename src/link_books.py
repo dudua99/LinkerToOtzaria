@@ -3518,6 +3518,28 @@ def process_batch(
             records.append(LinkRecord(
                 book_key=bk, line_index=line_index, start=start, end=end,
                 target_ref=ref.normal(), source_hash=src_hash))
+        # "אמרו חז"ל (שבת לא ע"א)", "בפסוק (בראשית א, ב)": a bracket that holds nothing
+        # but complete addresses, which no record of the line touches. A citation the
+        # model resolved and a rule above rejected whole stays rejected.
+        for start, end, ref in printed_address_citations(
+                content, [(record.start, record.end) if u16_at is None else
+                          (bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end))
+                          for record in records[line_first_record:]],
+                context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
+                source_ref=relative_source, rejected=[
+                    rr.raw_entity.span.range for rr in doc.resolved_refs
+                    if id(rr) not in emitted and not getattr(rr, "resolution_failed", False)
+                    and not getattr(rr, "is_ambiguous", False)]):
+            if (heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
+                                         context_ref_factory, _bracket_lead(content, start))
+                    or cites_own_location(ref, relative_source)):
+                continue
+            if has_non_bmp:
+                start = u16_at[start]
+                end = u16_at[end]
+            records.append(LinkRecord(
+                book_key=bk, line_index=line_index, start=start, end=end,
+                target_ref=ref.normal(), source_hash=src_hash))
     if ibid_context is not None:
         ibid_context.last_emitted_ref = last_ref
         ibid_context.previous_citation = previous
@@ -15925,6 +15947,278 @@ def book_line_plan(bk, lines, item, precomputed):
             ner_indices = all_indices
             reuse = []
     return ner_indices, reuse, stateful_ibid
+
+
+# -- Complete printed addresses in a bracket ("(חולין נט ע"א)", "[ב"ק ל.]") -------
+#
+# The NER usually finds these but glues the word before the bracket to them ("בפסוק
+# (בראשית א, ב)", "אמרו חז"ל (שבת לא ע"א)"), and the resolver then fails on the whole
+# entity. A bracket whose *entire* text is a list of complete addresses needs no help
+# from the word before it, except for ownership: "רש"י (שבת לא ע"א)" is Rashi's
+# comment there, not the Gemara.
+#
+# One pass, last on the line, over the brackets no emitted record touches. Each
+# family below reads one address at a position of the bracket's normalized text; the
+# whole bracket must parse, so an unknown word anywhere in it leaves it unlinked.
+# Two families that read the same text as different places cancel each other. The
+# addresses are rebuilt from text: they never enter the "שם" history.
+_PA_OPEN = {'(': ')', '[': ']'}
+_PA_MAX_BRACKET = 160
+_PA_PREFILTER_RE = re.compile(r'[(\[]')
+_PA_PIECE_RE = re.compile(
+    r'(?P<tag><[^<>]*>)|(?P<entity>&(?:nbsp|quot|amp|thinsp|ensp|emsp|#39|#34|lrm|rlm|zwnj|zwj);)'
+    r'|(?P<drop>[\u0591-\u05bd\u05bf-\u05c7\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00ad]+)'
+    r"|(?P<two>''|׳׳|’’|‘‘)")
+_PA_ENTITY = {'&quot;': '"', '&#34;': '"', '&#39;': "'", '&amp;': '&', '&lrm;': '', '&rlm;': '',
+              '&zwnj;': '', '&zwj;': ''}
+_PA_CHARS = str.maketrans({'״': '"', '”': '"', '“': '"', '„': '"', '׳': "'", '’': "'", '‘': "'", '`': "'",
+                           '´': "'", '־': '-', '–': '-', '—': '-', '‐': '-', '‑': '-', '\u00a0': ' ',
+                           '\u2009': ' ', '\u202f': ' ', '\n': ' ', '\r': ' ', '\t': ' ', '׃': ':'})
+
+
+def _pa_view(content):
+    """(text, at): the line without tags, niqqud and bidi marks, quotes and dashes unified.
+
+    ``at[i]`` is the code-point offset in ``content`` of ``text[i]``. Spaces are kept
+    one for one. A <br> reads as a space.
+    """
+    out, at, pos = [], [], 0
+    for piece in _PA_PIECE_RE.finditer(content):
+        for i in range(pos, piece.start()):
+            out.append(content[i])
+            at.append(i)
+        pos = piece.end()
+        kind = piece.lastgroup
+        value = (' ' if kind == 'tag' and re.match(r'</?(?:br|p|div|h\d)\b', piece[0], re.I) else
+                 _PA_ENTITY.get(piece[0], ' ') if kind == 'entity' else '"' if kind == 'two' else '')
+        if value:
+            out.append(value)
+            at.append(piece.start())
+    for i in range(pos, len(content)):
+        out.append(content[i])
+        at.append(i)
+    return ''.join(out).translate(_PA_CHARS), at
+
+
+def _pa_brackets(text):
+    """(open, close) of every innermost balanced bracket of ``text``, in order."""
+    found, last = [], None
+    for match in re.finditer(r'[()\[\]]', text):
+        mark = match[0]
+        if mark in _PA_OPEN:
+            last = match.start()
+        elif last is not None:
+            if _PA_OPEN[text[last]] == mark and match.start() - last - 1 <= _PA_MAX_BRACKET:
+                found.append((last, match.start()))
+            last = None
+    return found
+
+
+# Words that may introduce an address inside its bracket, and what may join two.
+_PA_ITEM_LEAD_RE = re.compile(
+    r"(?:ו?(?:עיין|עי'|ע'|ראה|ר'(?= )|כדאי'|כדאיתא|כדאמרינן|כדאמר|כמבואר|מבואר|כמובא|מובא|הובא|מקורו|"
+    r"כדכתיב|דכתיב|כמ\"ש|כמש\"כ|שנאמר|כמו שנאמר|כמו שכתוב|ככתוב|כדתנן|דתנן|כדתניא|דתניא|"
+    r"ע\"פ|עפ\"י|על פי|ע\"ד|לפי|ועוד|וגם|גם|וכן|וכ\"ה|כ\"ה)[ :,]+)")
+_PA_JOIN_RE = re.compile(r"[ ]*(?:[;,.][ ]*|[ ](?=ו))")
+_PA_TAIL_RE = re.compile(r"[ .,;:]*(?:(?:וש\"נ|ו?ע\"ש|ו?עיי\"ש|ו?עיין שם|ועוד|וע\"ש היטב|וכו'|ובכ\"מ)[ .,;]*)?")
+
+
+class _PrintedBracket:
+    """One bracket and its surroundings, as the families see it."""
+    __slots__ = ('text', 'open', 'close', 'content', 'raw_open', 'raw_close', 'ref_factory', 'linker',
+                 'source_title', 'source_ref', '_words', '_boundary')
+
+    def __init__(self, text, open_at, close_at, content, raw_open, raw_close, ref_factory, linker,
+                 source_title, source_ref):
+        self.text, self.open, self.close = text, open_at, close_at
+        self.content, self.raw_open, self.raw_close = content, raw_open, raw_close
+        self.ref_factory, self.linker = ref_factory, linker
+        self.source_title, self.source_ref = source_title or '', source_ref
+        self._words = None
+
+    @property
+    def lead_words(self):
+        """Up to 8 words of the clause before the bracket, in printed order."""
+        if self._words is None:
+            self._words, self._boundary = _paren_daf_clause(self.content, self.raw_open)
+        return self._words
+
+    @property
+    def boundary(self):
+        self.lead_words
+        return self._boundary
+
+    def ref(self, name):
+        """``ref_factory(name)`` with text, or None for an address that does not exist."""
+        try:
+            ref = self.ref_factory(name)
+        except Exception as error:
+            if _is_input_error(error) or isinstance(error, (ValueError, IndexError, KeyError)):
+                return None
+            raise
+        return ref if ref is not None and target_has_text(ref) else None
+
+
+# == PA ownership ==
+def _pa_owner(bracket):
+    """The nearest writer or other work the clause before the bracket names, as
+    (words between it and the bracket, the word), or None."""
+    words = bracket.lead_words
+    for back, i in enumerate(range(len(words) - 1, -1, -1)):
+        if _paren_daf_owned_word(words[i]) or _paren_daf_author_title(words, i):
+            return back, words[i]
+    return None
+
+
+def _pa_owned_ref(bracket, owner, base):
+    """The owner's own text on the address ``base`` ("רש"י (שבת לא ע"א)" -> Rashi on Shabbat
+    31a), or None when it is not proven or not in the library: then nothing is linked."""
+    return None
+
+
+# == end PA ownership ==
+
+# The work a word right before the bracket names: it chooses between the works that share
+# an address form ("(פאה פ"א)" after "התוספתא"), it never makes an incomplete address whole.
+_PA_GENRE_RES = (
+    ('yerushalmi', re.compile(r'ו?[שדכ]?[בהלמד]?ה?(?:ירושלמי|ירוש\'|ירושל\')')),
+    ('tosefta', re.compile(r'ו?[שדכ]?[בהלמד]?ה?(?:תוספתא|תוספ\'|תוס\'תא)')),
+    ('mishnah', re.compile(r'ו?[שדכ]?[בהלמד]?ה?(?:משנה|משנת|מתני\'|מתניתין|משנתנו)|ו?[דכ]?(?:תנן|תנינן)')),
+    ('bavli', re.compile(r'ו?[שדכ]?[בהלמד]?ה?(?:גמרא|גמ\'|ש"ס|בבלי|תלמוד|תלמודא|סוגיא|סוגיין)')),
+    ('midrash', re.compile(r'ו?[שדכ]?[בהלמד]?ה?(?:מדרש|מדרשו|מדרשם|רבה|רבתי|מד"ר|מ"ר|תנחומא)')),
+    ('zohar', re.compile(r'ו?[שדכ]?[בהלמד]?ה?(?:זוהר|זהר|זוה"ק|זוה\'|זה"ק|תיקונים|תקונים)')),
+)
+
+
+def _pa_genre(bracket, within=3):
+    """The genre named among the last ``within`` words before the bracket, nearest first, or None."""
+    for word in reversed(bracket.lead_words[-within:]):
+        for genre, regex in _PA_GENRE_RES:
+            if regex.fullmatch(word):
+                return genre
+    return None
+
+
+# == PA family: bavli ==
+@functools.lru_cache(maxsize=2)
+def _pa_bavli_names(books):
+    _, lookup, _ = _paren_daf_pattern(books)
+    names = sorted(lookup, key=len, reverse=True)
+    return re.compile(r"(?:[בד]?(?:מסכת|מס')[ ]+|[בד])?(?P<name>" + '|'.join(
+        re.escape(n).replace(r'\ ', '[ -]+') for n in names) + r")[ ,]+"), lookup
+
+
+_PA_DAF_RE = re.compile(
+    r"(?P<page>דף[ ]+|ד'[ ]*)?(?P<num>[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}'?)(?![א-ת\"'])"
+    r"(?:[ ]*(?P<dot>[.:])|[ ,]*[רס]?ע\"(?P<amud>[אב])(?![א-ת\"]))?")
+
+
+def _pa_bavli(bracket, pos, prev):
+    try:
+        names, lookup = _pa_bavli_names(_fused_daf_books())
+    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+        return
+    name = names.match(bracket.text, pos, bracket.close)
+    if name is None:
+        return
+    title = lookup.get(re.sub(r'[ -]+', ' ', name['name']))
+    page = _PA_DAF_RE.match(bracket.text, name.end(), bracket.close)
+    if title is None or page is None or not (page['dot'] or page['amud']) or _pa_owner(bracket):
+        return
+    letters = re.sub(r'[^א-ת]', '', page['num'])
+    if not _is_canonical_numeral(letters):
+        return
+    side = page['amud'] or ('א' if page['dot'] == '.' else 'ב')
+    yield page.end(), ('bavli', title, _numeral(letters), side), lambda: _fused_daf_ref(
+        title, _numeral(letters), side, bracket.ref_factory)
+# == end PA family: bavli ==
+
+# == PA family: tanakh ==
+# == end PA family: tanakh ==
+
+# == PA family: mishnah, yerushalmi, tosefta ==
+# == end PA family: mishnah, yerushalmi, tosefta ==
+
+# == PA family: midrash, zohar ==
+# == end PA family: midrash, zohar ==
+
+# == PA family: halacha, named commentary ==
+# == end PA family: halacha, named commentary ==
+
+# A family is ``f(bracket, pos, prev) -> iterable of (end, key, resolve)``: every way
+# it reads one complete address of ``bracket.text`` that starts exactly at ``pos`` and
+# ends at ``end`` (exclusive; never past ``bracket.close``). ``prev`` is the ``key`` of
+# the address before it in the same bracket (whoever read it), for "(ברכות ה ע"א, ו.)".
+# ``key`` is a hashable whose first item is the family's name; ``resolve()`` gives the
+# Ref, or None to abstain on this address only.
+# Not yet registered: _pa_bavli
+_PA_FAMILIES = ()
+
+
+def _pa_items(bracket):
+    """[(start, end, resolves)] of the bracket's addresses, or [] unless all of it parses."""
+    text, pos, close = bracket.text, bracket.open + 1, bracket.close
+    items, prev = [], None
+    while True:
+        while pos < close and text[pos] == ' ':
+            pos += 1
+        for _ in range(3):
+            lead = _PA_ITEM_LEAD_RE.match(text, pos, close)
+            if lead is None:
+                break
+            pos = lead.end()
+            while pos < close and text[pos] == ' ':
+                pos += 1
+        readings = [reading for family in _PA_FAMILIES for reading in family(bracket, pos, prev)]
+        # Longest first; an address ends where the bracket's grammar can go on.
+        best = None
+        for end in sorted({r[0] for r in readings if pos < r[0] <= close}, reverse=True):
+            rest = _PA_TAIL_RE.match(text, end, close)
+            if rest.end() == close or _PA_JOIN_RE.match(text, end, close):
+                best = end
+                break
+        if best is None:
+            return []
+        chosen = [r for r in readings if r[0] == best]
+        items.append((pos, best, [r[2] for r in chosen]))
+        if len(items) > 12:
+            return []
+        prev = chosen[0][1] if len({r[1] for r in chosen}) == 1 else None
+        if _PA_TAIL_RE.match(text, best, close).end() == close:
+            return items
+        pos = _PA_JOIN_RE.match(text, best, close).end()
+
+
+def printed_address_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None,
+                              rejected=()):
+    """(start, end, Ref) of each complete printed address in the line's brackets.
+
+    ``taken``: code-point spans that already have their link. ``rejected``: spans the
+    resolver read and a rule of process_batch refused; one that holds a whole address
+    keeps it unlinked (a rejected part, "ברכות" of "(ברכות ה ע"א)", says nothing of it).
+    """
+    if ref_factory is None or not _PA_FAMILIES or not _PA_PREFILTER_RE.search(content):
+        return []
+    text, at = _pa_view(content)
+    result = []
+    for open_at, close_at in _pa_brackets(text):
+        bracket = _PrintedBracket(text, open_at, close_at, content, at[open_at], at[close_at], ref_factory,
+                                  linker, source_title, source_ref)
+        for start, end, resolves in _pa_items(bracket):
+            raw_start, raw_end = at[start], at[end - 1] + 1
+            if text[end - 1] == '"' and content[raw_end - 1:raw_end + 1] in ("''", '׳׳', '’’', '‘‘'):
+                raw_end += 1
+            if (any(left < raw_end and raw_start < right for left, right in taken)
+                    or any(left <= raw_start and raw_end - 1 <= right for left, right in rejected)):
+                continue
+            refs = {}
+            for resolve in resolves:
+                ref = resolve()
+                if ref is not None:
+                    refs[ref.normal()] = ref
+            if len(refs) == 1:
+                result.append((raw_start, raw_end, next(iter(refs.values()))))
+    return result
 
 
 class _CitationOnlyEntityResolver:
