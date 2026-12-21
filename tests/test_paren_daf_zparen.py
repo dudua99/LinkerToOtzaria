@@ -348,7 +348,7 @@ class ParenDafTest(unittest.TestCase):
     def test_a_chapter_name_shared_shortened_or_without_its_word(self):
         table = {
             'הזורק': {('Shabbat', 1)}, 'הזורק גט': {('Ketubot', 0)}, 'אלו דברים': {('Shabbat', 1), ('Ketubot', 0)},
-            'מפנין': {('Shabbat', 1)}, 'כל הכלים': {('Shabbat', 1)}, 'במה מדליקין': {('Ketubot', 0)}}
+            'מפנין': {('Shabbat', 1)}, 'השולח': {('Shabbat', 1)}, 'השליח שעשה': {('Ketubot', 0)}, 'כל הכלים': {('Shabbat', 1)}, 'במה מדליקין': {('Ketubot', 0)}}
         with mock.patch.object(lb, '_paren_chapter_table', return_value=table):
             for text, expected in (
                 ('ותנן בפרק הזורק (דף קכ"ז:) הכי', [('בפרק הזורק (דף קכ"ז:)', 'Shabbat 127b')]),
@@ -360,6 +360,9 @@ class ParenDafTest(unittest.TestCase):
                 ('ותנן במפנין (דף קכ"ז:) הכי', [('במפנין (דף קכ"ז:)', 'Shabbat 127b')]),
                 ('ותנן בכל הכלים (דף קכ"ז:) הכי', [('בכל הכלים (דף קכ"ז:)', 'Shabbat 127b')]),
                 ('ותנן בכל הבתים (דף קכ"ז:) הכי', []),
+                ('כדפסק הרב בפרק השולח (דף ז:) דדינא', []),  # another chapter's exact name
+                ('ותנן בפרק המפנין (דף קכ"ז:) הכי', [('בפרק המפנין (דף קכ"ז:)', 'Shabbat 127b')]),
+                ('ותנן בפרק השליח (דף ז:) הכי', [('בפרק השליח (דף ז:)', 'Ketubot 7b')]),
                 ('ותנן במפנין (קכ"ז) הכי', []),  # no page word and no amud
                 ('ופירש רש"י במפנין (דף קכ"ז:) הכי', []),
                 ('ותנן במפנין, (דף קכ"ז:) הכי', []),
@@ -394,6 +397,26 @@ class ParenDafTest(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text), expected)
+
+    def test_a_series_of_commentaries_owns_the_address(self):
+        text = 'וכמ"ש בפני יהושע במס\' כתובות [טז:] דכל'
+        self.assertEqual(self.cites(text), [('במס\' כתובות [טז:]', 'Ketubot 16b')])
+        model = types.ModuleType('sefaria.model')
+        model.library = NS(full_title_list=lambda lang: ['פני יהושע על כתובות', 'שער המלך על משנה תורה', 'כתובות'])
+        lb._commentary_series_names.cache_clear()
+        self.addCleanup(lb._commentary_series_names.cache_clear)
+        with mock.patch.dict(sys.modules, {'sefaria': types.ModuleType('sefaria'), 'sefaria.model': model}):
+            for case, expected in (
+                (text, []),
+                ('עיין הפני יהושע בכתובות (דף ז.) דכל', []),
+                ('כמ"ש בשער המלך בכתובות (דף ז.) דכל', []),
+                ('כמ"ש בפני יהושע בפרק קמא דכתובות (דף ז.) דכל', []),
+                ('כתבו בפני רבים בכתובות (דף ז.) דכל', []),
+                ('כמבואר בפני יהושע מהא דאמרינן בכתובות (דף ז.) דכל', [('בכתובות (דף ז.)', 'Ketubot 7a')]),
+                ('כמבואר בפני הבית בכתובות (דף ז.) דכל', [('בכתובות (דף ז.)', 'Ketubot 7a')]),
+            ):
+                with self.subTest(case=case):
+                    self.assertEqual(self.cites(case), expected)
 
     def test_an_ambiguous_ner_citation_does_not_block(self):
         text = 'כדאמרינן בברכות (דף נא.) טרוקו'

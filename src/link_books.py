@@ -12627,6 +12627,33 @@ def clause_names_a_work(linker, words, tractate=None) -> bool:
     return False
 
 
+@functools.lru_cache(maxsize=1)
+def _commentary_series_names():
+    """The two- and three-word names of the works the library splits by the book explained:
+    "פני יהושע" of "פני יהושע על כתובות", "שער המלך" of "שער המלך על משנה תורה"."""
+    try:
+        from sefaria.model import library
+        titles = library.full_title_list('he')
+    except (ModuleNotFoundError, AttributeError):
+        return frozenset()
+    names = (_NIQQUD_RE.sub('', _plain_quotes(title)).partition(' על ') for title in titles)
+    return frozenset(name for name, on, _ in names if on and len(name.split()) in (2, 3))
+
+
+def _paren_daf_series_named(clause) -> bool:
+    """"וכמ"ש בפני יהושע במס' ר"ה [טז:]": clause_names_a_work knows only a whole title.
+
+    Only right before the address: these names are also plain words ("למראית העין",
+    "תמימים לבדק הבית ... בכריתות").
+    """
+    at = next((i for i, w in enumerate(clause) if _PHRASE_LOCATOR_RE.match(w) or _PHRASE_ORDINAL_LOCATOR_RE.match(w)
+               or _PAREN_DAF_EDGE_RE.fullmatch(w)), len(clause))
+    names = _commentary_series_names() if at > 1 else ()
+    return bool(names) and any(
+        ' '.join([first, *clause[at - n + 1:at]]) in names for n in (2, 3) if n <= at
+        for first in {clause[at - n], *_phrase_unprefixed(clause[at - n]), re.sub('^ו?[בדלמכש]?ה', '', clause[at - n])})
+
+
 _PAREN_DAF_RIF_SOURCE_RE = re.compile(r'נמוקי יוסף|נימוקי יוסף|רי"ף|שלטי הגבורים|המאור|מלחמת|מלחמות|רא"ש|מרדכי')
 _PAREN_DAF_YERUSHALMI_SOURCE_RE = re.compile(r'ירושלמי|ירושלים')
 _PAREN_DAF_MISHNAH_SOURCE_RE = re.compile(r'משנ(?:ה|יות)(?! תורה)|מתני')
@@ -12723,7 +12750,7 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         stop = starts[min(bisect.bisect_left(starts, end), len(starts) - 1)]
         if doubt and not _paren_daf_quoted(content, start, end, ref, stop):
             continue
-        if clause and clause_names_a_work(linker, clause, title):
+        if clause and (clause_names_a_work(linker, clause, title) or _paren_daf_series_named(clause)):
             continue  # "בפני יהושע בכתובות (דף ז.)"
         home = (chapters[chapter_index][0] if chapter_index is not None and chapter_index < len(chapters)
                 else next((c for c, _ in chapters if c.overlaps(ref)), None))
@@ -12981,6 +13008,10 @@ def paren_chapter_phrase_sites(content, table, alias_map, done, chapter_holds):
         if any('"' in w for w in name) or len(name) == 1 and (
                 len(name[0]) < 4 or len(table.get(joined, ())) > 1 or name[0] in _PHRASE_WEAK_WORDS):
             doubt = doubt or owner != title or '"' in joined
+        if not full and (len(name) == 1 or joined in table) and not any(
+                (title, index) in keys and f'{spelled} '.removeprefix('ה').startswith(f'{joined} '.removeprefix('ה'))
+                for spelled, keys in table.items()):
+            doubt = True  # "השולח [כ"ב ע"א]" is Gittin's chapter by its letters, "השליח" of Meilah only by its sound
         found.append((tokens[at][1], match.end(), (title, index), *address, (clause, None, None, doubt)))
     return found
 
