@@ -412,9 +412,10 @@ def _live_json(raw):
 def live_cost_metadata(requested, bundle_dir, history_path, engine_fingerprint, request_id):
     """Read bounded metadata once; never hash raw NER shards for a progress line.
 
-    Costs match the current plan's source hash, engine and exact eligible count.
-    Book manifests are digest-verified and their ranges/counts checked. This is
-    diagnostic metadata, not a substitute for the resolver's full payload gate.
+    Costs are same-engine historical seconds per line, scaled to the current
+    eligible count: a relink resolves edited books. Book manifests are
+    digest-verified and their ranges/counts checked. This is diagnostic
+    metadata, not a substitute for the resolver's full payload gate.
     """
     empty = ({}, {}, {}, "no verified cost history")
     if not history_path or not os.path.isfile(history_path) or not bundle_dir or not engine_fingerprint:
@@ -428,9 +429,12 @@ def live_cost_metadata(requested, bundle_dir, history_path, engine_fingerprint, 
         if len(history_raw) > 8 * 1024 * 1024:
             raise ValueError("cost history exceeds live-progress metadata budget")
         history = _live_json(history_raw)
-        rows = history.get("book_costs") if isinstance(history, dict) else None
-        if not isinstance(rows, list) or not any(isinstance(row, dict) and row.get("complete") is True
-                and row.get("engine_fingerprint") == engine_fingerprint for row in rows):
+        rows = []
+        for name in ("book_costs", "carried_book_costs"):
+            value = history.get(name) if isinstance(history, dict) else None
+            rows.extend(value if isinstance(value, list) else [])
+        if not any(isinstance(row, dict) and row.get("complete") is True
+                   and row.get("engine_fingerprint") == engine_fingerprint for row in rows):
             return {}, {}, {}, "no matching complete historical costs"
         root = Path(bundle_dir).resolve()
         with (root / "ner_manifest.json").open("rb") as stream:
@@ -451,7 +455,7 @@ def live_cost_metadata(requested, bundle_dir, history_path, engine_fingerprint, 
                 or type(manifest["batch_chars"]) is not int or manifest["batch_chars"] != BATCH_CHARS
                 or type(manifest["books"]) is not list or len(manifest["books"]) != len(requested)):
             raise ValueError("NER metadata identity/shape differs from the current invocation")
-        counts, hashes, starts, ids = {}, {}, {}, {}
+        counts, starts, ids = {}, {}, {}
         total_bytes = 0
         for item, descriptor in zip(requested, manifest["books"]):
             key = (item["source_name"], item["canonical_he_title"])
@@ -496,12 +500,12 @@ def live_cost_metadata(requested, bundle_dir, history_path, engine_fingerprint, 
             if (batch_starts != sorted(set(batch_starts))
                     or not len(batch_starts) <= book["eligible_line_count"] <= len(batch_starts) * BATCH_LINES):
                 raise ValueError("duplicate/unordered live batch starts")
-            ids[key], counts[key], hashes[key] = cid, book["eligible_line_count"], item["hash"]
+            ids[key], counts[key] = cid, book["eligible_line_count"]
             starts[cid] = set(batch_starts)
-        costs = verified_book_costs(history_path, counts, hashes, engine_fingerprint)
+        costs = verified_book_costs(history_path, counts, engine_fingerprint)
         return ({ids[key]: value for key, value in costs.items()},
                 {ids[key]: value for key, value in counts.items()}, starts,
-                "exact source/engine/eligible-count historical costs" if costs else "no matching complete historical costs")
+                "same-engine historical per-line costs" if costs else "no matching complete historical costs")
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError) as error:
         return {}, {}, {}, f"cost metadata unavailable: {str(error)[:160]}"
 

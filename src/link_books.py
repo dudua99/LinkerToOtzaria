@@ -1850,17 +1850,20 @@ def book_lines(con, bk: BookKey) -> list[tuple[int, str, str]]:
     ).fetchall()
 
 
-def verified_book_costs(path, eligible_line_counts, source_book_hashes, engine_fingerprint):
-    """Read optional scheduling hints; stale or incomplete samples cannot influence order.
+def verified_book_costs(path, eligible_line_counts, engine_fingerprint=None):
+    """Estimate each book's resolver seconds from optional historical costs.
 
-    This file is never an output/reuse authority. Missing, corrupt, duplicate or
-    oversized history simply falls back to the deterministic line-count order.
-    Exact engine, source and completed-line coverage exclude partial/retried work.
+    A hint only orders work; this file is never an output/reuse authority. A relink
+    resolves books whose source changed, or every book after an engine change, so a
+    book's last complete cost is scaled per eligible line, not matched exactly.
+    Rows must share one engine so books compare in one unit; ``engine_fingerprint``
+    also requires that engine, for absolute seconds. Missing, corrupt, duplicate,
+    oversized or incomplete history falls back to the deterministic line-count order.
     """
     import json
     import math
 
-    if not path or not engine_fingerprint:
+    if not path:
         return {}
     try:
         with open(path, "rb") as stream:
@@ -1868,10 +1871,16 @@ def verified_book_costs(path, eligible_line_counts, source_book_hashes, engine_f
         if len(raw) > 8 * 1024 * 1024:
             return {}
         document = json.loads(raw)
-        rows = document.get("book_costs") if isinstance(document, dict) else None
-        if not isinstance(rows, list):
+        if not isinstance(document, dict):
             return {}
-        costs, seen, duplicates = {}, set(), set()
+        # The run's own measurements, then the costs it carried for books it skipped.
+        rows = []
+        for name in ("book_costs", "carried_book_costs"):
+            value = document.get(name, [])
+            if not isinstance(value, list):
+                return {}
+            rows.extend(value)
+        rates, engines, seen, duplicates = {}, set(), set(), set()
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -1883,16 +1892,18 @@ def verified_book_costs(path, eligible_line_counts, source_book_hashes, engine_f
             seen.add(key)
             seconds = row.get("worker_wall_seconds")
             line_count = row.get("line_count")
-            if (key not in eligible_line_counts or row.get("complete") is not True
-                    or row.get("source_book_hash") != source_book_hashes.get(key)
-                    or not source_book_hashes.get(key)
-                    or row.get("engine_fingerprint") != engine_fingerprint
-                    or type(line_count) is not int or line_count != eligible_line_counts[key]
+            engine = row.get("engine_fingerprint")
+            if (row.get("complete") is not True or not isinstance(engine, str) or not engine
+                    or type(line_count) is not int or line_count <= 0
                     or type(seconds) not in (int, float) or not math.isfinite(seconds)
                     or seconds <= 0):
                 continue
-            costs[key] = float(seconds)
-        return {key: value for key, value in costs.items() if key not in duplicates}
+            engines.add(engine)
+            rates[key] = seconds / line_count
+        if len(engines) != 1 or (engine_fingerprint and engines != {engine_fingerprint}):
+            return {}
+        return {key: rate * eligible_line_counts[key] for key, rate in rates.items()
+                if key not in duplicates and eligible_line_counts.get(key, 0) > 0}
     except (OSError, ValueError, TypeError, OverflowError):
         return {}
 
@@ -12282,10 +12293,8 @@ def main():
         eligible_line_counts = {
             key: manifest["eligible_line_count"] for key, manifest in precomputed.books.items()
         }
-        book_costs = verified_book_costs(
-            os.environ.get("LINKER_COST_HISTORY"), eligible_line_counts,
-            expected_hashes, args.expected_engine_fingerprint,
-        )
+        # Order only: any engine's measured costs rank books; outputs never read them.
+        book_costs = verified_book_costs(os.environ.get("LINKER_COST_HISTORY"), eligible_line_counts)
         books = largest_books_first(books, eligible_line_counts, book_costs)
         log(f"resolver scheduling: {len(book_costs)} verified historical book cost(s)")
         log(f"verified raw-NER handoff for {len(books)} changed book(s); live GPU disabled")

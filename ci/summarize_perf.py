@@ -29,6 +29,9 @@ IDENTITY_FIELDS = ("run_id", "run_attempt", "linker_commit", "engine_fingerprint
                    "resolution_fingerprint", "snapshot_sha256", "model_identity",
                    "normalizer_identity", "environment", "cache_mode", "stage_identities", "cache")
 RUN_IDENTITY_FIELDS = ("run_id", "run_attempt", "linker_commit")
+# The previous release's summary, restored into the run directory before resolving
+# (relink.yml, ci/restore_artifact_store.sh): the run's only cost history.
+PREVIOUS_SUMMARY = "previous_perf_summary.json"
 
 
 def _foreign_identity(row, identity):
@@ -434,6 +437,34 @@ def estimate_remaining(plan, baseline, current_books, workers, identity):
     return result
 
 
+def carried_book_costs(previous, books):
+    """Complete costs of books this run did not attempt, from the previous summary.
+
+    A run that resolves few or no books must not erase the history the next run
+    schedules by. Rows stay in one engine's units: once this run completes a book,
+    other engines' rows are dropped. Scheduling hints only, never output evidence.
+    """
+    if not isinstance(previous, dict):
+        return []
+    attempted = {(book["source_name"], book["canonical_he_title"]) for book in books}
+    engines = {book["engine_fingerprint"] for book in books if book["complete"]}
+    carried, seen, duplicates = {}, set(), set()
+    for name in ("book_costs", "carried_book_costs"):
+        rows = previous.get(name)
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or row.get("complete") is not True:
+                continue
+            key = (row.get("source_name"), row.get("canonical_he_title"))
+            if not all(isinstance(part, str) and part for part in key) or key in attempted:
+                continue
+            if key in seen:
+                duplicates.add(key)
+            seen.add(key)
+            if not engines or {row.get("engine_fingerprint")} == engines:
+                carried[key] = row
+    return [carried[key] for key in sorted(carried) if key not in duplicates]
+
+
 def summarize(run_dir, *, identity=None, baseline=None, plan=None, workers=1):
     root = Path(run_dir)
     reader = Reader()
@@ -451,6 +482,8 @@ def summarize(run_dir, *, identity=None, baseline=None, plan=None, workers=1):
     # Final service snapshot only. Cumulative snapshots must never be added together.
     gpu_metrics = reader.object(root / "perf/gpu_metrics.json")
     work = reader.object(root / "relink_work.json", optional=True)
+    # Optional hints: an unreadable history is not a gap in this run's measurements.
+    previous = Reader().object(root / PREVIOUS_SUMMARY, optional=True)
     gpu = {"status": "measured" if gpu_metrics is not None else "not_measured",
            "counter_basis": "one_final_cumulative_snapshot; includes probes/warmup unless service separates them",
            "service_metrics": gpu_metrics}
@@ -478,11 +511,13 @@ def summarize(run_dir, *, identity=None, baseline=None, plan=None, workers=1):
                   "batch_process_cpu_seconds": "sum of per-batch process_time deltas, excludes other processes and uninstrumented startup",
                   "tracked_process_cpu_seconds_lower_bound": "sum of /proc own-CPU deltas; excludes unsampled process lifetimes and first observations",
                   "book_costs": "observed attempted batches; repeated/retried work is included, missing book hashes are null",
+                  "carried_book_costs": "complete costs of books this run did not attempt, carried from the previous summary in one engine's units; scheduling hints only",
                   "memory": "sampled peaks, not guaranteed lifetime maxima; RSS includes shared pages",
                   "phase_host_samples": "wall-timestamp interval overlap; boundary samples are proportionally weighted, not exact per-phase process CPU",
                   "gpu": "hardware telemetry and cumulative model-service timers are independent; missing sensor is not zero utilisation"},
               "phases": phases, "cpu": cpu, "host": host, "gpu": gpu, "work": work,
               "book_costs": sorted(books, key=lambda b: (b["source_name"], b["canonical_he_title"])),
+              "carried_book_costs": carried_book_costs(previous, books),
               "slowest_books": sorted(books, key=lambda b: -b["worker_wall_seconds"])[:50],
               "eta": estimate_remaining(plan, baseline, books, workers, identities),
               "diagnostics": {"missing_inputs": reader.missing, "issue_count": reader.issue_count, "issues": reader.issues}}

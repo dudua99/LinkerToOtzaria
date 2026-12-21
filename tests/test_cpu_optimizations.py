@@ -137,40 +137,59 @@ class HistoricalScheduleTest(unittest.TestCase):
     def setUp(self):
         self.books = [lb.BookKey('s', 'small'), lb.BookKey('s', 'large')]
         self.counts = {('s', 'small'): 2, ('s', 'large'): 10}
-        self.hashes = {key: 'a' * 16 for key in self.counts}
         self.row = dict(source_name='s', canonical_he_title='small', source_book_hash='a' * 16,
                         engine_fingerprint='e', line_count=2, worker_wall_seconds=100, complete=True)
 
-    def read(self, rows):
+    def read(self, rows, engine=None, carried=()):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'costs.json'
-            path.write_text(json.dumps({'book_costs': rows}))
-            return lb.verified_book_costs(path, self.counts, self.hashes, 'e')
+            path.write_text(json.dumps({'book_costs': rows, 'carried_book_costs': list(carried)}))
+            return lb.verified_book_costs(path, self.counts, engine)
 
-    def test_exact_completed_history_orders_expensive_short_book_first(self):
+    def test_completed_history_orders_expensive_short_book_first(self):
         other = {**self.row, 'canonical_he_title': 'large', 'line_count': 10, 'worker_wall_seconds': 10}
         costs = self.read([self.row, other])
         self.assertEqual(lb.largest_books_first(self.books, self.counts, costs), self.books)
         self.assertEqual(lb.largest_books_first(self.books, self.counts), list(reversed(self.books)))
 
-    def test_partial_retry_stale_and_nonfinite_costs_cannot_influence_schedule(self):
-        changes = [{'complete': False}, {'complete': 1}, {'engine_fingerprint': 'other'},
-                   {'source_book_hash': 'b' * 16}, {'line_count': 4}, {'line_count': True},
-                   {'worker_wall_seconds': float('nan')}, {'worker_wall_seconds': float('inf')},
-                   {'worker_wall_seconds': -1}, {'worker_wall_seconds': True}]
+    def test_edited_book_cost_scales_per_current_eligible_line(self):
+        # A relink resolves edited books: another hash and line count than the sample.
+        edited = {**self.row, 'source_book_hash': 'b' * 16, 'line_count': 4}
+        self.assertEqual(self.read([edited]), {('s', 'small'): 50.0})
+        self.assertEqual(self.read([], carried=[edited]), {('s', 'small'): 50.0})
+
+    def test_any_single_engine_orders_books_but_absolute_use_requires_that_engine(self):
+        self.assertEqual(self.read([self.row]), {('s', 'small'): 100.0})
+        self.assertEqual(self.read([self.row], engine='e'), {('s', 'small'): 100.0})
+        self.assertEqual(self.read([self.row], engine='other'), {})
+        # Two engines are two units: neither may rank books against the other.
+        other = {**self.row, 'canonical_he_title': 'large', 'engine_fingerprint': 'f'}
+        self.assertEqual(self.read([self.row], carried=[other]), {})
+
+    def test_partial_retry_and_nonfinite_costs_cannot_influence_schedule(self):
+        changes = [{'complete': False}, {'complete': 1}, {'engine_fingerprint': None},
+                   {'engine_fingerprint': ''}, {'line_count': 0}, {'line_count': True},
+                   {'line_count': 2.0}, {'worker_wall_seconds': float('nan')},
+                   {'worker_wall_seconds': float('inf')}, {'worker_wall_seconds': -1},
+                   {'worker_wall_seconds': 0}, {'worker_wall_seconds': True}]
         for change in changes:
             self.assertEqual(self.read([{**self.row, **change}]), {}, change)
         self.assertEqual(self.read([self.row, self.row]), {})
+        self.assertEqual(self.read([self.row], carried=[self.row]), {})
+        self.counts[('s', 'small')] = 0
+        self.assertEqual(self.read([self.row]), {})
 
     def test_invalid_history_is_optional_and_fallback_is_deterministic(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'costs.json'
-            for value in ('{', '[]', '{"book_costs":{}}'):
+            for value in ('{', '[]', '{"book_costs":{}}', '{"carried_book_costs":7}'):
                 path.write_text(value)
-                self.assertEqual(lb.verified_book_costs(path, self.counts, self.hashes, 'e'), {})
+                self.assertEqual(lb.verified_book_costs(path, self.counts), {})
+            path.write_bytes(b' ' * (8 * 1024 * 1024 + 1))
+            self.assertEqual(lb.verified_book_costs(path, self.counts), {})
             path.unlink()
-            self.assertEqual(lb.verified_book_costs(path, self.counts, self.hashes, 'e'), {})
-        self.assertEqual(lb.verified_book_costs(None, self.counts, self.hashes, 'e'), {})
+            self.assertEqual(lb.verified_book_costs(path, self.counts), {})
+        self.assertEqual(lb.verified_book_costs(None, self.counts), {})
 
 
 class StreamingArtifactMergeTest(unittest.TestCase):

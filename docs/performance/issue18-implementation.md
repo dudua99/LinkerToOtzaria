@@ -61,7 +61,7 @@ CPU resolution still runs under the new engine and strict release lineage.
 | C6 | Bounded TermMatcher metadata cache keyed by language and exact text; cached containers are immutable and callers receive fresh lists. | No memoization of a context-sensitive resolver answer and no branch pruning. |
 | C7 | Citation-only production constructor retains recognizer, reference resolver and category resolver; explicit entity-resolver sentinel. | Non-citation use fails loudly. Real replay chooses the actual old/new initializer separately. |
 | C8 | Verified empty NER avoids parser allocations while preserving the upstream bulk/context loop; checkpoint line facts are computed once; final merge streams one sorted shard at a time. | Exact-byte merge checks and interrupted-write coverage. Full context traversal and checkpoint validation remain. |
-| C9 | Whole-book longest-first scheduling can use completed historical costs bound to exact book hash, line count and engine identity. | Corrupt/stale/partial history falls back deterministically. No contextful book splitting. |
+| C9 | Whole-book longest-first scheduling can use completed historical costs, scaled per current eligible line, from one engine. | Corrupt/duplicate/mixed-engine/partial history falls back deterministically. No contextful book splitting. |
 | C10 | Explicit worker/memory catalogs and repeatable benchmark worker curves. | Existing production worker counts/caps retained. Mac results do not qualify WSL/ROCm or Oracle budgets. |
 | G1 | Exact citation-text deduplication for ref-parts, occurrence-preserving expansion and a byte-bounded in-process cache. | Implemented and real-model parity checked; `LINKER_NER_REF_PART_DEDUP=0` and cache disabled by default pending target-GPU soak. |
 | G2 | Separate entity/ref-parts batch sizes and optional character budgets; a long item travels whole. | Defaults preserve existing model call sizes. Alternate settings require exact real-model output and resource qualification. |
@@ -168,6 +168,6 @@ more workers for a correctness check.
 
 Known limits are explicit: the whole-book corpus is a representative integration
 test, not all books; Mac spawn workers do not establish Linux fork/COW behavior;
-GPU sensors may be unavailable under WSL; future cost history is only useful when
-its source/engine identities match; the largest unsplittable book can still
+GPU sensors may be unavailable under WSL; cost history is a per-line estimate,
+not a measurement of the edited book; the largest unsplittable book can still
 determine the tail. No full production relink speedup is claimed by this PR.

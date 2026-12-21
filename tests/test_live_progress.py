@@ -243,7 +243,7 @@ class LiveCostMetadataTest(unittest.TestCase):
         self.assertEqual(costs, {cid: 7200})
         self.assertEqual(counts, {cid: 8})  # the plan has ten rows, only eight eligible
         self.assertEqual(starts, {cid: {0}})
-        self.assertIn("exact source/engine/eligible-count", reason)
+        self.assertEqual(reason, "same-engine historical per-line costs")
         self.assertFalse((self.root / "payload-not-read.json").exists())
 
     def test_context_escalation_uses_manifest_count_not_short_probe_range(self):
@@ -273,12 +273,19 @@ class LiveCostMetadataTest(unittest.TestCase):
         self.assertEqual(counts, {cid: 16})
         self.assertEqual(costs, {cid: 14400})
 
-    def test_mismatched_or_incomplete_history_is_not_used(self):
-        for changed in (dict(engine_fingerprint="other"), dict(line_count=10), dict(complete=False)):
+    def test_other_engine_or_incomplete_history_is_not_used(self):
+        # Absolute seconds: an ETA never borrows another engine's speed.
+        for changed in (dict(engine_fingerprint="other"), dict(line_count=0), dict(complete=False)):
             row = dict(self.key, complete=True, source_book_hash="a" * 16,
                        engine_fingerprint="engine", line_count=8, worker_wall_seconds=7200) | changed
             write_json_atomic(self.history, {"book_costs": [row]})
             self.assertFalse(self.load()[0])
+
+    def test_carried_history_of_a_run_without_this_book_is_used(self):
+        row = dict(self.key, complete=True, source_book_hash="f" * 16,
+                   engine_fingerprint="engine", line_count=10, worker_wall_seconds=7200)
+        write_json_atomic(self.history, {"book_costs": [], "carried_book_costs": [row]})
+        self.assertEqual(self.load()[0], {claim_id(BookKey(**self.key)): 5760})
 
     def test_absent_or_engine_incompatible_history_avoids_manifest_io(self):
         (self.root / "ner_manifest.json").unlink()

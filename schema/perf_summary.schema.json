@@ -3,7 +3,7 @@
   "$id": "https://github.com/Otzaria/LinkerToOtzaria/schema/perf_summary.schema.json",
   "title": "Durable relink performance summary v1",
   "type": "object", "additionalProperties": false,
-  "required": ["schema_version", "generated_at", "status", "identity", "definitions", "phases", "cpu", "host", "gpu", "work", "book_costs", "slowest_books", "eta", "diagnostics"],
+  "required": ["schema_version", "generated_at", "status", "identity", "definitions", "phases", "cpu", "host", "gpu", "work", "book_costs", "carried_book_costs", "slowest_books", "eta", "diagnostics"],
   "properties": {
     "schema_version": {"const": 1, "type": "integer"},
     "generated_at": {"type": "string", "format": "date-time"},
@@ -66,6 +66,7 @@
         "service_metrics": {"type": ["object", "null"], "description": "Opaque final service metrics snapshot. Its own server contract is authoritative; never sum cumulative snapshots."}}},
     "work": {"type": ["object", "null"], "description": "Retained relink_work.json, independently validated by ci/validate_relink_work.py."},
     "book_costs": {"type": "array", "items": {"$ref": "#/$defs/book"}},
+    "carried_book_costs": {"type": "array", "items": {"$ref": "#/$defs/book"}},
     "slowest_books": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/book"}},
     "eta": {"type": "object", "additionalProperties": false,
       "required": ["status", "reason", "matched_books", "unknown_books", "estimated_remaining_worker_seconds", "optimistic_wall_lower_bound_seconds", "workers"],

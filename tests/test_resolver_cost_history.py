@@ -78,37 +78,53 @@ class ResolverCostHistoryTest(unittest.TestCase):
         finalize(run_dir, workspace)
         return run_dir / "perf_summary.json"
 
-    def schedule(self, history, books, engine):
+    def schedule(self, history, books):
+        """link_books' order for the run; neither source hashes nor engine enter it."""
         counts = {("Sefaria", title): lines for title, (_hash, lines) in books.items()}
-        hashes = {("Sefaria", title): source_hash for title, (source_hash, _lines) in books.items()}
-        costs = lb.verified_book_costs(history, counts, hashes, engine)
+        costs = lb.verified_book_costs(history, counts)
         keys = [lb.BookKey("Sefaria", title) for title in sorted(books)]
         order = [book.canonical_he_title for book in lb.largest_books_first(keys, counts, costs)]
         return costs, order
 
     def test_edited_books_keep_their_measured_cost_per_line(self):
-        costs, order = self.schedule(self.first, {"long": ("c" * 16, 110), "dense": ("d" * 16, 24)}, ENGINE)
+        costs, order = self.schedule(self.first, {"long": ("c" * 16, 110), "dense": ("d" * 16, 24)})
         self.assertEqual(order, ["dense", "long"])
         self.assertAlmostEqual(costs[("Sefaria", "dense")], 240.0)
         self.assertAlmostEqual(costs[("Sefaria", "long")], 11.0)
 
     def test_full_relink_after_an_engine_change_still_orders_by_measured_cost(self):
-        costs, order = self.schedule(self.first, {"long": ("a" * 16, 100), "dense": ("b" * 16, 20)}, NEW_ENGINE)
+        # The resolver of a full relink runs NEW_ENGINE; ranking only needs one unit.
+        costs, order = self.schedule(self.first, {"long": ("a" * 16, 100), "dense": ("b" * 16, 20)})
         self.assertEqual(order, ["dense", "long"])
         self.assertEqual(len(costs), 2)
 
     def test_run_without_resolver_work_does_not_erase_the_history(self):
         idle = self.publish("idle", 2, ENGINE, [], history=self.first)
-        costs, order = self.schedule(idle, {"long": ("c" * 16, 110), "dense": ("d" * 16, 24)}, ENGINE)
+        costs, order = self.schedule(idle, {"long": ("c" * 16, 110), "dense": ("d" * 16, 24)})
         self.assertEqual(order, ["dense", "long"])
         self.assertEqual(len(costs), 2)
 
     def test_partial_run_carries_the_books_it_did_not_resolve(self):
         second = self.publish("second", 2, ENGINE, [("dense", "d" * 16, 24, 120.0)], history=self.first)
-        costs, order = self.schedule(second, {"long": ("e" * 16, 110), "dense": ("f" * 16, 24)}, ENGINE)
+        costs, order = self.schedule(second, {"long": ("e" * 16, 110), "dense": ("f" * 16, 24)})
         self.assertEqual(order, ["dense", "long"])
         self.assertAlmostEqual(costs[("Sefaria", "dense")], 120.0)  # the newest measurement wins
         self.assertAlmostEqual(costs[("Sefaria", "long")], 11.0)
+
+    def test_engine_change_restarts_the_history_in_the_new_engine_units(self):
+        second = self.publish("second", 2, NEW_ENGINE, [("dense", "d" * 16, 24, 120.0)], history=self.first)
+        summary = json.loads(second.read_text(encoding="utf-8"))
+        self.assertEqual(summary["carried_book_costs"], [])
+        costs, _order = self.schedule(second, {"long": ("e" * 16, 110), "dense": ("f" * 16, 24)})
+        self.assertEqual(set(costs), {("Sefaria", "dense")})
+
+    def test_restored_history_is_a_hint_not_a_gap_in_this_run(self):
+        corrupt = self.root / "corrupt.json"
+        corrupt.write_text("{", encoding="utf-8")
+        summary = json.loads(self.publish("third", 3, ENGINE, [("dense", "d" * 16, 24, 120.0)],
+                                          history=corrupt).read_text(encoding="utf-8"))
+        self.assertEqual(summary["carried_book_costs"], [])
+        self.assertEqual(summary["diagnostics"]["issue_count"], 0)
 
 
 if __name__ == "__main__":

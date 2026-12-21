@@ -116,9 +116,18 @@ no empty readings or fabricated VRAM capacity are emitted.
 sum, entity count, source hash and engine/resolution identity when known. A cost
 row becomes `complete:true` only after a matching `book_done` event, with complete
 outer timers, exact identity and eligible line count. Retries/duplicated batch work
-remain visible and cannot masquerade as a complete clean cost sample. The scheduler
-must reject incomplete, stale, corrupt or wrong-hash history and retain its existing
-stable fallback order.
+remain visible and cannot masquerade as a complete clean cost sample.
+
+A relink resolves exactly the books whose source changed, or every book after an
+engine change, so a cost bound to the exact source hash, line count and engine
+never matches a real run. The scheduler therefore scales a book's last complete
+cost per current eligible line. Rows must share one engine, so books compare in
+one unit; any single engine can rank them, because the order never decides output.
+Incomplete, duplicate, mixed-engine, corrupt or oversized history keeps the
+existing stable fallback order. `carried_book_costs` holds the complete costs of
+books a run did not attempt, from the restored `previous_perf_summary.json`, so a
+run that resolves few or no books does not erase the next run's history. Once a
+run completes a book, rows from other engines are dropped.
 
 Optional `--baseline-summary old/perf_summary.json --plan ner_plan.json --workers N`
 adds a coverage-qualified historical estimate. `--plan` takes the pinned NER plan,
@@ -136,10 +145,11 @@ One expensive remaining book can therefore keep a substantial estimate even afte
 thousands of short books finish. An incomplete book fraction never rounds the book
 percentage to 100.0%, or a positive historical estimate to `eta ~0:00`.
 
-Live historical costs require exact engine identity, current source-book hash,
-complete historical work and the **eligible** line count from a digest-checked book
-manifest. Planned row ranges cannot substitute for that count: headings, skipped
-rows and context escalation make them different. Metadata is loaded once, with an
+Live historical costs require the exact engine identity (they estimate absolute
+seconds) and complete historical work, scaled to the **eligible** line count from
+a digest-checked book manifest. Planned row ranges cannot substitute for that
+count: headings, skipped rows and context escalation make them different.
+Metadata is loaded once, with an
 8 MiB history/root-manifest cap, a 2 MiB per-book cap and a 64 MiB combined book
 manifest cap. Missing history or a history without matching completed engine
 entries avoids the manifest scan entirely.
