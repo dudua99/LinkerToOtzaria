@@ -16238,6 +16238,7 @@ _PA_MISHNAH_ACRONYM_RE = re.compile(
 # "וראה עוד מעדני ארץ (כלאים ב, א)": what one is told to see is a book, and the address is its own.
 _PA_MISHNAH_SEE_RE = re.compile(r"ו?(?:עיין|עי'|ע'|עיי'|ראה|ראו|ע\"ע)")
 _PA_MISHNAH_HERE_RE = re.compile(r"ו?(?:עוד|גם|כן|שם|היטב|לעיל|לקמן|להלן|כאן|בזה|מה|מש\"כ|מ\"ש)")
+_PA_MISHNAH_YERUSHALMI_BOOK_RE = re.compile(r"(?<!תרגום )(?<!מדרש )ירושלמי")
 # "אמרו חז"ל (אבות ב, ד)": the sages of the Mishnah, not a writer on it.
 _PA_MISHNAH_SAGES_RE = re.compile(r"[ושדכבלמה]{0,3}(?:חז\"ל|חכז\"ל|רז\"ל|ארז\"ל|אחז\"ל|אמז\"ל|אחכז\"ל)")
 _PA_MISHNAH_SAID_RE = re.compile(r"[ושדכבלמה]{0,3}(?:אמרו|אמרם|מאמרם|חכמינו|רבותינו|חכמים|דרשו)")
@@ -16446,6 +16447,8 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
             return other
         found, proved = _pa_mishnah_checked(bracket, quotes, vilna, whole)
         return found if proved else whole if vilna is not None or other is not None else None
+    if work is None and letter == 'ה' and _PA_MISHNAH_YERUSHALMI_BOOK_RE.search(bracket.source_title):
+        work = 'yerushalmi'  # a commentary on it: "וכן הוא ביבמות (פ"ח ה"ב)"
     if work == 'yerushalmi':
         whole = ref('yerushalmi', chapter)
         if whole is None or unit is None:

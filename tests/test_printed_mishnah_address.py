@@ -154,6 +154,15 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             ('ובירושלמי [פאה פ"א הל"ד]', [('פאה פ"א הל"ד', "Jerusalem Talmud Peah 1:4")]),
         ))
 
+    def test_a_commentary_on_the_yerushalmi_cites_it_without_its_name(self):
+        text, title = 'וכן הוא (סוטה פ"ח ה"ג) ע"ש', 'נועם ירושלמי על יבמות'
+        self.assertEqual(self.cites(text, title), [('סוטה פ"ח ה"ג', "Jerusalem Talmud Sotah 8:3")])
+        self.assertEqual(self.cites(text, 'תרגום ירושלמי'), [])
+        self.assertEqual(self.cites('וכן הוא (סוטה פ"ח מ"ג) ע"ש', title), [('סוטה פ"ח מ"ג', "Mishnah Sotah 8:3")])
+        for lead in ('הרמב"ם', "הלכות", 'דתניא', 'בתוספתא'):
+            for _, found in self.cites(lead + ' (סוטה פ"ח ה"ג)', title):
+                self.assertNotIn("Jerusalem", found)
+
     def test_a_tosefta_halakhah_needs_its_quotation_and_its_chapter_does_not(self):
         self.check((
             ('(תוספתא סוטה פ"ז ה"ב)', [('תוספתא סוטה פ"ז ה"ב', "Tosefta Sotah 7")]),
