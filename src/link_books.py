@@ -12224,8 +12224,10 @@ def _paren_daf_unknown_acronym(word) -> bool:
     """An acronym _paren_daf_owned_word rejects only for being unknown ("ובדמ"י").
 
     It may still be ordinary discourse, so a quotation's proof can accept the address.
-    With the article, or after "see in", it names a writer or a book ("הפ"י", "עברא"ש"): never.
+    With the article, or after "see (in)", it names a writer or a book ("הפ"י", "עברא"ש", "וער"ן"): never.
     """
+    if _fused_daf_owner(re.sub('^ו?ע(?=[א-ת])', '', word)):
+        return False
     return bool(re.search(r'[א-ת]["״][א-ת]', word)) and not (
         re.match(r'ו?[דכשבלמ]{0,2}ה[א-ת]+["״]|ו?[א-ת]?מהר|ו?[א-ת]?מוהר|ו?עי?ב(?!ש["״]ס|ו["״]?ז|ז["״]ל)[א-ת]*["״]', word) or _fused_daf_owner(word) or is_self_writing(word)
         or _PHRASE_WRITER_RE.match(word) or _PAREN_DAF_BOOK_WORD_RE.fullmatch(word)
@@ -12338,6 +12340,8 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
     own = alias_map[title]
     others = alias_map['']
     # "בפירקא קמא דסנהדרין", "בפרק בת' דביצה": the Aramaic and shortened spellings.
+    if len(clause) > 1 and clause[-1] in ('פירקא', 'פרקא') and _PAREN_DAF_EDGE_RE.fullmatch(clause[-2]):
+        clause = clause[:-1]  # "בריש פירקא דיבמות (דף ו)" names no chapter
     clause = [re.sub(r"^(ו?ד?[בדמ]?)פי?רקא$", r'\1פרק', w) for w in clause]
     clause = ["בתרא" if w in ("בת'", "בתר'") or w == 'אחרון' and i and _PHRASE_LOCATOR_RE.match(clause[i - 1]) else "קמא" if w == "קמ'" else w for i, w in enumerate(clause)]
     # From the Talmud's own voice on ("כדאמרינן ב...", "בגמ' ב...") the words are its place.
@@ -12350,9 +12354,9 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
             continue
         if _paren_daf_author_title(clause, i):
             return None  # "בעל המאור"
-        if re.fullmatch('ו?[בדלמכ]?ה?(?:מפרשים|ראשונים|אחרונים)', word) and (
+        if re.fullmatch('ו?[בדלמכ]?אלפסי?', word) and (
                 i + 1 == len(clause) or _PHRASE_LOCATOR_RE.match(clause[i + 1])):
-            return None  # "עיי' במפרשים במס' יבמות [צו ב] שהקשו", "נחלקו הראשונים בפסחים [נא ב]"
+            return None  # "וכ"כ באלפס במסכת קדושין [ד' ס"ו]"
         if _paren_daf_owned_word(word, own):
             if re.fullmatch(r"ו?ד?[בדמכ]?ה?(?:משנה|משנת|מתני'|מתניתין)", word):
                 # "משנה בסוף סוכה (דף נ"ו)": the mishnah, by its place in the Gemara; not
@@ -12373,7 +12377,8 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
             if i + (2 if pair else 1) == len(clause) or not re.match('[בדמכ]', prefix):
                 doubt = True
         if chapter_at is None and (_PHRASE_LOCATOR_RE.match(word) or _PHRASE_ORDINAL_LOCATOR_RE.match(word)
-                                   or _PAREN_DAF_EDGE_RE.fullmatch(word)):
+                                   or _PAREN_DAF_EDGE_RE.fullmatch(word)) and not (
+                word == 'דריש' and any(map(_PHRASE_LOCATOR_RE.match, clause[i + 1:]))):  # "קא דריש בפרק קמא"
             chapter_at = i
     item = clause[0] if clause else None
     list_item = (prefix.startswith('ו') if item is None else item.startswith('ו') and bool(
@@ -12640,18 +12645,21 @@ def _commentary_series_names():
     except (ModuleNotFoundError, AttributeError):
         return frozenset()
     names = (_NIQQUD_RE.sub('', _plain_quotes(title)).partition(' על ') for title in titles)
-    return frozenset(name for name, on, _ in names if on and len(name.split()) in (2, 3))
+    # "קדשי בדק הבית בפ"ק דזבחים", "באיזהו מקומן בזבחים [נ"ו א']": the Talmud's own terms.
+    return frozenset(name for name, on, _ in names if on and len(name.split()) in (2, 3)) - {
+        'בדק הבית', *_paren_chapter_table()}
 
 
-def _paren_daf_series_named(clause) -> bool:
+def _paren_daf_series_named(clause, address='', tractates=()) -> bool:
     """"וכמ"ש בפני יהושע במס' ר"ה [טז:]": clause_names_a_work knows only a whole title.
 
     Only right before the address, or before "על מסכת ...": these names are also plain words ("למראית העין",
     "תמימים לבדק הבית ... בכריתות").
     """
     names = _commentary_series_names() if len(clause) > 1 else ()
-    if not names:
-        return False
+    source = re.match(r'ו?(?:מ|דב)([^(\[<]+)', _plain_quotes(address))
+    if not names or source and source[1].strip() in tractates:
+        return False  # "ראיית הקצות החושן מבבא בתרא [קנ"א ע"ב]": he argues from the Gemara
     address = next((i for i, w in enumerate(clause) if _PHRASE_LOCATOR_RE.match(w) or _PHRASE_ORDINAL_LOCATOR_RE.match(w)
                     or _PAREN_DAF_EDGE_RE.fullmatch(w)), len(clause))
     return any(
@@ -12756,7 +12764,8 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         stop = starts[min(bisect.bisect_left(starts, end), len(starts) - 1)]
         if doubt and not _paren_daf_quoted(content, start, end, ref, stop):
             continue
-        if clause and (clause_names_a_work(linker, clause, title) or _paren_daf_series_named(clause)):
+        if clause and (clause_names_a_work(linker, clause, title) or _paren_daf_series_named(
+                clause, address, alias_map[''])):
             continue  # "בפני יהושע בכתובות (דף ז.)"
         home = (chapters[chapter_index][0] if chapter_index is not None and chapter_index < len(chapters)
                 else next((c for c, _ in chapters if c.overlaps(ref)), None))
@@ -12868,7 +12877,9 @@ def printed_tractate_decision(content, site, target_ref, ref_factory, stop=None)
     new_run = _qe_holds_run(tokens, new)
     if old_run and not new_run:
         return 'keep'  # the words quoted are on the record's own page
-    if title not in _PAREN_DAF_COMMON_TITLES or quote_evidence(tokens, new).proves or (new_run and not old_run):
+    # Only a printed tractate name can be a common word; a chapter's name is no "day".
+    if (title not in _PAREN_DAF_COMMON_TITLES or not _paren_daf_pattern(_fused_daf_books())[0].match(content, start)
+            or quote_evidence(tokens, new).proves or (new_run and not old_run)):
         return new
     return 'keep' if old_run else 'drop'  # "בשבת" may be the day: no proof either way
 

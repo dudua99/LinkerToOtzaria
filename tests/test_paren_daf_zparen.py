@@ -192,7 +192,6 @@ class ParenDafTest(unittest.TestCase):
         self.assertEqual(self.links(text, ner=[(anchor, parts, ['Berakhot 52a'])]), [(anchor, 'Berakhot 52a')])
 
     def test_a_record_inside_a_printed_tractate_bracket_follows_the_tractate(self):
-        parts = [('NUMBERED', 'דף ה\' ע"א')]
         for text, refs, expected in (
             # Sefaria's history read "(דף ה' ע"א)" as Yevamot: the printed tractate governs.
             ('והכי אמרינן ובכתובות (דף ה\' ע"א) הכי', ['Yevamot 5a'],
@@ -202,9 +201,12 @@ class ParenDafTest(unittest.TestCase):
             ('ופירש רש"י בכתובות (דף ה\' ע"א) הכי', ['Yevamot 5a'], []),
             # "בשבת" may be the day: without a quotation's proof nothing is linked.
             ('ואסור לעשות כן בשבת (דף ה\' ע"א) הכי', ['Yevamot 5a'], []),
+            # A chapter's own name is no such word.
+            ('כההיא דפרק מפנין (דף קכ"ח ע"א) הכי', ['Yevamot 5a'], [('דפרק מפנין (דף קכ"ח ע"א)', 'Shabbat 128a')]),
         ):
             with self.subTest(text=text, refs=refs):
-                self.assertEqual(self.links(text, ner=[('דף ה\' ע"א', parts, refs)]), expected)
+                anchor = text[text.index('(') + 1:text.index(')')]
+                self.assertEqual(self.links(text, ner=[(anchor, [('NUMBERED', anchor)], refs)]), expected)
         # A commentary on the printed tractate is its own reading.
         rashi = 'Rashi on Ketubot 5a'
         self.assertEqual(lb.printed_tractate_decision(
@@ -261,7 +263,6 @@ class ParenDafTest(unittest.TestCase):
             ('כדאמרינן בברכות (דף נא.) טרוקו', 'פני משה על תלמוד ירושלמי ברכות',
              [('בברכות (דף נא.)', 'Berakhot 51a')]),
             ('עבש"ס כתובות (דף ז.) הכי', '', [('כתובות (דף ז.)', 'Ketubot 7a')]),
-            ('ויש ראשונים בכתובות (כא) הכי', '', []),
             ('לשיטת הפוסקים מסוגיא דכתובות (כא) הכי', '', [('דכתובות (כא)', 'Ketubot 21')]),
             ('ויש בכתובות (כא) הכי', '', [('בכתובות (כא)', 'Ketubot 21')]),
             ('מתני\' פ"ק דקדושין (כ"ט א\'):', '', [('דקדושין (כ"ט א\')', 'Kiddushin 29a')]),
@@ -275,7 +276,8 @@ class ParenDafTest(unittest.TestCase):
             'ופירש רש"י בכתובות (דף כ"א) והר"ש', 'וכתב החת"ס בכתובות (דף ז.) ע"ש', 'וכתב הפ"י בכתובות (דף ז.) ע"ש',
             'ובחידושי לכתובות (דף ז.) ע"ש', 'ועיין בכתובות (דף ז.) ד"ה אלא', 'ומדברי הט״א בכתובות (דף ז.) ע"ש',
             'חולקים אותו, עברא"ש כתובות (דף ז.) דכתב', 'ועי\' עבח"מ בכתובות (דף ז.) הכי',
-            'עיי\' במפרשים במס\' כתובות [צו ב] שהקשו', 'מהש"ס בכתובות <sup class="footnote-marker">(ס)</sup> דף',
+            'דברי תוס\' שם ע"ש, וער"ן כתובות (דף ז.) על', 'להחמיר ע"ע וכ"כ נמי באלפס במסכת כתובות [ד\' ס"ו] גבי',
+            'מהש"ס בכתובות <sup class="footnote-marker">(ס)</sup> דף',
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.quoted(text), [])
@@ -343,7 +345,9 @@ class ParenDafTest(unittest.TestCase):
         self.assertEqual(self.cites('ובדמ"י איתא בגמ\' בכתובות (דף ז.) ע"ש'), [('בכתובות (דף ז.)', 'Ketubot 7a')])
 
     def test_the_spellings_of_a_chapter_number(self):
-        for text in ('כדמוכח בפירקא קמא דכתובות (דף ה.) הכי', 'כדמוכח בפרקא קמא דכתובות (דף ה.) הכי',
+        for text in ('כדמוכח בפירקא קמא דכתובות (דף ה.) הכי', 'כדאיתא בהדיא בריש פירקא דכתובות (דף ה.) הכי', 'הוא גופיה קא דריש בפירקא קמא דכתובות (דף ה.) הכי',
+                     'חזר ולקח מבעלים הראשונים בפ"ק דכתובות (דף ה.) הכי',
+                     'כדמוכח בפרקא קמא דכתובות (דף ה.) הכי',
                      'כדמוכח [ב]פ"ק דכתובות (דף ה.) הכי', 'כדמוכח ההוא דכתובות (דף ה.) הכי',
                      'כדמוכח בעובדא דכתובות (דף ה.) הכי'):
             with self.subTest(text=text):
@@ -410,7 +414,7 @@ class ParenDafTest(unittest.TestCase):
         text = 'וכמ"ש בפני יהושע במס\' כתובות [טז:] דכל'
         self.assertEqual(self.cites(text), [('במס\' כתובות [טז:]', 'Ketubot 16b')])
         model = types.ModuleType('sefaria.model')
-        model.library = NS(full_title_list=lambda lang: ['פני יהושע על כתובות', 'שער המלך על משנה תורה', 'כתובות'])
+        model.library = NS(full_title_list=lambda lang: ['פני יהושע על כתובות', 'שער המלך על משנה תורה', 'כתובות', 'בדק הבית על תורת הבית'])
         lb._commentary_series_names.cache_clear()
         self.addCleanup(lb._commentary_series_names.cache_clear)
         with mock.patch.dict(sys.modules, {'sefaria': types.ModuleType('sefaria'), 'sefaria.model': model}):
@@ -421,6 +425,8 @@ class ParenDafTest(unittest.TestCase):
                 ('כמ"ש בפני יהושע בפרק קמא דכתובות (דף ז.) דכל', []),
                 ('שראיתי בפני יהושע על מסכת הנ"ל בפרק קמא דכתובות (דף ז.) דכל', []),
                 ('להזיקו על שלקח ממנו עי\' בפני יהושע כתובות [טז ע"א] דכל', []),
+                ('קושית הפני יהושע דבכתובות (דף ז.) דכל', [('דבכתובות (דף ז.)', 'Ketubot 7a')]),
+                ('פרה קדשי בדק הבית בפ"ק דכתובות (דף ז.) דכל', [('דכתובות (דף ז.)', 'Ketubot 7a')]),
                 ('כתבו בפני רבים בכתובות (דף ז.) דכל', []),
                 ('כמבואר בפני יהושע מהא דאמרינן בכתובות (דף ז.) דכל', [('בכתובות (דף ז.)', 'Ketubot 7a')]),
                 ('כמבואר בפני הבית בכתובות (דף ז.) דכל', [('בכתובות (דף ז.)', 'Ketubot 7a')]),
