@@ -301,10 +301,17 @@ class ParenDafTest(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text), expected)
-        # "(פ"ח א')": chapter 8 mishnah 1, or daf 88a.
-        self.assertEqual(self.cites('כדאיתא בשבת (פ"ח א\') הכי'), [])
-        self.assertEqual(self.cites('כדאיתא בשבת (דף פ"ח א\') הכי'), [('בשבת (דף פ"ח א\')', 'Shabbat 88a')])
-        self.assertEqual(self.cites('כדאיתא בשבת (פ"ח ע"א) הכי'), [('בשבת (פ"ח ע"א)', 'Shabbat 88a')])
+        # "[פ"ב]": the second chapter or daf 82; an amud, a page word or the line's habit settles it.
+        for text, expected in (
+            ('כך פשוט בסנהדרין [פ"ב] ואם', []),
+            ('כך פשוט בסנהדרין (פ״ב) ואם', []),
+            ('כך פשוט בסנהדרין (פ"ב א\') ואם', [('בסנהדרין (פ"ב א\')', 'Sanhedrin 82a')]),
+            ('כך פשוט בסנהדרין (דף פ"ב) ואם', [('בסנהדרין (דף פ"ב)', 'Sanhedrin 82')]),
+            ('כמבואר בכתובות (ק"ה) ובסנהדרין (פ"ב) ואם', [
+                ('בכתובות (ק"ה)', 'Ketubot 105'), ('ובסנהדרין (פ"ב)', 'Sanhedrin 82')]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text), expected)
 
     def test_the_words_that_place_an_unprefixed_tractate(self):
         for text, expected in (
@@ -365,6 +372,28 @@ class ParenDafTest(unittest.TestCase):
                 with self.subTest(proven=proven), mock.patch.object(
                         lb, '_paren_daf_quoted', side_effect=lambda _c, _s, _e, ref, _stop, p=proven: ref.index.title == p):
                     self.assertEqual(self.cites('ותנן בפ\' ב"מ (דף ז:) הכי'), [expected])
+
+    def test_the_mishnah_is_cited_by_its_place_in_the_gemara(self):
+        for text, expected in (
+            ('וכהן גדול אוכל. משנה סוטה (דף י"ד) שכ"ג', [('סוטה (דף י"ד)', 'Sotah 14')]),
+            ('ומשנה שלימה היא בגיטין (ע"ו:) אם', [('בגיטין (ע"ו:)', 'Gittin 76b')]),
+            ('דשנינו במתניתין דשבת (דף ס"ד) מהא', [('דשבת (דף ס"ד)', 'Shabbat 64')]),
+            ('ועיין כסף משנה סוטה (דף י"ד) שכתב', []),  # a work on the Rambam
+            ('ועיין משנה ראשונה סוטה (דף י"ד) שכתב', []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text), expected)
+
+    def test_the_tractate_before_a_chapter_name_chooses_the_chapter(self):
+        # "המביא" is in Shabbat 129b-135b and in Ketubot 16a-30b of this fixture.
+        for text, expected in (
+            ('כדאיתא בכתובות פרק המביא (דף כ.) גבי', [('פרק המביא (דף כ.)', 'Ketubot 20a')]),
+            ('כדאיתא בשבת בפ\' המביא (דף ק"ל) גבי', [('בפ\' המביא (דף ק"ל)', 'Shabbat 130')]),
+            ('כדאיתא בכתובות פרק המביא (דף ק"ל) גבי', []),  # not a daf of Ketubot's chapter
+            ('כדאיתא בכתובות פרק מפנין (דף קכ"ח) גבי', []),  # Shabbat's chapter
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text), expected)
 
     def test_an_ambiguous_ner_citation_does_not_block(self):
         text = 'כדאמרינן בברכות (דף נא.) טרוקו'

@@ -12339,7 +12339,7 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
     others = alias_map['']
     # "בפירקא קמא דסנהדרין", "בפרק בת' דביצה": the Aramaic and shortened spellings.
     clause = [re.sub(r"^(ו?ד?[בדמ]?)פי?רקא$", r'\1פרק', w) for w in clause]
-    clause = ["בתרא" if w in ("בת'", "בתר'") else "קמא" if w == "קמ'" else w for w in clause]
+    clause = ["בתרא" if w in ("בת'", "בתר'") or w == 'אחרון' and i and _PHRASE_LOCATOR_RE.match(clause[i - 1]) else "קמא" if w == "קמ'" else w for i, w in enumerate(clause)]
     # From the Talmud's own voice on ("כדאמרינן ב...", "בגמ' ב...") the words are its place.
     quoting = max((i for i, w in enumerate(clause) if _PAREN_DAF_QUOTING_RE.fullmatch(w)), default=-1)
     located = max((i for i, w in enumerate(clause) if w in _FUSED_DAF_LEADS or any(
@@ -12352,7 +12352,13 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
             return None  # "בעל המאור"
         if _paren_daf_owned_word(word, own):
             if re.fullmatch(r"ו?ד?[בדמכ]?ה?(?:משנה|משנת|מתני'|מתניתין)", word):
-                doubt = True  # "משנה פ"ג דכריתות (דף י"ח:)": the mishnah, printed by its daf
+                # "משנה בסוף סוכה (דף נ"ו)": the mishnah, by its place in the Gemara; not
+                # "כסף משנה", "משנה ראשונה", "משנת חיים", which are works.
+                if word.endswith('משנת') or i and not (
+                        clause[i - 1] in _FUSED_DAF_LEADS or _paren_daf_discourse(clause[i - 1])) and (
+                        word == 'משנה') or i + 1 < len(clause) and re.fullmatch(
+                        'תורה|ברורה|למלך|ראשונה|אחרונה|שלמה|הלכה|סדורה', clause[i + 1]):
+                    doubt = True
             elif not _paren_daf_unknown_acronym(word):
                 return None  # "בחת"ס", "הט"א", "רש"י": another work or writer
             elif i > located:
@@ -12473,10 +12479,24 @@ def _paren_daf_bare_number(match) -> bool:
     return not match['page'] and (not match['amud'] or _PAREN_DAF_BARE_AMUD_RE.fullmatch(match['amud']) is not None)
 
 
-def _paren_daf_chapter_like(match) -> bool:
-    """"(פ"ח א')", "(פ"ה, ב)": daf 88a, or chapter 8 mishnah 1."""
-    return bool(not match['page'] and match['amud'] and re.fullmatch(r'פ["״”][א-ט]|פ[\'׳]', match['num'])
-                and re.fullmatch(r'[ \t]*,?[ \t]*[אב][\'׳]?', match['amud']))
+_PAREN_DAF_CHAPTER_LIKE_RE = re.compile(r'[(\[][ \t]*פ(?:["״”]([א-ט])|[\'׳])[ \t]*[)\]]$')
+_PAREN_DAF_PLAIN_NUMBER_RE = re.compile(r'[(\[][ \t]*((?!פ)(?:[א-ת]{1,2}["״”][א-ת]|[א-ת][\'׳]?))[ \t]*[)\]]')
+
+
+def _paren_daf_chapter_like(content, start, end, chapters) -> bool:
+    """"בסנהדרין [פ"ב]": daf 82, or the second chapter.
+
+    Not when the tractate has no such chapter, or the line prints another bare number
+    that no chapter reaches ("חולין (ק"ה) ... יומא (פ"ו)"). An amud settles it: "(פ"ח א')".
+    """
+    match = _PAREN_DAF_CHAPTER_LIKE_RE.search(content, start, end)
+    if match is None or match[1] and chapters and _numeral(match[1]) > len(chapters):
+        return False
+    for other in _PAREN_DAF_PLAIN_NUMBER_RE.finditer(content, max(0, start - 1500), end + 1500):
+        letters = re.sub(r'[^א-ת]', '', other[1])
+        if _is_canonical_numeral(letters) and _numeral(letters) > _PAREN_DAF_MAX_CHAPTERS:
+            return False
+    return True
 
 
 def _paren_daf_marker_neighbour(content, match, daf) -> bool:
@@ -12527,8 +12547,6 @@ def paren_daf_sites(content, books, in_range):
                     or _paren_daf_marker_neighbour(content, match, daf)):
                 doubt = True
             lead = clause, chapter, edge, doubt
-        elif _paren_daf_chapter_like(match):
-            lead = *lead[:3], True
         found.append((match.start(), match.end(), title, daf, side, lead))
     return found
 
@@ -12681,6 +12699,8 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         address = content[start:end]
         if doubt and not _paren_daf_book_before(clause) and _PAREN_DAF_GEMARA_AFTER_RE.match(content[end:end + 120]):
             doubt = False  # "וראיה ... חולין (נח ע"א) דאמר רבא": the Talmud speaks right after it
+        if _paren_daf_chapter_like(content, start, end, chapters_of.get(title, ())):
+            doubt = True
         if rif_paged or yerushalmi and not _PAREN_DAF_BAVLI_MARK_RE.search(_plain_quotes(' '.join(clause))):
             doubt = True  # a Yerushalmi commentary's daf may be the Yerushalmi's own
         if mishnah and side and not re.search(r'דף|ד[\'׳]|[.:][ \t]*[)\]]|ע["״]', address):
@@ -12766,17 +12786,23 @@ def printed_bracket_sites(content, ref_factory, *, linker=None, source_title='',
         address = _paren_daf_address(match) if title is not None else None
         if address is None or _fused_daf_ref(title, address[0], address[1], ref_factory) is None:
             continue
-        if _paren_daf_bare_number(match) and (match.start(), match.end()) not in accepted:
-            continue  # "(ד ב)": without proof it governs nothing
+        if _PAREN_DAF_BARE_AMUD_RE.fullmatch(match['amud'] or '') and (match.start(), match.end()) not in accepted:
+            continue  # "(ד ב)", "(דף ד ב)": where it is not accepted it governs nothing
         sites.append((match.start(), match.end(), match.start('open'), title,
                       accepted.get((match.start(), match.end()))))
-    for start, end, key, daf, side, _ in paren_chapter_daf_sites(content, table, alias_map):
+    for start, end, key, daf, side, lead in paren_chapter_daf_sites(content, table, alias_map):
+        if lead[3] and (start, end) not in accepted:
+            continue  # words that leave the chapter in doubt govern nothing
         ref = _fused_daf_ref(key[0], daf, side, ref_factory)
         chapters = chapters_of.get(key[0], ())
         if ref is None or key[1] >= len(chapters) or not chapters[key[1]][0].overlaps(ref):
             continue
         open_at = max(content.rfind('(', start, end), content.rfind('[', start, end))
         sites.append((start, end, open_at, key[0], accepted.get((start, end))))
+    # A chapter named only by a shortened or a bare name governs its bracket where it is accepted.
+    known = {(site[0], site[1]) for site in sites}
+    sites += [(start, end, max(content.rfind('(', start, end), content.rfind('[', start, end)), ref.index.title, ref)
+              for (start, end), ref in accepted.items() if (start, end) not in known]
     return sites
 
 
@@ -12865,6 +12891,20 @@ def _paren_bavli_chapters(words, table, holds, *, whole=False):
     return found
 
 
+def _paren_chapter_owner(words, alias_map):
+    """The tractate printed right before a chapter's name ("בנדה פרק האשה (דף נ"ט)"), or None."""
+    while words and re.fullmatch("ו?[בדמ]?(?:ריש|סוף|שלהי|גמ'|גמרא)", words[-1]):
+        words = words[:-1]
+    if not words or re.search(r'[.:;)\]]$', words[-1]):
+        return None
+    last = words[-1].strip('()[],')
+    titles = [title for title, own in alias_map.items() if title and _paren_daf_other_tractate(last, own)]
+    if not titles and len(words) > 1:
+        pair = f"{words[-2].strip('()[],')} {last}"
+        titles = [title for title, own in alias_map.items() if title and _paren_daf_other_tractate(pair, own)]
+    return titles[0] if len(titles) == 1 else None
+
+
 def paren_chapter_phrase_sites(content, table, alias_map, done, chapter_holds):
     """paren_chapter_daf_sites for a chapter's name that is shortened, abbreviated, shared
     by two tractates, or printed without "פרק".
@@ -12925,6 +12965,8 @@ def paren_chapter_phrase_sites(content, table, alias_map, done, chapter_holds):
                 or any(_paren_daf_owned_word(w) and not re.search(r'[א-ת]["״][א-ת]', w) for w in name)):
             continue
         chapters = _paren_bavli_chapters(name, table, holds)
+        owner = _paren_chapter_owner(words[:at], alias_map)
+        chapters = {key: full for key, full in chapters.items() if key[0] == owner} or chapters
         if len(chapters) != 1:
             chapters = {key: True for key, full in chapters.items() if full}
             if len(chapters) != 1 or len(name) < 2:
@@ -12938,7 +12980,7 @@ def paren_chapter_phrase_sites(content, table, alias_map, done, chapter_holds):
         # is the name of several chapters ("המביא") rests on the daf alone.
         if any('"' in w for w in name) or len(name) == 1 and (
                 len(name[0]) < 4 or len(table.get(joined, ())) > 1 or name[0] in _PHRASE_WEAK_WORDS):
-            doubt = True
+            doubt = doubt or owner != title or '"' in joined
         found.append((tokens[at][1], match.end(), (title, index), *address, (clause, None, None, doubt)))
     return found
 
@@ -12981,6 +13023,8 @@ def paren_chapter_daf_sites(content, table, alias_map):
         (key,) = keys
         if any(_paren_daf_other_tractate(w, alias_map['']) for w in words[at + 1:]):
             continue  # "בפרק מפנין דשבת": a tractate's own address (paren_daf_sites)
+        if _paren_chapter_owner(words[:at], alias_map) not in (None, key[0]):
+            continue  # "בנדה פרק האשה (דף נ"ט)": not that chapter of Pesachim (paren_chapter_phrase_sites)
         start = tokens[at][1]
         lead = _paren_daf_lead(content, start, 'וב' if words[at].startswith('ו') else 'ב', key[0], alias_map)
         if lead is None:
