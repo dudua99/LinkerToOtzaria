@@ -267,6 +267,53 @@ class RelinkWorkflowContractTest(unittest.TestCase):
         )
         self.assertNotIn('REMOTE_SNAPSHOT_DIGEST="$(gh release view', workflow)
 
+    def test_same_host_snapshot_handoff_is_decompressed_in_place(self):
+        # The handoff is read once, where SeforimLibrary left it: no ~1.5 GB workspace
+        # copy, no second hash, no hash-then-reread window (ci/unpack_snapshot_handoff.py,
+        # tests/test_unpack_snapshot_handoff.py). Anything else is the old download.
+        workflow = (Path(__file__).parents[1] / ".github/workflows/relink.yml").read_text(
+            encoding="utf-8"
+        )
+        segment = workflow.split("- name: Fetch inputs (snapshot = source clock", 1)[1]
+        segment = segment.split("- name: Restore exact prior-attempt NER checkpoint", 1)[0]
+        self.assertIn("LINKER_HANDOFF_DIR: /opt/otzaria-cache/linker-handoff", segment)
+        handoff = segment.split('if [ -f "$LOCAL_SNAPSHOT" ]; then', 1)[1]
+        handoff, fallback = handoff.split('if [ "$SNAPSHOT_FROM_HANDOFF" != true ]; then', 1)
+        self.assertIn(
+            'python3 ci/unpack_snapshot_handoff.py "$LOCAL_SNAPSHOT" "$SNAPSHOT_SHA256" '
+            "inputs/lines_snapshot.db",
+            handoff,
+        )
+        self.assertIn("SNAPSHOT_FROM_HANDOFF=true", handoff)
+        self.assertIn("::warning::same-host snapshot handoff $LOCAL_SNAPSHOT was rejected", handoff)
+        self.assertNotIn('cp "$LOCAL_SNAPSHOT"', segment)
+        self.assertNotIn('sha256sum "$LOCAL_SNAPSHOT"', segment)
+        # The flag exists on every path, including standalone mode (set -u).
+        self.assertIn(
+            "SNAPSHOT_FROM_HANDOFF=false\n"
+            '          if [ -n "$LIBRARY_RUN_ID" ] || [ -n "$SNAPSHOT_SHA256" ]; then',
+            segment,
+        )
+        # A rejected or absent handoff downloads and verifies the release as before.
+        self.assertIn('gh release download "$SNAPSHOT_TAG"', fallback.split("else\n", 1)[0])
+        self.assertIn(
+            'echo "$SNAPSHOT_SHA256  inputs/lines_snapshot.db.zst" | sha256sum -c -',
+            fallback.split("else\n", 1)[0],
+        )
+        # Only a downloaded .zst is hashed again and decompressed; the handoff is not.
+        self.assertEqual(segment.count("unzstd -f inputs/lines_snapshot.db.zst"), 1)
+        self.assertIn(
+            'if [ "$SNAPSHOT_FROM_HANDOFF" = true ]; then\n'
+            "            # Already decompressed in place; these are the very bytes that hashed to it.\n"
+            '            echo "snapshot_zst_sha256=$SNAPSHOT_SHA256" >> "$GITHUB_OUTPUT"\n'
+            "          else\n"
+            '            ACTUAL_SNAPSHOT_SHA="$(sha256sum inputs/lines_snapshot.db.zst | cut -d\' \' -f1)"\n'
+            '            echo "snapshot_zst_sha256=$ACTUAL_SNAPSHOT_SHA" >> "$GITHUB_OUTPUT"\n'
+            "            unzstd -f inputs/lines_snapshot.db.zst\n"
+            "          fi\n",
+            segment,
+        )
+
     def test_manual_mode_resolves_the_snapshot_release_from_db_provenance(self):
         # The SeforimLibrary DB release stopped publishing a second copy of
         # lines_snapshot.db.zst (build provenance schema_version 5 on): the bytes

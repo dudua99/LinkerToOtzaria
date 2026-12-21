@@ -658,21 +658,29 @@ jobs:
           # dispatching build's content-addressed pre-release (the DB being built right
           # now); standalone mode takes the latest final DB release.
           rm -f inputs/lines_snapshot.db.zst
+          SNAPSHOT_FROM_HANDOFF=false
           if [ -n "$LIBRARY_RUN_ID" ] || [ -n "$SNAPSHOT_SHA256" ]; then
             SNAPSHOT_TAG="lines-snapshot-sha256-$SNAPSHOT_SHA256"
             # Serial relink must link the exact snapshot this build produced, so the
             # pinned digest is mandatory before any bytes are accepted (fail-closed).
             [[ "$SNAPSHOT_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::serial relink requires snapshot_sha256 to verify the snapshot handoff"; exit 1; }
             # SAME-HOST HANDOFF: the parent build runs on this very machine and leaves the
-            # snapshot it just published at a content-addressed local path. Take it from
-            # there when its bytes hash to the pinned digest (the same check the download
-            # makes) — otherwise fall through to the release, exactly as before. This
-            # replaced a 9-minute download of bytes that were created beside this runner.
+            # snapshot it just published at a content-addressed local path. Decompress it
+            # from there, in place: one read feeds both sha256 and zstd, and the .db takes
+            # its name only when that read hashed to the pinned digest (the same check the
+            # download makes). No workspace copy of the ~1.5 GB .zst, no second hash, no
+            # hash-then-reread window. Anything else falls through to the release, exactly
+            # as before. This replaced a 9-minute download of bytes created beside this runner.
             LOCAL_SNAPSHOT="$LINKER_HANDOFF_DIR/snapshots/$SNAPSHOT_SHA256/lines_snapshot.db.zst"
-            if [ -f "$LOCAL_SNAPSHOT" ] && [ "$(sha256sum "$LOCAL_SNAPSHOT" | cut -d' ' -f1)" = "$SNAPSHOT_SHA256" ]; then
-              echo "Serial mode: same-host snapshot handoff $LOCAL_SNAPSHOT (sha256 verified, no download) for SeforimLibrary run $LIBRARY_RUN_ID:$PARENT_RUN_ATTEMPT"
-              cp "$LOCAL_SNAPSHOT" inputs/lines_snapshot.db.zst
-            else
+            if [ -f "$LOCAL_SNAPSHOT" ]; then
+              if python3 ci/unpack_snapshot_handoff.py "$LOCAL_SNAPSHOT" "$SNAPSHOT_SHA256" inputs/lines_snapshot.db; then
+                SNAPSHOT_FROM_HANDOFF=true
+                echo "Serial mode: same-host snapshot handoff $LOCAL_SNAPSHOT (sha256 verified while decompressing in place, no download, no copy) for SeforimLibrary run $LIBRARY_RUN_ID:$PARENT_RUN_ATTEMPT"
+              else
+                echo "::warning::same-host snapshot handoff $LOCAL_SNAPSHOT was rejected (reason above); downloading the release instead"
+              fi
+            fi
+            if [ "$SNAPSHOT_FROM_HANDOFF" != true ]; then
             echo "Serial mode: snapshot release $SNAPSHOT_TAG for SeforimLibrary run $LIBRARY_RUN_ID:$PARENT_RUN_ATTEMPT (no verified same-host handoff)"
             gh release download "$SNAPSHOT_TAG" -R Otzaria/SeforimLibrary \
               -p lines_snapshot.db.zst -D inputs --clobber
@@ -732,9 +740,14 @@ jobs:
               [[ "$(sha256sum inputs/lines_snapshot.db.zst | cut -d' ' -f1)" == "${REMOTE_SNAPSHOT_DIGEST#sha256:}" ]]
             fi
           fi
-          ACTUAL_SNAPSHOT_SHA="$(sha256sum inputs/lines_snapshot.db.zst | cut -d' ' -f1)"
-          echo "snapshot_zst_sha256=$ACTUAL_SNAPSHOT_SHA" >> "$GITHUB_OUTPUT"
-          unzstd -f inputs/lines_snapshot.db.zst
+          if [ "$SNAPSHOT_FROM_HANDOFF" = true ]; then
+            # Already decompressed in place; these are the very bytes that hashed to it.
+            echo "snapshot_zst_sha256=$SNAPSHOT_SHA256" >> "$GITHUB_OUTPUT"
+          else
+            ACTUAL_SNAPSHOT_SHA="$(sha256sum inputs/lines_snapshot.db.zst | cut -d' ' -f1)"
+            echo "snapshot_zst_sha256=$ACTUAL_SNAPSHOT_SHA" >> "$GITHUB_OUTPUT"
+            unzstd -f inputs/lines_snapshot.db.zst
+          fi
 
       - name: Restore exact prior-attempt NER checkpoint
         if: inputs.target == 'kaggle'
