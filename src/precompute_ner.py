@@ -81,12 +81,28 @@ def _raw_cache():
     return _RAW_CACHE
 
 
+def _mark_recently_used(cache, texts):
+    """Make RawNerCache.prune() least-recently-used instead of oldest-written.
+
+    prune() evicts by mtime and a read never moved it, so an entry hit every week
+    went first once it was old. Refresh it on each verified hit. This lives here,
+    not in raw_ner_cache.py, because that file is a NER stage-identity source:
+    editing it re-keys the cache and so discards every stored result once. A failed
+    touch only leaves this one entry in write order.
+    """
+    try:
+        os.utime(cache._path(cache._key(texts, "he")))
+    except OSError:
+        pass
+
+
 def _recognize_batch(url, texts, label):
     """A cache-only producer never probes or loads the model service."""
     cache = _raw_cache()
     if cache is not None:
         cached = cache.get(texts, lang="he")
         if cached is not None:
+            _mark_recently_used(cache, texts)
             return cached
     key = (os.getpid(), url, os.environ.get("LINKER_NER_SERVICE_ID", ""))
     if time.monotonic() >= _READY_UNTIL.get(key, 0):
