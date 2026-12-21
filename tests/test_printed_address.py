@@ -57,6 +57,20 @@ class PrintedAddressCoreTest(unittest.TestCase):
         for text in ("(אב 3 בדה\"ס)", "(בדה\"ס אב 3)", "(אב 3, הערה)", "אב 3", "(אב 3", "אב 3)", "()", "( )", "(;)"):
             self.assertEqual(self.cites(text), [], text)
 
+    def test_a_space_joins_only_where_the_family_allows_it_and_the_book_changes(self):
+        self.assertEqual(self.cites("(אב 3 גד 5)"), [])
+        with mock.patch.object(lb, "_PA_SPACED_LISTS", frozenset({"toy"})):
+            self.assertEqual(self.cites("(אב 3 גד 5)"), [("אב 3", "אב 3"), ("גד 5", "גד 5")])
+            for text in ("(אב 3 5)", "(אב 3 אב 5)", "(אב 3 הערה)"):
+                self.assertEqual(self.cites(text), [], text)
+
+    def test_lead_words_drop_a_glued_note_number(self):
+        text = "וכתב הטומאה12ובתוספתא {ותוס' (אב 3)"
+        bracket = lb._PrintedBracket(text, text.index("("), len(text) - 1, text, text.index("("), len(text) - 1,
+                                     _Ref, None, "", None)
+        self.assertEqual(bracket.lead_words[-2:], ["ובתוספתא", "ותוס'"])
+        self.assertIsNone(bracket.tagged)
+
     def test_taken_and_rejected(self):
         text = "(אב 3, גד 5)"
         self.assertEqual(self.cites(text, taken=[(1, 3)]), [("גד 5", "גד 5")])
