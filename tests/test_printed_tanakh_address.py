@@ -164,6 +164,10 @@ class PrintedTanakhAddressTest(unittest.TestCase):
             # "א'" is the book's part: I Chronicles 20:6.
             ('[דה"א, י"א, כ"ג; א\', כ\', ו\']', [('דה"א, י"א, כ"ג', 'I Chronicles 11:23')]),
             ('(בראשית כ"ב ע"ב)', []),  # some book's page
+            ('(ישעיה פו)', []),  # a page, not "פרק ו"
+            ('(ישעי\' ה"א)', []),
+            ('(תהלים מזמור צב)', []),  # Midrash Tehillim
+            ('(ישעיה יז ה, פרק י)', [('ישעיה יז ה', 'Isaiah 17:5')]),
             ('(תהלים צב ע"א) שנאתי השומרים', []),
             ('(משפטים טו)', []),  # the portion, not "from שפטים"
             ('(שופטים יז, ח)', []),  # or Deuteronomy 17:8, in the portion
@@ -247,12 +251,23 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         with mock.patch.object(lb, '_tanakh_skeleton_index', side_effect=ModuleNotFoundError):
             self.assertEqual(self.printed('(ישעיה יז, ה)'), [])
 
-    def test_a_heading_that_names_a_commentator(self):
-        ref, text = Ref('Isaiah 17:5'), 'לשון אסיפה. (ישעיה יז, ה)'
-        for found, expected in ((None, ref), (False, None), ('segment', 'segment')):
+    def test_a_recurring_heading(self):
+        ref = Ref('Isaiah 17:5')
+
+        def linked(label, text, found=None):
+            at = text.index('ישעיה')
             with mock.patch.object(lb, 'labeled_commentary_ref', return_value=found):
-                self.assertEqual(lb._pa_tanakh_under_heading('רד"ק', ref, text, 13, 23, Ref), expected)
-        self.assertIs(lb._pa_tanakh_under_heading(None, ref, text, 13, 23, Ref), ref)
+                return lb._pa_tanakh_under_heading(label, ref, text, at, text.index(')'), Ref)
+        closing = 'לשון אסיפה. (ישעיה יז, ה)'
+        self.assertIsNone(linked('רד"ק', closing, False))
+        self.assertEqual(linked('רד"ק', closing, 'segment'), 'segment')
+        for label in ('מדרש רבה', 'זהר', 'עקדה'):  # the place is the work's own
+            self.assertIsNone(linked(label, closing))
+            self.assertIsNone(linked(label, 'לשון אסיפה... <small>(ישעיה יז, ה)</small>.'))
+            self.assertIs(linked(label, 'והיה כאסף קציר (ישעיה יז, ה).'), ref)
+            self.assertIs(linked(label, 'אמר. (ישעיה יז, ה) והיה כאסף'), ref)
+        for label in (None, 'פסוק ב', 'סימן יא', 'כ"ג', 'יד'):
+            self.assertIs(linked(label, closing), ref)
 
     def test_through_process_batch(self):
         self.assertEqual(self.batch('כדכתיב (ישעיה יז, ה) והיה, ובישעיה (י, ו) בגוי חנף'),

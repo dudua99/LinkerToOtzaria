@@ -16252,7 +16252,9 @@ def _pa_tanakh_chapter(token, book):
 
     The second is None where the chapter has no "פ", which then says nothing of the verse's.
     """
-    for pe in (False, True):
+    if token.startswith('ה') and '"' in token and re.sub(r"[^א-ת]", "", token) == 'הא':
+        return None, None  # "(ישעי' ה"א)": 61 misprinted, or 5:1
+    for pe in (False, True)[:1 + ('"' in token)]:  # "(שמות פח)" is a page of the Zohar
         value = _pa_tanakh_number(token, pe=pe)
         if value is not None and value <= _PA_TANAKH_BOOKS[book][0]:
             return value, pe if token.startswith('פ') else None
@@ -16509,7 +16511,10 @@ def _pa_tanakh_continued(bracket, pos, prev):
         return
     end, new_chapter, verse, last, new_mark = place
     if text.startswith('פ', at) and re.compile(_PA_TANAKH_CHAPTER_WORD).match(text, at, close):
-        yield from _pa_tanakh_reading(bracket, pos, book, place, spelling)
+        if lead == ';' or verse is not None and lead != ' ':
+            yield from _pa_tanakh_reading(bracket, pos, book, place, spelling)
+        else:  # "(ויקרא כג פרק א)": a chapter of the commentary on Leviticus 23
+            yield end, ('tanakh', book, new_chapter, verse, '?', spelling), lambda: None
         return
     if ibid:
         number = _pa_tanakh_number(text[at:_PA_TANAKH_PLACE_RE.match(text, at, close).end('c')])
@@ -16645,8 +16650,8 @@ def _pa_tanakh_ref(bracket, pos, end, book, chapter, verse, last, spelling, proo
     left, right = _pa_tanakh_support(index, ref, before, after)
     if max(left, right) < proof:
         return None
-    if verse is None and max(left, right) < 2 and re.search(r"סי(?:מן|')", bracket.text[pos:end]):
-        return None  # "במדרש שוחר טוב [תהלים סימן צ"ב]"
+    if verse is None and max(left, right) < 2 and re.search(r"סי(?:מן|')|מזמור", bracket.text[pos:end]):
+        return None  # "במדרש שוחר טוב [תהלים סימן צ"ב]", "(תהלים מזמור קו)"
     if spelling == 'portion' and not scripture and max(left, right) < 2:
         return None
     if spelling == 'שופטים' and (16, 18) <= (chapter, verse or 18) <= (21, 9) and max(left, right) < 2 and (
@@ -16764,15 +16769,32 @@ def _pa_tanakh_quoted(bracket, ref):
     return max(_pa_tanakh_support(_tanakh_skeleton_index(), ref, before, after)) >= 2
 
 
-def _pa_tanakh_under_heading(label, ref, content, start, end, ref_factory):
-    """What a printed address links to under a heading that names a commentary, or None.
+# Headings that place a line in its own book, and name no other work.
+_PA_TANAKH_PLACE_HEADING_RE = re.compile(
+    r"(?:פסוק|פסוקים|פרק|סימן|סי'|משנה|הלכה|פסקה|חלק|שער|דף|פרשה|פרשת|אות|פירוש|מאמר|דרוש|מצוה|שאלה|תשובה"
+    r"|תורה|נביאים|כתובים|הקדמה|פתיחה|הערות|מתני')(?![א-ת\"']).*")
 
-    "<h4>רד"ק</h4>" over "... (שמ"א יד יז)" is Radak's words there: see labeled_commentary_ref.
+
+def _pa_tanakh_under_heading(label, ref, content, start, end, ref_factory):
+    """What a printed address links to under a recurring heading, or None.
+
+    Aspaklaria closes an extract with its place in the work the heading names: "... יהיה.
+    (שמ"א יד יז)" under "<h4>רד"ק</h4>" is Radak there (see labeled_commentary_ref), and
+    "... בדין. (משפטים טו)", "... אלהים. (בראשית ח ב)" under "<h4>מדרש רבה</h4>" are the midrash's
+    own sections, no verses.
     """
     if label is None or ref.index.title not in _PA_TANAKH_BOOKS:
         return ref
-    labeled = labeled_commentary_ref(label, ref, content, *_citation_bounds(content, start, end), ref_factory)
-    return ref if labeled is None else labeled or None
+    open_at, close_end = _citation_bounds(content, start, end)
+    labeled = labeled_commentary_ref(label, ref, content, open_at, close_end, ref_factory)
+    if labeled is not None:
+        return labeled or None
+    before = _HTML_TAG_RE.sub('', content[:open_at]).rstrip()
+    closes = before.endswith(('.', ':', '…')) and not re.search(r'[א-ת]', _HTML_TAG_RE.sub('', content[close_end:]))
+    label = _plain_quotes(label)
+    if not closes or _PA_TANAKH_PLACE_HEADING_RE.fullmatch(label) or _pa_tanakh_number(label):
+        return ref
+    return None
 # == end PA family: tanakh ==
 
 # == PA family: mishnah, yerushalmi, tosefta ==
