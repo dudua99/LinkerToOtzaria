@@ -11745,7 +11745,7 @@ def _tractate_names() -> dict:
     """{printed Hebrew name: tractate} over the Mishnah's and the Bavli's tractates."""
     try:
         from sefaria.model import library
-    except ModuleNotFoundError:
+    except ImportError:
         return {}  # unit tests without the library
 
     owners = collections.defaultdict(set)
@@ -12000,7 +12000,7 @@ def _portion_names() -> dict:
     """{Hebrew name: normal ref} of the weekly portions, from the Torah books' own structure."""
     try:
         from sefaria.model import Term, library
-    except ModuleNotFoundError:
+    except ImportError:
         return {}  # unit tests without the library
 
     names = {}
@@ -12086,7 +12086,7 @@ def _tractate_page_words(tractate: str) -> tuple:
     """({daf section: its skeleton words}, {word: the number of pages that hold it})."""
     try:
         from sefaria.model import Ref
-    except ModuleNotFoundError:
+    except ImportError:
         return {}, collections.Counter()  # unit tests without the library
     pages, held = {}, collections.Counter()
     try:
@@ -13825,7 +13825,7 @@ def _commentary_series_names():
     try:
         from sefaria.model import library
         titles = library.full_title_list('he')
-    except (ModuleNotFoundError, AttributeError):
+    except (ImportError, AttributeError):
         return _PAREN_DAF_SERIES
     names = (_NIQQUD_RE.sub('', _plain_quotes(title)).partition(' על ') for title in titles)
     # "קדשי בדק הבית בפ"ק דזבחים", "באיזהו מקומן בזבחים [נ"ו א']": the Talmud's own terms.
@@ -13891,7 +13891,7 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         return _fused_daf_ref(title, daf, None, ref_factory) is not None
     try:
         books, chapter_books, table = _fused_daf_books(), _bavli_chapter_books(), _paren_chapter_table()
-    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+    except ImportError:  # unit tests that run without Sefaria's library
         return []
     chapters_of = {book: chapters for book, _, chapters in chapter_books}
     alias_map = _paren_daf_pattern(books)[2]
@@ -13999,7 +13999,7 @@ def printed_bracket_sites(content, ref_factory, *, linker=None, source_title='',
         return []  # their own pages: the record may read the bracket rightly
     try:
         books, chapter_books, table = _fused_daf_books(), _bavli_chapter_books(), _paren_chapter_table()
-    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+    except ImportError:  # unit tests that run without Sefaria's library
         return []
     chapters_of = {book: chapters for book, _, chapters in chapter_books}
     regex, lookup, alias_map = _paren_daf_pattern(books)
@@ -18477,7 +18477,7 @@ def _pa_bavli_pages(bracket, pos):
 def _pa_bavli(bracket, pos, prev):
     try:
         names, lookup, _ = _pa_bavli_names(_fused_daf_books())
-    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+    except ImportError:  # unit tests that run without Sefaria's library
         return
     text, close = bracket.text, bracket.close
     name = names.match(text, pos, close)
