@@ -12354,9 +12354,12 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
             continue
         if _paren_daf_author_title(clause, i):
             return None  # "בעל המאור"
-        if re.fullmatch('ו?[בדלמכ]?אלפסי?', word) and (
-                i + 1 == len(clause) or _PHRASE_LOCATOR_RE.match(clause[i + 1])):
-            return None  # "וכ"כ באלפס במסכת קדושין [ד' ס"ו]"
+        if (i + 1 == len(clause) or _PHRASE_LOCATOR_RE.match(clause[i + 1])) and (
+                re.fullmatch('ו?[בדלמכ]?אלפסי?|ו?ש?כ"כ', word) or word == 'מ"ש' and i and re.fullmatch(
+                    "ו?(?:עיין|עיי?'|ע'|יעויי?ן|ראה)", clause[i - 1])):
+            # "וכ"כ באלפס במסכת קדושין [ד' ס"ו]", "כתבו התוספות ... וכ"כ בפ' התכלת (דף מ"ט)",
+            # "עי' מ"ש בסוכה (כ ע"ב), שהארכתי": the writer's own words there.
+            return None
         if _paren_daf_owned_word(word, own):
             if re.fullmatch(r"ו?ד?[בדמכ]?ה?(?:משנה|משנת|מתני'|מתניתין)", word):
                 # "משנה בסוף סוכה (דף נ"ו)": the mishnah, by its place in the Gemara; not
