@@ -12,7 +12,7 @@ from test_recovery_evidence import lb, citation, NS
 
 TORAH = {'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy'}
 TANAKH = TORAH | {'Joshua', 'II Kings', 'I Kings', 'Isaiah', 'Esther', 'Psalms'}
-BAVLI = {'Berakhot', 'Yevamot', 'Bava Kamma', 'Shabbat', 'Sanhedrin', 'Kiddushin', 'Niddah'}
+BAVLI = {'Berakhot', 'Yevamot', 'Chullin', 'Bava Kamma', 'Shabbat', 'Sanhedrin', 'Kiddushin', 'Niddah'}
 NAMES = {'ברכות': 'Berakhot', 'יבמות': 'Yevamot', 'ב"ק': 'Bava Kamma', 'שבת': 'Shabbat', 'חלה': 'Challah',
          'סנהדרין': 'Sanhedrin', 'קידושין': 'Kiddushin', 'קדושין': 'Kiddushin', 'סוטה': 'Sotah',
          'מגילה': 'Megillah', 'תרומות': 'Terumot', 'נדה': 'Niddah', 'מקואות': 'Mikvaot'}
@@ -31,7 +31,7 @@ TEXTS = {
 
 class Ref:
     def __init__(self, text):
-        match = re.fullmatch(r"(.+?)(?: (\d+)(?::(\d+))?(?:-(\d+))?)?", text)
+        match = re.fullmatch(r"(.+?)(?: (\d+)[ab]?(?::(\d+))?(?:-(\d+))?)?", text)
         title = match[1]
         known = (title in TANAKH or title in BAVLI or title.startswith((
             'Shulchan Arukh, ', 'Tur, ', 'Mishnah', 'Midrash Tehillim', 'Chayyei Adam', 'Jerusalem Talmud ',
@@ -110,6 +110,7 @@ class ResponsaTest(OtherWorkCase):
             'ומצאתי בשו"ת זרע אמת חלק יו"ד סי\' פ"א שהאריך',
             'ועיין נודע ביהודה <small>[תניינא חלק יו"ד סי\' פ"א]</small>',
             'והח״ס יו״ד סי׳ פ״א כתב',
+            'ומצאתי להמחבר בתשובתו יו"ד סי\' פ"א שכתב',
         ):
             anchor = re.search(r'יו["״]ד סי[\'׳] פ["״]א', text).group()
             with self.subTest(text=text):
@@ -125,8 +126,13 @@ class ResponsaTest(OtherWorkCase):
             'תשובת הרא"ש הובא ביו"ד סי\' פ"א דאסור',
             'מחתנו ח"ס ועיין יו"ד סי\' פ"א דאסור',
             'חת"ס ועיין טור ויו"ד סי\' פ"א דאסור',
+            'כמו שכתב כנסת הגדולה בחלק יו"ד סי\' פ"א הגהת הטור',
+            'ומרן בית יוסף בחלק יו"ד סי\' פ"א דקדק',
+            'ומה שכתבתי בחלק יו"ד סי\' פ"א סעיף ב\' דאסור',
+            'ועיין בפתחי תשובה יו"ד סי\' פ"א שהביא',
+            'הביאו רבינו ב"י ז"ל בספרו ביו"ד סי\' פ"א וז"ל',
         ):
-            anchor = re.search(r'[בו]?יו"ד סי\' פ"א', text).group()
+            anchor = re.search(r'[בו]?יו"ד סי\' פ"א(?: סעיף ב\')?', text).group()
             with self.subTest(text=text):
                 self.assertFalse(self.misread(text, anchor))
 
@@ -173,6 +179,16 @@ class AbbreviationTest(OtherWorkCase):
         ):
             with self.subTest(anchor=anchor):
                 self.assertFalse(self.misread(text, anchor, target, source))
+
+    def test_the_name_of_chayyei_adam_in_a_book_on_the_code(self):
+        def dropped(text, anchor, book=''):
+            start = text.index(anchor)
+            return lb.abbreviation_work_misread(NS(), Ref('Chayyei Adam 41'), text, start, start + len(anchor), None, book)
+        on_code = 'דור המלקטים על אורח חיים'
+        self.assertFalse(dropped('וזאת הברכה – "הח"א מא ד כתב', 'הח"א מא ד'))
+        self.assertFalse(dropped('להקל רק בצירוף (ח"א).', 'ח"א', on_code))
+        self.assertTrue(dropped('להקל רק בצירוף (ח"א).', 'ח"א'))
+        self.assertTrue(dropped('ובשו"ת שב יעקב [ח"א] סימן ל"א', 'ח"א', on_code))
 
     def test_the_midrash_on_psalms_and_the_yerushalmi_list(self):
         def read(rule, text, anchor, target):
@@ -268,6 +284,104 @@ class UntitledAddressTest(OtherWorkCase):
         self.assertEqual(self.links(text, ('בתוספתא פ"ב', [('NAMED', 'בתוספתא'), ('NUMBERED', 'פ"ב')],
                                            'Tosefta Bava Metzia (Lieberman) 2')),
                          [('בתוספתא פ"ב', 'Tosefta Kiddushin (Lieberman) 2')])
+
+
+class PageFourTest(OtherWorkCase):
+    PAGES = {
+        7: 'לא שנא צמר בפשתים סמוכין מן התורה מנין שנאמר סמוכים לעד לעולם', 8: 'הכנף מין כנף ציצית תכלת',
+        141: 'ערל שמלו ולא פרע כאילו לא מל', 142: 'לא ניתנה פריעת מילה לאברהם אבינו', 143: 'משוך צריך שימול',
+        **{section: 'אמר רבי יוחנן הלכה כדברי המכריע' for section in range(20, 60)}}
+
+    def read(self, text, anchor, target='Yevamot 71'):
+        held = lb.collections.Counter()
+        pages = {n: [lb._page_word(word) for word in words.split()] for n, words in self.PAGES.items()}
+        for words in pages.values():
+            held.update(set(words))
+        start = text.index(anchor)
+        found = lb.page_four_misread(Ref(target), text, start, start + len(anchor), Ref, lambda _t: (pages, held))
+        return found and found.normal()
+
+    def test_the_words_beside_it_tell_page_four_from_daf_71(self):
+        for text, anchor, expected in (
+            ('שהרי אמרינן (יבמות ד\' ע"א) סמוכין מן התורה מנין שנאמר', 'יבמות ד\' ע"א', 'Yevamot 4a'),
+            ('סמוכין מן <b>התורה</b> מנין שנאמר [יבמות ד׳ ע״א] וכו\'', 'יבמות ד׳ ע״א', 'Yevamot 4a'),
+            ('ילפינן ביבמות (ד\' ע"א) לא ניתנה פריעת מילה לאברהם', 'ביבמות (ד\' ע"א', None),
+            ('וכן מוכח [יבמות ד\' ע"א], ובסוכה [ו\' ע"ב]', 'יבמות ד\' ע"א', 'Yevamot 4a'),
+            ('וכן מוכח יבמות ד\' ע"א, וגיטין ד\' נ"ח ע"א', 'יבמות ד\' ע"א', None),
+            ('וכן מוכח יבמות ד\' ע"א, ובגיטין דף כ\'', 'יבמות ד\' ע"א', False),
+            ('וכן מוכח יבמות ד\' ע"א', 'יבמות ד\' ע"א', False),
+            ('סמוכין מן התורה מנין (יבמות ע"א)', 'יבמות ע"א', None),
+            ('סמוכין מן התורה מנין (יבמות דע"א)', 'יבמות דע"א', None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text, anchor), expected)
+
+    def test_the_side_of_the_page_cited_before(self):
+        def dropped(text, anchor, target):
+            start = text.index(anchor)
+            return lb.ibid_side_misread(Ref(target), text, start, start + len(anchor))
+        with mock.patch.dict(TEXTS, {'Psalms 72': 'יהי שמו לעולם לפני שמש ינון שמו'}):
+            self.assertTrue(dropped('גמר\' [שם ע"ב] אמר רב הלכה', 'שם ע"ב', 'Shabbat 72'))
+            self.assertTrue(dropped('בגמ\' [שם ע"ב] ואע"ג', 'בגמ\' [שם ע"ב', 'Shabbat 72'))
+            self.assertTrue(dropped('(שם ע״ב) ואקדיח מבחוץ', 'שם ע״ב', 'Psalms 72'))
+            self.assertFalse(dropped('שנאמר (שם ע"ב) יהי שמו לעולם', 'שם ע"ב', 'Psalms 72'))
+            self.assertFalse(dropped('(שבת ע"ב) אמר רב', 'שבת ע"ב', 'Shabbat 72'))
+
+    def test_through_the_batch(self):
+        text = 'גמר\' [שם ע"ב] אמר רב הלכה'
+        self.assertEqual(self.links(text, ('שם ע"ב', [('IBID', 'שם'), ('NUMBERED', 'ע"ב')], 'Shabbat 72')), [])
+        text = 'ואמרינן [שבת ד\' ע"א] אין אומרים, ובסוכה [ו\' ע"ב]'
+        with mock.patch.object(lb, '_tractate_page_words', lambda _t: ({}, {})):
+            self.assertEqual(self.links(text, ('שבת ד\' ע"א', [('NAMED', 'שבת'), ('NUMBERED', 'ד\' ע"א')], 'Shabbat 71')),
+                             [('שבת ד\' ע"א', 'Shabbat 4a')])
+
+
+class ProseTractateTest(OtherWorkCase):
+    NAMES = {'חולין': 'Chullin', 'ברכות': 'Berakhot', 'ע"ז': 'Avodah Zarah', 'שבת': 'Shabbat', 'ב"ק': 'Bava Kamma'}
+    WORDS = {'Chullin': 'שלשה גנבים הן הראשון שבכולם גונב דעת הבריות', 'Bava Kamma': 'הגוזל עצים ועשאן כלים משלם כשעת הגזלה'}
+
+    def pages(self, title):
+        words = [lb._page_word(word) for word in self.WORDS.get(title, 'אמר מר').split()]
+        filler = {n: [lb._page_word('הלכה')] for n in range(1, 60)}
+        return {**filler, 187: words}, lb.collections.Counter({**dict.fromkeys(words, 1), lb._page_word('הלכה'): 59})
+
+    def read(self, text, anchor, target='Bava Kamma 94a', parts=()):
+        start = text.index(anchor)
+        rr = citation(text, anchor, [*parts] or [('NUMBERED', anchor)], [])
+        found = lb.prose_tractate_ref(rr, Ref(target), text, start, start + len(anchor), Ref, self.NAMES, self.pages)
+        return found and found.normal()
+
+    def test_the_tractate_of_the_sentence_and_not_of_the_citation_before(self):
+        for text, expected in (
+            ('[ב"ק פ"ז] ומייתי לה בחולין בגיד הנשה [צ"ד א\'] ג\' גנבים הן הראשון שבכולם גונב דעת', 'Chullin 94a'),
+            ('ומייתי לה <b>בחולין</b> בגיד הנשה (צ"ד א\') הראשון שבכולם גונב דעת הבריות', 'Chullin 94a'),
+            ('וכן מבואר בברכות (צ"ד א\') ועוד', 'Berakhot 94a'),
+            ('וכן מבואר בחולין פרק גיד הנשה [צ"ד א\'] ועוד', 'Chullin 94a'),
+            # the resolver's page has the words
+            ('ואכלו חולין (צ"ד א\') הגוזל עצים ועשאן כלים', None),
+            # nothing decides: a common word, or a name that is not plainly the one cited
+            ('ולענין מלאכה בשבת (צ"ד א\') ועוד', False),
+            ('ואכלו חולין על השלחן (צ"ד א\') ועוד', False),
+            # no tractate in the sentence, its own tractate, or no bracket
+            ('בחולין. ועוד שם (צ"ד א\') ועוד', None),
+            ('וכן מבואר בב"ק (צ"ד א\') ועוד', None),
+            ('וכן מבואר בברכות צ"ד א\' ועוד', None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text, 'צ"ד א\''), expected)
+
+    def test_a_printed_title_or_ibid_is_not_touched(self):
+        text = 'וכן מבואר בברכות (צ"ד א\') ועוד'
+        self.assertIsNone(self.read(text, 'צ"ד א\'', parts=[('NAMED', 'צ"ד')]))
+        self.assertIsNone(self.read(text, 'צ"ד א\'', parts=[('IBID', 'צ"ד')]))
+        self.assertIsNone(self.read(text, 'צ"ד א\'', target="Shulchan Arukh, Yoreh De'ah 94"))
+
+    def test_through_the_batch(self):
+        text = 'וכן מבואר בברכות (מ"ג ע"א) ועוד'
+        with mock.patch.object(lb, '_tractate_page_words', lambda _t: ({}, {})), \
+                mock.patch.object(lb, '_tractate_names', lambda: self.NAMES):
+            self.assertEqual(self.links(text, ('מ"ג ע"א', [('NUMBERED', 'מ"ג ע"א')], 'Kiddushin 43a')),
+                             [('מ"ג ע"א', 'Berakhot 43a')])
 
 
 class BareLetterTest(OtherWorkCase):

@@ -11583,16 +11583,23 @@ _RESPONSA_NAMES = (
 _AFTER_NAME = (r"(?:\s+(?:ז\"ל|זצ\"ל|זי\"ע|זלה\"ה|הנ\"ל|תניי?נא|קמא|בתרא|החדש|מהדו\"[קת]|מה\"[קת]|מ\"[קת]"
                r"|ח\"[א-י]|ח[א-י]'|ב?חלק))*")
 _RESPONSA_OWNER_RE = re.compile(rf"(?:^|[\s(\[,.:;])ו?[בכדלמשה]{{0,3}}(?:{_RESPONSA_NAMES}){_AFTER_NAME}$")
+# "הח"ס בתשובתו יו"ד סי' שנ"ד". Not "פתחי תשובה", a commentary, nor "הב"י בספרו", the code itself.
+_HIS_RESPONSUM_RE = re.compile(
+    r"(?:^|[\s(\[,.:;])(?<!פתחי )ב(?:תשובה|תשובתו|תשובותיו)(?:\s+(?:הנ\"ל|ז\"ל))?$")
 # "בחלק חו"מ סי' ד'", "ח"ב אה"ע סי' ו'": only a work with volumes has such a part ...
 _WORK_PART_RE = re.compile(r"(?P<owner>[א-ת\"']+)(?:\s+(?:ז\"ל|זצ\"ל|זלה\"ה))?\s+(?:ב?חלק|ח\"[א-י])$")
 # ... unless the code itself was named ("בשו"ע חלק יו"ד", "ד' חלקי הטור חלק או"ח").
-_CODE_NAME_RE = re.compile(r"[ובכדלמשה]{0,3}(?:שו\"ע|ש\"ע|טוש\"ע|טור|ערוך|מחבר|רמ\"א|מרן|הפך|היפך)")
+_CODE_NAME_RE = re.compile(r"[ובכדלמשה]{0,3}(?:שו\"ע|ש\"ע|טוש\"ע|טור|ערוך|מחבר|רמ\"א|מרן|הפך|היפך|לבוש|ב\"י|ב\"ח|כנה\"ג|כנ\"הג"
+                           r"|נכנה\"ג|חבי\"ב)")
+# ... or a commentator who follows its simanim.
+_CODE_COMMENTATOR_RE = re.compile(
+    r"(?:^|[\s(\[])[ובכדלמשה]{0,3}(?:כנסת הגדולה|בית יוסף|בית חדש|בעל הטורים|פרי חדש)(?:\s+(?:ז\"ל|זצ\"ל|זלה\"ה))?\s+(?:ב?חלק|ח\"[א-י])$")
 # "שו"ת זרע אמת יו"ד סי' ...": a responsum named by its title alone, not "תשובת הרא"ש הובא בטור".
 _TITLED_RESPONSA_RE = re.compile(
     rf"(?:^|[\s(\[,.:;])ו?[בכדלמשה]{{0,3}}(?:שו\"ת|תשו'|תשובת|ת')\s+(?P<title>[א-ת\"']+(?:\s+[א-ת\"']+)?){_AFTER_NAME}$")
 _NOT_A_TITLE_RE = re.compile(
     r"[ושדכלמב]{0,3}ה?(?:הוב|מוב|הביא|מוזכר|פסק|כתב|כ\"כ|כ'|עיי?|עי'|וע'|קיי?\"ל|חלק|ב\"י|מרן|נדפס|כמ\"ש|להלכה|היא|הוא"
-    r"|אף|גם|שלו|כנה\"ג|פוסקים|טור|מחבר|ש\"ע|שו\"ע|רמ\"א|מבואר|כמבואר|נזכר|זו|זאת|הנה|סוף|רא\"ש|רשב\"א|ריטב\"א|ר\"ן)")
+    r"|אף|גם|שלו|כנה\"ג|פוסקים|טור|מחבר|ש\"ע|שו\"ע|רמ\"א|וכן|מבואר|כמבואר|נזכר|זו|זאת|הנה|סוף|רא\"ש|רשב\"א|ריטב\"א|ר\"ן)")
 
 
 def _words_before(content: str, start: int, limit: int = 160) -> str:
@@ -11611,14 +11618,17 @@ def responsa_code_misread(ref, content: str, start: int, end: int) -> bool:
     """
     if not ref.normal().startswith(("Shulchan Arukh, ", "Tur, ")):
         return False
-    if _CODE_PART_ANCHOR_RE.match(_fp_plain(content[start:end])) is None:
+    anchor = _fp_plain(content[start:end])
+    if _CODE_PART_ANCHOR_RE.match(anchor) is None:
         return False
+    if re.search(r"(?<![א-ת])(?:סעיף|סעי')\s", anchor + " "):
+        return False  # "בחלק יו"ד סי' ט"ו סעיף ב'": a responsum has no se'ifim
     before = _words_before(content, start)
-    if _RESPONSA_OWNER_RE.search(before):
+    if _RESPONSA_OWNER_RE.search(before) or _HIS_RESPONSUM_RE.search(before):
         return True
     part = _WORK_PART_RE.search(before)
     if part is not None:
-        return _CODE_NAME_RE.fullmatch(part["owner"]) is None
+        return _CODE_NAME_RE.fullmatch(part["owner"]) is None and _CODE_COMMENTATOR_RE.search(before) is None
     titled = _TITLED_RESPONSA_RE.search(before)
     return titled is not None and not any(_NOT_A_TITLE_RE.match(word) for word in titled["title"].split())
 
@@ -11627,19 +11637,24 @@ _TORAH_AND_TEHILLIM_MIDRASH = {"Psalms": "Midrash Tehillim", "Proverbs": "Midras
 _CUT_CHAPTER_TITLE_RE = re.compile(r"[\s\])]*(?:אחין|מיתות|מינין|מינים|שאכלו)(?![א-ת])")
 
 
-def abbreviation_work_misread(rr, ref, content: str, start: int, end: int, source_ref=None) -> bool:
+_ON_THE_CODE_RE = re.compile(r"על (?:ה?שולחן ערוך|אורח חיים|יורה דעה)|^משנה ברורה")
+
+
+def abbreviation_work_misread(rr, ref, content: str, start: int, end: int, source_ref=None, book_title="") -> bool:
     """Abbreviations and words that name another thing than the resolved work.
 
     - "[מ"ב, ע"א]": folio 42a, not Mishnah Berurah 71; "בתשו' מ"ב סי' ס"ז": Mas'at Binyamin;
       "בנוב"י במ"ב": its second edition;
     - "כדתנן בפ"ב מ"א": chapter 2, mishnah 1, not I Kings 2;
     - "ח"א" without "כלל": part one of a book ("עמ"ש ח"א", "[ח"א ב]"), not Chayyei Adam;
-      a commentary on the Shulchan Arukh does sign his words with "[ח"א]";
+      "הח"א" is he, and a commentary on the Shulchan Arukh does sign his words with "[ח"א]";
     - "בפרק ד' מיתות", "פרק ג' שאכלו": the opening of a chapter's name, not its number;
     - "בראשית כ"ט בו": a calendar, the portion on the 29th of the month.
     """
     normal = ref.normal()
     anchor = " ".join(_fp_plain(content[start:end]).split())
+    if normal.endswith((" 42", ":42")) and re.search(r"(?:מג\"א|ט\"ז|ש\"ך|ב\"ח|פר\"ח)[,;]?\s+ו?מ\"ב\W*$", anchor):
+        return True  # "(מג"א, מ"ב)": the Mishnah Berurah, not siman 42
     if normal.startswith("Mishnah Berurah"):
         if re.search(r"(?<![א-ת])[ובדה]{0,2}מ\"ב,?\s*[\[(]?\s*ע\"[א-ט]\W*$", anchor):
             return True
@@ -11649,10 +11664,13 @@ def abbreviation_work_misread(rr, ref, content: str, start: int, end: int, sourc
         return re.search(r"(?<![א-ת\"'])[ובכדלמ]{0,3}[רס]?פ(?:\"[א-ת]{1,2}|[א-ת]\"[א-ת]|רק\s+[א-ת\"']+),?\s*"
                          r"[\[(]?\s*ו?מ\"[אב]\W*$", anchor) is not None
     if normal.startswith("Chayyei Adam"):
-        if not re.search(r"ח\"א", anchor) or re.search(r"כלל|חיי|אדם", anchor):
+        if not re.search(r"ח\"א", anchor) or re.search(r"כלל|חיי|אדם|הח\"א", anchor):
             return False
         bases = getattr(getattr(source_ref, "index", None), "base_text_titles", None) or ()
-        return not any(str(base).startswith("Shulchan Arukh") for base in bases)
+        if any(str(base).startswith("Shulchan Arukh") for base in bases):
+            return False
+        return (_ON_THE_CODE_RE.search(book_title or "") is None
+                or re.match(r"[\s)\]]*(?:סימן|סי')", _fp_plain(content[end:end + 60])) is not None)
     tail = _fp_plain(content[end:end + 60])
     if (re.search(r"פרק\s+[גד]'\s*$", anchor) and _CUT_CHAPTER_TITLE_RE.match(tail)):
         return True
@@ -12015,6 +12033,207 @@ def marked_portion_ref(rr, content: str, start: int, end: int, ref_factory, name
     return found, start, end
 
 
+_PAGE_FOUR_RE = re.compile(r"(?<![א-ת\"'])(?:ד'\s*ע\"|ד',\s*ע\")(?P<side>[אב])[\s)\]]*$")
+_PAGE_NUMERAL = r"(?:[א-ת]'|[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3})"
+# "[ט"ז ע"ב]": an address of the line that prints its amud and no word for "daf" ...
+_AMUD_ADDRESS_RE = re.compile(rf"(?<![א-ת\"'])(?!(?:דף|ד'|ע\"[א-ת])\s){_PAGE_NUMERAL}[\s,]+ע\"[אב](?![א-ת])")
+# ... and one that prints it: "ד' נ"ח ע"א", "דף כ"א".
+_DAF_LETTER_ADDRESS_RE = re.compile(
+    rf"(?<![א-ת\"'])[בדהו]?ד'\s+(?!ע\"[אב]){_PAGE_NUMERAL}[\s,]+ע\"[אב](?![א-ת])")
+_DAF_WORD_ADDRESS_RE = re.compile(rf"(?<![א-ת\"'])[בדהו]{{0,2}}(?:דף|ד')\s+(?!ע\"[אב]){_PAGE_NUMERAL}(?![א-ת\"'])")
+
+
+@functools.lru_cache(maxsize=8)
+def _tractate_page_words(tractate: str) -> tuple:
+    """({daf section: its skeleton words}, {word: the number of pages that hold it})."""
+    try:
+        from sefaria.model import Ref
+    except ModuleNotFoundError:
+        return {}, collections.Counter()  # unit tests without the library
+    pages, held = {}, collections.Counter()
+    for section, segments in enumerate(Ref(tractate).text("he").text, 1):
+        text = " ".join(segments) if isinstance(segments, (list, tuple)) else str(segments)
+        words = [_page_word(word) for word in hebrew_quote_words(text)]
+        if words:
+            pages[section] = words
+            held.update(set(words))
+    return pages, held
+
+
+def _page_word(word: str) -> str:
+    word = _skeleton_word(word)
+    return word[1:] if len(word) > 3 and word[0] in _QUOTED_PREFIXES else word
+
+
+def _page_evidence(words, pages, held, section) -> tuple:
+    """(the shared words weighted by their rarity in the tractate, the longest shared run)."""
+    page = pages.get(section, ())
+    shared = {word for word in words if len(word) > 2} & set(page)
+    weight = sum(math.log(len(pages) / held[word]) for word in shared if held[word] < len(pages) / 3)
+    return weight, len(_common_run(words, page))
+
+
+def page_four_misread(ref, content: str, start: int, end: int, ref_factory, page_words=None):
+    """"(שבת ד' ע"א)" read as daf 71: page 4a, None when 71 is meant, False when nothing tells.
+
+    "ד'" is either the number 4 or the word "daf", so the words around the citation are
+    weighed against page 4 and against both sides of daf 71 (72). When they decide
+    nothing, the line's other addresses do: "ד' נ"ח ע"א" writes "ד'" for "daf", and
+    "[ט"ז ע"ב]" alone never does.
+    """
+    target = re.fullmatch(r"(?P<work>.+ on |)(?P<tractate>.+?) (?P<daf>71|72)(?:[ab](?::[\d:-]+)?)?", ref.normal())
+    if ref_factory is None or target is None:
+        return None
+    anchor = _fp_plain(content[start:end]).replace("''", '"')
+    printed = _PAGE_FOUR_RE.search(anchor)
+    if printed is None or target["daf"] != ("71" if printed["side"] == "א" else "72"):
+        return None
+    if re.search(r"דף\s*$", anchor[:printed.start()]):
+        return None
+    try:
+        side = "a" if printed["side"] == "א" else "b"
+        fourth = tractate = ref_factory(f"{target['tractate']} 4{side}")
+        if not _bavli_tractate_itself(tractate.index):
+            return None
+        if target["work"]:
+            fourth = ref_factory(f"{target['work']}{target['tractate']} 4{side}")
+    except Exception as error:
+        if not _is_catalog_miss(error):
+            raise
+        return None
+    pages, held = (page_words or _tractate_page_words)(target["tractate"])
+    before, after = _around_words(content, start, end)
+    words = [_page_word(word) for word in [*before[-24:], "|", *after[:36]]]
+    four = _page_evidence(words, pages, held, 7 if printed["side"] == "א" else 8)
+    daf = 2 * int(target["daf"]) - 1
+    sides = [_page_evidence(words, pages, held, section) for section in (daf, daf + 1)]
+    other = max(side[0] for side in sides), max(side[1] for side in sides)
+    if _outweighs(four, other):
+        return fourth if target_has_text(fourth) else False
+    if _outweighs(other, four):
+        return None
+    line = _fp_plain(content[max(0, start - 1500):start]) + " | " + _fp_plain(content[end:end + 1500])
+    if _DAF_LETTER_ADDRESS_RE.search(line):
+        return None
+    if _DAF_WORD_ADDRESS_RE.search(line) is None and _AMUD_ADDRESS_RE.search(line) and four[0] >= other[0]:
+        return fourth if target_has_text(fourth) else False
+    return False
+
+
+_BARE_PAGE_RE = re.compile(
+    r"[\s(\[]*(?:דף\s*|ד'\s*|ד)?[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?[\s,]*(?:ע\"?[אב]|[.:]|[אב]'?)?[\s\])]*")
+# Between the tractate and the bracket: nothing, or the chapter ("בחולין פרק גיד הנשה [").
+_PAGE_LEAD_RE = re.compile(
+    r"\s*,?\s*(?:[בדמו]{0,2}(?:פרק|פ'|פ\"[א-ת]|ר\"פ|ס\"פ|ריש|סוף|שלהי|גמרא|גמ')(?:\s+\S+){0,5})?\s*")
+
+
+def _tractate_before_bracket(content: str, start: int, names):
+    """(tractate, is it said to be cited, is its name a common word) nearest before a bracket."""
+    lead = _fp_plain(content[max(0, start - 240):start])
+    opened = re.search(r"[\s(\[]*[(\[][\s(\[]*$", lead)
+    if opened is None:
+        return None
+    clause = re.split(r"[()\[\].:;<>]", lead[:opened.start()])[-1]
+    words = list(re.finditer(r"[א-ת][א-ת\"']*", clause))
+    for at in range(len(words) - 1, -1, -1):
+        if len(clause) - words[at].end() > 45:
+            return None
+        for size in (2, 1):
+            if at + size > len(words):
+                continue
+            spelled = " ".join(word.group() for word in words[at:at + size])
+            for cut in range(4):
+                if cut and spelled[cut - 1] not in "ובכדלמשה" or not spelled[cut:]:
+                    break
+                if spelled[cut:] in names:
+                    rest = clause[words[at + size - 1].end():]
+                    cited = _PAGE_LEAD_RE.fullmatch(rest) is not None and bool(cut or rest.strip())
+                    return names[spelled[cut:]], cited, spelled[cut:] == "שבת"
+    return None
+
+
+def prose_tractate_ref(rr, ref, content: str, start: int, end: int, ref_factory, names=None, page_words=None):
+    """"בחולין בגיד הנשה [צ"ד א']" is Chullin 94a, not that page of the tractate cited before.
+
+    The writer named the tractate in his sentence and only the page in the bracket, so the
+    resolver took the tractate from an older citation. The words around the page decide
+    between the two tractates' texts. When they do not, the named tractate stands if it is
+    plainly the one cited ("ובברכות (מ"ג.)", "במנחות פרק ר' ישמעאל [ס"ז ע"א]"), and nothing
+    is linked otherwise (False).
+    """
+    target = re.fullmatch(r"(?P<tractate>.+?) (?P<daf>\d+)(?P<side>[ab]?)(?::[\d:-]+)?", ref.normal())
+    if (ref_factory is None or target is None or has_raw_part_type(rr, "NAMED") or has_raw_part_type(rr, "IBID")
+            or _BARE_PAGE_RE.fullmatch(_fp_plain(content[start:end]).replace("''", '"')) is None
+            or not _bavli_tractate_itself(ref.index)):
+        return None
+    named = _tractate_before_bracket(content, start, _tractate_names() if names is None else names)
+    if named is None or named[0] == target["tractate"]:
+        return None
+    tractate, cited, common_word = named
+    try:
+        found = ref_factory(f"{tractate} {target['daf']}{target['side']}")
+        if not _bavli_tractate_itself(found.index):
+            return None
+    except Exception as error:
+        if not _is_catalog_miss(error):
+            raise
+        return None  # no such page: "שבת" was the day
+    if not target_has_text(found):
+        return None
+    before, after = _around_words(content, start, end)
+    words = [_page_word(word) for word in [*before[-24:], "|", *after[:36]]]
+    first = 2 * int(target["daf"]) - 1
+    sections = {"a": [first], "b": [first + 1]}.get(target["side"], [first, first + 1])
+
+    def evidence(title):
+        pages, held = (page_words or _tractate_page_words)(title)
+        sides = [_page_evidence(words, pages, held, section) for section in sections]
+        return max(side[0] for side in sides), max(side[1] for side in sides)
+
+    new, old = evidence(tractate), evidence(target["tractate"])
+    if _outweighs(new, old):
+        return found
+    if _outweighs(old, new):
+        return None
+    return found if cited and not common_word else False
+
+
+def _outweighs(page, other) -> bool:
+    """Whether the words are one page's: two rare words more, or a longer run of three or more."""
+    return page[0] >= other[0] + 8 or page[1] >= 3 and page[1] > other[1] and page[0] > other[0]
+
+
+_IBID_SIDE_RE = re.compile(r"[\s(\[]*[ובדלכ]{0,2}(?:(?:גמ'|גמרא)[\s(\[]*)?שם[\s,()\[\]]*ע\"[אב][\s)\]]*$")
+
+
+def ibid_side_misread(ref, content: str, start: int, end: int) -> bool:
+    """"גמר' [שם ע"ב]": side b of the page cited before, read as daf, chapter or siman 72.
+
+    "(שם ע"ב) יהי שמו לעולם" is Psalms 72: two words of the chapter beside it prove it.
+    """
+    title = str(getattr(ref.index, "title", ""))
+    normal = ref.normal()
+    if re.fullmatch(rf"{re.escape(title)} (?:71|72)", normal) is None or _IBID_SIDE_RE.match(
+            _fp_plain(content[start:end]).replace("''", '"')) is None:
+        return False
+    if not _is_tanakh_book(ref.index):
+        return True
+    chapter = [_skeleton_word(word) for word in _tanakh_ref_words(normal)]
+    return max(len(_common_run([_skeleton_word(word) for word in side], chapter))
+               for side in _around_words(content, start, end)) < 2
+
+
+def _around_words(content: str, start: int, end: int) -> tuple:
+    """The words before and after an anchor, without cutting a tag at the window's edge."""
+    before = content[max(0, start - 300):start]
+    if start > 300 and ">" in before and ("<" not in before or before.index(">") < before.index("<")):
+        before = before[before.index(">") + 1:]
+    after = content[end:end + 400]
+    if after.rfind("<") > after.rfind(">"):
+        after = after[:after.rfind("<")]
+    return hebrew_quote_words(before), hebrew_quote_words(after)
+
+
 def _fp_parts_kinds(rr) -> list:
     return [kind for kind, _text in _fp_parts(rr)]
 
@@ -12024,14 +12243,19 @@ def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book
     if getattr(ref, "index", None) is None or getattr(ref, "sections", None) is None:
         return None
     if responsa_code_misread(ref, content, start, end) or abbreviation_work_misread(
-            rr, ref, content, start, end, source_ref):
+            rr, ref, content, start, end, source_ref, book_title) or ibid_side_misread(ref, content, start, end):
         return False
     for reading in (midrash_on_book_ref(ref, content, start, end, ref_factory),
                     yerushalmi_list_ref(ref, content, start, end, ref_factory),
-                    chapter_of_named_tractate(rr, ref, content, start, end, ref_factory),
-                    ):
+                    chapter_of_named_tractate(rr, ref, content, start, end, ref_factory)):
         if reading is not None:
             return reading
+    named = prose_tractate_ref(rr, ref, content, start, end, ref_factory)
+    if named is False:
+        return False
+    page = page_four_misread(ref if named is None else named, content, start, end, ref_factory)
+    if page is not None or named is not None:
+        return named if page is None else page
     verse = untitled_verse_ref(rr, ref, content, start, end, source_ref, previous_refs, ref_factory)
     if verse is not None:
         return verse
