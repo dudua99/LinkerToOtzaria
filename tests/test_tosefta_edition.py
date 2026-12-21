@@ -201,6 +201,7 @@ class ToseftaEditionTest(unittest.TestCase):
         ), title)
         # In another book the tractate must be named nearby.
         self.assertEqual(self.shown('בשבת אמרו כן, ⟦ובתוספתא פ"ח ה"ב⟧', f"{SHABBAT_L} 8:2", 'ספר'), "Tosefta Shabbat 8")
+        self.assertIsNone(self.shown('בשבת אמרו כן ובעירובין, ⟦ובתוספתא פ"ח ה"ב⟧', f"{SHABBAT_L} 8:2", 'ספר'))
         self.assertIsNone(self.shown('וכן אמרו ⟦בתוספתא פ"ח ה"ב⟧', f"{SHABBAT_L} 8:2", 'ספר'))
 
     def test_ibid_after_another_tractate(self):

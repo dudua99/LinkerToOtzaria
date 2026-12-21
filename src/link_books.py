@@ -17506,8 +17506,8 @@ def tosefta_edition_ref(ref, content, start, end, ref_factory, *, stop=None, sou
                 # an "שם" with no tractate near it.
                 if (not vilna.startswith(near[-1]) if near else commented and not itself and vilna not in shown):
                     default = None
-            elif default == vilna and (commented or vilna not in near):
-                default = None
+            elif default == vilna and (commented or not near or not vilna.startswith(near[-1])):
+                default = None  # the tractate must be the last one named before it
     else:
         shown[vilna] = vilna
         if len(ref.sections) == 1:
