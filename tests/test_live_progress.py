@@ -262,6 +262,17 @@ class LiveCostMetadataTest(unittest.TestCase):
         write_json_atomic(self.root / "ner_manifest.json", self.manifest)
         self.assertFalse(self.load()[0])
 
+    def test_edited_book_scales_same_engine_history_by_eligible_lines(self):
+        # A relink resolves the books whose source changed: a new hash and line count.
+        self.item.update(hash="e" * 16, ner_ranges=[[0, 20]])
+        self.book.update(source_book_hash="e" * 16, line_count=20, eligible_line_count=16,
+                         ner_ranges=[[0, 20]])
+        self.write_bundle()
+        costs, counts, _starts, _reason = self.load()
+        cid = claim_id(BookKey(**self.key))
+        self.assertEqual(counts, {cid: 16})
+        self.assertEqual(costs, {cid: 14400})
+
     def test_mismatched_or_incomplete_history_is_not_used(self):
         for changed in (dict(engine_fingerprint="other"), dict(line_count=10), dict(complete=False)):
             row = dict(self.key, complete=True, source_book_hash="a" * 16,
