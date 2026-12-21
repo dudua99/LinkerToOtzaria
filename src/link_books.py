@@ -12133,7 +12133,7 @@ def page_four_misread(ref, content: str, start: int, end: int, ref_factory, page
 
 
 _BARE_PAGE_RE = re.compile(
-    r"[\s(\[]*(?:דף\s*|ד'\s*|ד)?[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?[\s,]*(?:ע\"?[אב]|[.:]|[אב]'?)?[\s\])]*")
+    r"[\s(\[]*(?!שם(?![א-ת]))(?:דף\s*|ד'\s*|ד)?[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?[\s,]*(?:ע\"?[אב]|[.:]|[אב]'?)?[\s\])]*")
 # Between the tractate and the bracket: nothing, or the chapter ("בחולין פרק גיד הנשה [").
 _PAGE_LEAD_RE = re.compile(
     r"\s*,?\s*(?:[בדמו]{0,2}(?:פרק|פ'|פ\"[א-ת]|ר\"פ|ס\"פ|ריש|סוף|שלהי|גמרא|גמ')(?:\s+\S+){0,5})?\s*")
@@ -12200,22 +12200,111 @@ def prose_tractate_ref(rr, ref, content: str, start: int, end: int, ref_factory,
         return None  # no such page: "שבת" was the day
     if not target_has_text(found):
         return None
-    before, after = _around_words(content, start, end)
-    words = [_page_word(word) for word in [*before[-24:], "|", *after[:36]]]
-    first = 2 * int(target["daf"]) - 1
-    sections = {"a": [first], "b": [first + 1]}.get(target["side"], [first, first + 1])
-
-    def evidence(title):
-        pages, held = (page_words or _tractate_page_words)(title)
-        sides = [_page_evidence(words, pages, held, section) for section in sections]
-        return max(side[0] for side in sides), max(side[1] for side in sides)
-
-    new, old = evidence(tractate), evidence(target["tractate"])
+    new, old = _page_weights(content, start, end, (tractate, target["tractate"]), target, page_words)
     if _outweighs(new, old):
         return found
     if _outweighs(old, new):
         return None
     return found if cited and not common_word else False
+
+
+# Nothing between the two: "בתוס' בכורו' ט' ע"ב" names its tractate, cut short.
+_COMMENTARY_PAGE_RE = re.compile(
+    r"[\s(\[]*[ובכלמשהד]{0,4}(?:פי?רש\"י|רש\"י|תוס(?:פות|פ)?'?|תו'|רשב\"[אם]|ריטב\"א|רמב\"ן|ר\"ן|רא\"ש|מאירי|"
+    r"מהרש\"[אל]|מהר\"ם|רש\"ש|פנ\"י)[\s,(\[]+(?!שם(?![א-ת]))(?P<daf>דף\s*)?"
+    r"(?P<number>[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?)[\s,]*(?P<side>ע\"?[אב]|[.:]|[אב]'?(?![א-ת]))?[\s\])]*")
+# "דברי התוס' צ"ב" needs explaining, "הרמב"ן מ"ט", "רש"י מ"ד אדיבורא", "קו' התוס', ע' בסמוך".
+_NOT_A_COMMENTARY_PAGE = frozenset({'צ"ב', 'צ"ע', 'מ"ט', 'מ"ד', "ע'", 'י"ט'})
+_OTHER_TRACTATE_WORK_RE = re.compile(
+    r'ירושלמי|משנה|משניות|תוספתא|הלכות|מדרש|רי"ף|שו"ת|זוהר|יכין|בועז|תוספות יום טוב|רע"ב|ברטנורא|תורה')
+
+
+def _title_tractate(title: str, names):
+    """The one Bavli tractate a book is on, by its title ("ציונים והערות קידושין"), or None."""
+    title = _fp_plain(title or "").replace("''", '"')
+    if _OTHER_TRACTATE_WORK_RE.search(title):
+        return None
+    words = re.split(r"\s+(?:חלק|פרק|כרך|-)(?:\s|$)", title)[0].split()
+    for size in (2, 1):
+        if len(words) > size - 1 and " ".join(words[-size:]) in names:
+            return names[" ".join(words[-size:])]
+    return None
+
+
+def _mentions_tractate(text: str, tractate: str, names) -> bool:
+    forms = "|".join(re.escape(form) for form, title in names.items() if title == tractate)
+    return bool(forms) and re.search(rf'(?<![א-ת"])[ובכדלמשה]{{0,3}}(?:{forms})(?![א-ת"])', text) is not None
+
+
+def own_tractate_page(ref, content: str, start: int, end: int, book_title, ref_factory, names=None, page_words=None):
+    """The page of the book's own tractate that a bare address means, None (as resolved) or False.
+
+    A book on Bava Kamma writes "רש"י מח:" or "כדאמרינן [ל"ד ע"ב]" for its own pages, but the
+    resolver took the tractate of an older citation. When that tractate is named nearby it
+    may be the one meant, and the link stands. Otherwise the words beside a daf decide; a
+    commentary's page is the own tractate's unless the words speak for the other. What
+    nothing decides is not linked.
+    """
+    target = re.fullmatch(r"(?P<work>.+ on |)(?P<tractate>.+?) (?P<daf>\d+)(?P<side>[ab]?)(?::[\d:-]+)?", ref.normal())
+    if ref_factory is None or target is None:
+        return None
+    anchor = _fp_plain(content[start:end]).replace("''", '"')
+    names = _tractate_names() if names is None else names
+    if target["work"]:
+        printed = _COMMENTARY_PAGE_RE.fullmatch(anchor)
+        # A resolved dibbur hamatchil is no bare page; "רש"י בע"ב" is the other side of this one.
+        if (printed is None or ":" in ref.normal() or re.search(r'בע"[אב]', anchor)
+                or any(_mentions_tractate(anchor, title, names) for title in set(names.values()))):
+            return None
+        marked = printed["daf"] or printed["side"]
+        if not marked and printed["number"] in _NOT_A_COMMENTARY_PAGE:
+            return False
+    elif _BARE_PAGE_RE.fullmatch(anchor) is None or not _bavli_tractate_itself(ref.index):
+        return None
+    own = _title_tractate(book_title, names)
+    if own is None or own == target["tractate"]:
+        return None
+    lead = _fp_plain(content[max(0, start - 900):start])
+    before = lead[-200:]
+    if _mentions_tractate(before + " | " + _fp_plain(content[end:end + 200])[:60], target["tractate"], names):
+        return None
+    page = f"{target['daf']}{target['side']}"
+    try:
+        if not _bavli_tractate_itself(ref_factory(f"{target['tractate']} {page}").index):
+            return None
+        daf = ref_factory(f"{own} {page}")
+        if not _bavli_tractate_itself(daf.index):
+            return None
+        found = ref_factory(f"{target['work']}{own} {page}") if target["work"] else daf
+        found = found if target_has_text(found) else None
+    except Exception as error:
+        if not _is_catalog_miss(error):
+            raise
+        found = None
+    new, old = _page_weights(content, start, end, (own, target["tractate"]), target, page_words)
+    if _outweighs(old, new):
+        return None
+    # "כדתנן בר"ה [ט"ז ע"ב]" names a third tractate: only strong evidence is for the own one.
+    third = any(_mentions_tractate(before[-60:], title, names) for title in set(names.values()) - {own})
+    third = third or bool(target["work"]) and _mentions_tractate(lead, target["tractate"], names)
+    if found is not None and (new[0] >= old[0] + 14 or not third and (
+            _outweighs(new, old) or target["work"] and marked)):
+        return found
+    return None if not target["work"] and old[0] >= new[0] + 4 else False
+
+
+def _page_weights(content, start, end, tractates, target, page_words=None) -> list:
+    """The evidence of the words around an address for that page of each tractate."""
+    before, after = _around_words(content, start, end)
+    words = [_page_word(word) for word in [*before[-24:], "|", *after[:36]]]
+    first = 2 * int(target["daf"]) - 1
+    sections = {"a": [first], "b": [first + 1]}.get(target["side"], [first, first + 1])
+    weights = []
+    for title in tractates:
+        pages, held = (page_words or _tractate_page_words)(title)
+        sides = [_page_evidence(words, pages, held, section) for section in sections]
+        weights.append((max(side[0] for side in sides), max(side[1] for side in sides)))
+    return weights
 
 
 def _outweighs(page, other) -> bool:
@@ -12271,6 +12360,8 @@ def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book
         if reading is not None:
             return reading
     named = prose_tractate_ref(rr, ref, content, start, end, ref_factory)
+    if named is None:
+        named = own_tractate_page(ref, content, start, end, book_title, ref_factory)
     if named is False:
         return False
     page = page_four_misread(ref if named is None else named, content, start, end, ref_factory)

@@ -35,7 +35,7 @@ class Ref:
         title = match[1]
         known = (title in TANAKH or title in BAVLI or title.startswith((
             'Shulchan Arukh, ', 'Tur, ', 'Mishnah', 'Midrash Tehillim', 'Chayyei Adam', 'Jerusalem Talmud ',
-            'Mishneh Torah, ')) or any(key.startswith(title + ' ') for key in TEXTS))
+            'Mishneh Torah, ', 'Rashi on ', 'Tosafot on ')) or any(key.startswith(title + ' ') for key in TEXTS))
         if not known:
             raise type('InputError', (Exception,), {'__module__': 'sefaria.system.exceptions'})(text)
         bavli = title in BAVLI
@@ -388,6 +388,59 @@ class ProseTractateTest(OtherWorkCase):
                 mock.patch.object(lb, '_tractate_names', lambda: self.NAMES):
             self.assertEqual(self.links(text, ('מ"ג ע"א', [('NUMBERED', 'מ"ג ע"א')], 'Kiddushin 43a')),
                              [('מ"ג ע"א', 'Berakhot 43a')])
+
+
+class OwnTractateTest(OtherWorkCase):
+    NAMES = {'קידושין': 'Kiddushin', 'כתובות': 'Ketubot', 'ב"ק': 'Bava Kamma', 'נדה': 'Niddah', 'שבת': 'Shabbat'}
+    WORDS = {'Kiddushin': 'המקדש בשטר שכתבו על דבר האסור בהנאה', 'Bava Kamma': 'המניח את הכד ברשות הרבים ובא אחר ונתקל'}
+
+    def pages(self, title):
+        words = [lb._page_word(word) for word in self.WORDS.get(title, 'אמר מר').split()]
+        filler = {n: [lb._page_word('הלכה')] for n in range(1, 80)}
+        return {**filler, 53: words}, lb.collections.Counter({**dict.fromkeys(words, 1), lb._page_word('הלכה'): 79})
+
+    def read(self, text, anchor, target, book='ציונים והערות ב"ק'):
+        start = text.index(anchor)
+        found = lb.own_tractate_page(Ref(target), text, start, start + len(anchor), book, Ref, self.NAMES, self.pages)
+        return found and found.normal()
+
+    def test_a_bare_page_in_a_book_on_a_tractate(self):
+        own = 'כדאמרינן [כ"ז ע"א] המניח את הכד ברשות הרבים'
+        for text, target, expected in (
+            (own, 'Kiddushin 27a', 'Bava Kamma 27a'),
+            (own, 'Bava Kamma 27a', None),
+            ('כדאמרינן בקידושין וכן [כ"ז ע"א] המניח את הכד ברשות הרבים', 'Kiddushin 27a', None),
+            ('כדאמרינן [כ"ז ע"א] המקדש בשטר שכתבו על דבר', 'Kiddushin 27a', None),
+            ('וכן פסק [כ"ז ע"א] להלכה', 'Kiddushin 27a', False),
+        ):
+            with self.subTest(text=text, target=target):
+                self.assertEqual(self.read(text, 'כ"ז ע"א', target), expected)
+        for book in ('שו"ת חתם סופר', 'תלמוד ירושלמי על נדה', 'משנה ב"ק', None):
+            self.assertIsNone(self.read(own, 'כ"ז ע"א', 'Kiddushin 27a', book))
+        self.assertEqual(self.read(own, 'כ"ז ע"א', 'Kiddushin 27a', 'קובץ שיטות על ב"ק חלק ב'), 'Bava Kamma 27a')
+
+    def test_a_commentary_page(self):
+        for text, anchor, target, expected in (
+            ('שי\' רש"י מח: דגם לרבה', 'רש"י מח:', 'Rashi on Kiddushin 48b', 'Rashi on Bava Kamma 48b'),
+            ('וכ"כ <b>בתוס\'</b> (דף מ"א) דאף', 'בתוס\'</b> (דף מ"א', 'Tosafot on Kiddushin 41', 'Tosafot on Bava Kamma 41'),
+            ('ודברי התוס\' צ"ב דהא', 'התוס\' צ"ב', 'Tosafot on Kiddushin 92', False),
+            ('ועיין בתוס\' י"ט שתירץ', 'בתוס\' י"ט', 'Tosafot on Kiddushin 19', False),
+            ('בקידושין מז. ורש"י מח: דגם', 'רש"י מח:', 'Rashi on Kiddushin 48b', None),
+            ('עי\' שבת מז: ורש"י מח: דגם', 'רש"י מח:', 'Rashi on Kiddushin 48b', False),
+            ('פי\' רש"י בע"ב דגם', 'רש"י בע"ב', 'Rashi on Kiddushin 48b', None),
+            ('ועי\' חגי\' (מח:) דגם', 'חגי\' (מח:', 'Tosafot on Kiddushin 48b', None),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text, anchor, target), expected)
+        text = 'ודברי התוס\' צ"ב דהא'  # needs explaining, in any book
+        self.assertIs(self.read(text, 'התוס\' צ"ב', 'Tosafot on Kiddushin 92', 'שו"ת חתם סופר'), False)
+
+    def test_through_the_batch(self):
+        text = 'כדאמרינן [כ"ז ע"א] המניח את הכד ברשות הרבים'
+        with mock.patch.object(lb, '_tractate_page_words', self.pages), \
+                mock.patch.object(lb, '_tractate_names', lambda: self.NAMES):
+            self.assertEqual(self.links(text, ('כ"ז ע"א', [('NUMBERED', 'כ"ז ע"א')], 'Kiddushin 27a'),
+                                        book='קובץ שיטות קמאי על ב"ק'), [('כ"ז ע"א', 'Bava Kamma 27a')])
 
 
 class BareLetterTest(OtherWorkCase):

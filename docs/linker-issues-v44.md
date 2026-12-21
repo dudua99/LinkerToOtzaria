@@ -297,6 +297,11 @@ All counts are of the last full run (2,831,110 records).
 - `prose_tractate_ref`: `בחולין בגיד הנשה [צ"ד א']` took its tractate from the citation
   before. The words decide between the two tractates; 308 records move to the tractate the
   sentence names, 97 are dropped (`ולא (לא)` among them).
+- `own_tractate_page`: a book on one tractate writes `כדאמרינן [ל"ד ע"ב]` and `רש"י מח:`
+  for its own pages, and the resolver gave them to an older citation's tractate. 920 dafs
+  and 97 commentary pages move to the book's tractate, 755 and 198 are dropped. It never
+  acts when the resolved tractate is named within 200 letters. `התוס' צ"ב` (needs
+  explaining), `תוס' י"ט` (Yom Tov), `רש"י מ"ד`, `מ"ט` are no pages, in any book.
 - `ibid_side_misread`: `[שם ע"ב]` read as daf, chapter or siman 72 (50 records).
 
 ### Marked portions (`marked_portion_ref`)
