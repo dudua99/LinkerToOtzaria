@@ -94,7 +94,8 @@ class OwnerTest(OwnerCase):
             with self.subTest(lead=lead):
                 owner = self.owner(f'דבר. {lead} (|ברכות דף נד.)')
                 self.assertEqual((owner[0], owner.kind), (0, kind))
-        for lead, names in (('והר"ש', ('ר"ש משאנץ',)), ('הר"ש', ('ר"ש משאנץ',)), ('ור"ש', ()), ('והב"ח', ())):
+        for lead, names in (('והר"ש', ('ר"ש משאנץ',)), ('הר"ש', ('ר"ש משאנץ',)), ('ור"ש', ()), ('והב"ח', ()),
+                            ('דברי הר"נ', ('ר"ן',)), ('וכתב הר"מ', ()), ('והר"א אלאשבילי', ())):
             with self.subTest(names=lead):
                 self.assertEqual(self.owner(f'{lead} (|ברכות דף נד.)').names, names)
 

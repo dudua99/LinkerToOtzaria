@@ -16143,7 +16143,10 @@ _PA_WRITERS = {
     'ר"ש משאנץ': ('ר"ש משאנץ',), 'מלאכת שלמה': ('מלאכת שלמה',),
 }
 # Names that are also something else: a sage or a date without the article or a "ב" ("ר"ש", "ר"ב").
-_PA_ARTICLED_NAMES = {'ר"ש': ('ר"ש משאנץ',), 'ר"ב': ('ברטנורא',), 'ש"מ': (), 'ב"ח': ()}
+_PA_ARTICLED_NAMES = {'ר"ש': ('ר"ש משאנץ',), 'ר"ב': ('ברטנורא',), 'ש"מ': (), 'ב"ח': (),
+                      'ר"נ': ('ר"ן',)}
+# "וכתב הר"מ (...)", "הר"א אלאשבילי (ברכות נ"ד ע"ב)": no Tanna or Amora takes the article.
+_PA_ARTICLED_RE = re.compile(r'[ושדכלמב]{0,2}הר"[א-ת]')
 # "בר"ח (במדבר כח, יא)" is the new moon; these are named only on the Talmud.
 _PA_TALMUD_NAMES = frozenset({'ר"ח', 'יעב"ץ', 'רמ"ה', 'מהר"ם', 'תו"י', 'רא"ה'})
 
@@ -16451,6 +16454,8 @@ def _pa_unknown_owner(items, at):
     word = items[at][0]
     before = items[at + 1][0] if at + 1 < len(items) and not items[at + 1][1] else ''
     stems = {stem for _, stem in _pa_stems(word)} | {word}
+    if _PA_ARTICLED_RE.fullmatch(word):
+        return 'work'
     if (stems & _PA_DISCOURSE or word.endswith('ספר') and at and items[at - 1][0] in _pa_scripture_words()
             or stems & {"ה'", 'לעיל', 'לקמן', 'להלן', 'למעלה', 'למטה'} or word in _PA_PLAIN_WORDS or at == 0 and word == 'הלכות'
             or at > 3 and any(_pa_name_word(stem) in _PA_NOUNS for stem in stems) and not _pa_titled(items, at)
