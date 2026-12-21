@@ -1,0 +1,257 @@
+"""Addresses of Tanakh printed whole in a bracket, or right after their book's name.
+
+"(ישעיה יז, ה)", "[שמות כ"א ב']", "(ש"א ב, ג)", "(בראשית א, כ; שם כד)" and "בישעיה (יז, ה)". A
+wrong link is worse than none: every form that has a second reading, or that the words
+beside it speak against, must stay unlinked.
+"""
+import types
+import unittest
+from unittest import mock
+
+from test_recovery_evidence import lb, citation
+
+NS = types.SimpleNamespace
+
+VERSES = {
+    'Genesis 1:20': 'ויאמר אלהים ישרצו המים שרץ נפש חיה ועוף יעופף על הארץ על פני רקיע השמים',
+    'Genesis 1:24': 'ויאמר אלהים תוצא הארץ נפש חיה למינה בהמה ורמש וחיתו ארץ למינה ויהי כן',
+    'Genesis 37:2': 'אלה תלדות יעקב יוסף בן שבע עשרה שנה היה רעה את אחיו בצאן',
+    'Exodus 21:2': 'כי תקנה עבד עברי שש שנים יעבד ובשבעת יצא לחפשי חנם',
+    'Leviticus 26:23': 'ואם באלה לא תוסרו לי והלכתם עמי קרי',
+    'Leviticus 26:25': 'והבאתי עליכם חרב נקמת נקם ברית',
+    'Leviticus 26:27': 'ואם בזאת לא תשמעו לי והלכתם עמי בקרי',
+    'Leviticus 26:28': 'והלכתי עמכם בחמת קרי ויסרתי אתכם אף אני',
+    'Leviticus 27:28': 'אך כל חרם אשר יחרם איש ליהוה מכל אשר לו',
+    'Deuteronomy 22:2': 'ואם לא קרוב אחיך אליך ולא ידעתו ואספתו אל תוך ביתך',
+    'Deuteronomy 22:3': 'וכן תעשה לחמרו וכן תעשה לשמלתו',
+    'Judges 15:1': 'ויהי מימים בימי קציר חטים ויפקד שמשון את אשתו בגדי עזים',
+    'Judges 17:8': 'וילך האיש מהעיר מבית לחם יהודה לגור באשר ימצא',
+    'I Samuel 2:3': 'אל תרבו תדברו גבהה גבהה יצא עתק מפיכם',
+    'II Kings 9:20': 'ויגד הצפה לאמר בא עד אליהם ולא שב והמנהג כמנהג יהוא בן נמשי כי בשגעון ינהג',
+    'I Kings 7:50': 'והספות והמזמרות והמזרקות והכפות והמחתות זהב סגור',
+    'I Kings 8:12': 'אז אמר שלמה יהוה אמר לשכן בערפל',
+    'II Kings 8:12': 'ויאמר חזאל מדוע אדני בכה ויאמר כי ידעתי',
+    'I Chronicles 11:23': 'והוא הכה את האיש המצרי איש מדה חמש באמה',
+    'I Chronicles 1:20': 'ויקטן ילד את אלמודד ואת שלף',
+    'Isaiah 17:5': 'והיה כאסף קציר קמה וזרעו שבלים יקצור והיה כמלקט שבלים בעמק רפאים',
+    'Isaiah 17:6': 'ונשאר בו עוללת כנקף זית שנים שלשה גרגרים בראש אמיר ארבעה חמשה בסעפיה פריה',
+    'Isaiah 17:7': 'ביום ההוא ישעה האדם על עשהו ועיניו אל קדוש ישראל תראינה',
+    'Isaiah 10:6': 'בגוי חנף אשלחנו ועל עם עברתי אצונו לשלל שלל ולבז בז',
+    'Isaiah 25:4': 'כי היית מעוז לדל מעוז לאביון בצר לו',
+    'Obadiah 1:21': 'ועלו מושעים בהר ציון לשפט את הר עשו והיתה ליהוה המלוכה',
+    'Psalms 92:1': 'מזמור שיר ליום השבת',
+    'Proverbs 25:10': 'פן יחסדך שמע ודבתך לא תשוב',
+    'Proverbs 25:14': 'נשיאים ורוח וגשם אין איש מתהלל במתת שקר',
+}
+BOOKS = {key.rpartition(' ')[0] for key in VERSES}
+PORTIONS = {'וישב': ('Genesis', (37, 1), (40, 23))}
+
+
+class Ref:
+    def __init__(self, normal):
+        title, _, place = normal.rpartition(' ')
+        if title not in BOOKS:
+            raise ValueError(normal)
+        first, _, last = place.partition('-')
+        self.sections = [int(n) for n in first.split(':')]
+        self.toSections = [*self.sections[:-1], int(last)] if last else list(self.sections)
+        self.index = NS(title=title, categories=['Tanakh', 'Prophets'], dependence=None, base_text_titles=[])
+        self.place = normal
+        self.index_node = None
+
+    def keys(self):
+        return [key for key in VERSES if key.rpartition(' ')[0] == self.index.title
+                and self.sections <= [int(n) for n in key.rpartition(' ')[2].split(':')][:len(self.sections)]
+                <= self.toSections]
+
+    def normal(self):
+        return self.place
+
+    def is_empty(self):
+        return not self.keys()
+
+    def is_range(self):
+        return self.sections != self.toSections
+
+    def is_talmud(self):
+        return False
+
+    def all_segment_refs(self):
+        return [Ref(key) for key in self.keys()]
+
+    def starting_ref(self):
+        return Ref(self.keys()[0])
+
+    def ending_ref(self):
+        return Ref(self.keys()[-1])
+
+
+def _words(normal):
+    return lb.hebrew_quote_words(' '.join(VERSES[key] for key in Ref(normal).keys()))
+
+
+def _index():
+    books = {title: [] for title in BOOKS}
+    for key, text in VERSES.items():
+        books[key.rpartition(' ')[0]].append(
+            (key, ' '.join(lb._skeleton_word(word) for word in lb.hebrew_quote_words(text))))
+    return lb._skeleton_index_from(books)
+
+
+class PrintedTanakhAddressTest(unittest.TestCase):
+    def setUp(self):
+        lb._TARGET_TEXT_CACHE.clear()
+        self.addCleanup(lb._TARGET_TEXT_CACHE.clear)
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(lb, '_tanakh_ref_words', _words).start()
+        mock.patch.object(lb, '_hebrew_ref_words', _words).start()
+        mock.patch.object(lb, '_tanakh_skeleton_index', _index).start()
+        mock.patch.object(lb, '_pa_tanakh_portions', lambda: PORTIONS).start()
+
+    def printed(self, text):
+        return [(text[s:e], ref.normal()) for s, e, ref in lb.printed_address_citations(text, (), Ref)]
+
+    def named(self, text):
+        return [(text[s:e], ref.normal()) for s, e, ref in lb.tanakh_name_before_citations(text, (), Ref)]
+
+    def batch(self, text, ner=()):
+        cits = [citation(text, anchor, parts, [Ref(r) for r in refs], failed=not refs) for anchor, parts, refs in ner]
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=cits)])
+        records = lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'אחיעזר חלק ג'), [(5, text, None)],
+                                   lambda *_: None, context_ref_factory=Ref)[0]
+        units = text.encode('utf-16-le')
+        return [(units[2 * r.start:2 * r.end].decode('utf-16-le'), r.target_ref) for r in records]
+
+    def check(self, read, cases):
+        for text, expected in cases:
+            with self.subTest(text):
+                self.assertEqual(read(text), expected)
+
+    def test_one_address(self):
+        self.check(self.printed, (
+            ('כדכתיב (ישעיה יז, ה) והיה', [('ישעיה יז, ה', 'Isaiah 17:5')]),
+            ('כדכתיב [ישעי\' י״ז ה׳] והיה', [('ישעי\' י״ז ה׳', 'Isaiah 17:5')]),
+            ('כדכתיב <small>(ישעיה  יז, ה.)</small> והיה', [('ישעיה  יז, ה', 'Isaiah 17:5')]),
+            ('(ישעיה <b>יז</b>, ה)', [('ישעיה <b>יז</b>, ה', 'Isaiah 17:5')]),
+            ('(ישעיה פרק יז פסוק ה)', [('ישעיה פרק יז פסוק ה', 'Isaiah 17:5')]),
+            ('(ישעיה פי"ז)', [('ישעיה פי"ז', 'Isaiah 17')]),
+            ('(ישעיה יז)', [('ישעיה יז', 'Isaiah 17')]),
+            ('(משלי כה יו"ד)', [('משלי כה יו"ד', 'Proverbs 25:10')]),
+            ('(עובדיה כא)', [('עובדיה כא', 'Obadiah 1:21')]),
+            ('(ש"א ב, ג)', [('ש"א ב, ג', 'I Samuel 2:3')]),
+            ('(שמואל-א ב, ג)', [('שמואל-א ב, ג', 'I Samuel 2:3')]),
+            ('(דברי הימים א יא, כג)', [('דברי הימים א יא, כג', 'I Chronicles 11:23')]),
+        ))
+
+    def test_lists_and_ranges(self):
+        self.check(self.printed, (
+            ('(ישעיה יז, ה-ז)', [('ישעיה יז, ה-ז', 'Isaiah 17:5-7')]),
+            ('(ישעיה יז, ה. ז)', [('ישעיה יז, ה', 'Isaiah 17:5'), ('ז', 'Isaiah 17:7')]),
+            ('(ישעיה י, ו; יז, ה)', [('ישעיה י, ו', 'Isaiah 10:6'), ('יז, ה', 'Isaiah 17:5')]),
+            ('(בראשית א, כ; ישעיה יז, ה)',
+             [('בראשית א, כ', 'Genesis 1:20'), ('ישעיה יז, ה', 'Isaiah 17:5')]),
+            ('(ישעיה י, ו; שם יז, ה)', [('ישעיה י, ו', 'Isaiah 10:6'), ('שם יז, ה', 'Isaiah 17:5')]),
+            ('(ישעיה י, ו; כ"ה, ד)', [('ישעיה י, ו', 'Isaiah 10:6'), ('כ"ה, ד', 'Isaiah 25:4')]),
+            ('(דברים כב ב וג)', [('דברים כב ב', 'Deuteronomy 22:2'), ('וג', 'Deuteronomy 22:3')]),
+            # The bare space parts only what a family says it may.
+            ('(בראשית א כ ישעיה יז ה)', [('בראשית א כ', 'Genesis 1:20'), ('ישעיה יז ה', 'Isaiah 17:5')]),
+        ))
+
+    def test_a_second_reading_is_not_linked(self):
+        self.check(self.printed, (
+            # Verses 27 and 28 of chapter 26, not 27:28.
+            ('[ויקרא כ"ו כ"ג, ושם כ"ז כ"ח]', [('ויקרא כ"ו כ"ג', 'Leviticus 26:23')]),
+            # "א'" is the book's part: I Chronicles 20:6.
+            ('[דה"א, י"א, כ"ג; א\', כ\', ו\']', [('דה"א, י"א, כ"ג', 'I Chronicles 11:23')]),
+            ('(בראשית כ"ב ע"ב)', []),  # some book's page
+            ('(משפטים טו)', []),  # the portion, not "from שפטים"
+            ('(שופטים יז, ח)', []),  # or Deuteronomy 17:8, in the portion
+            ('(מ"ב ט)', []),  # Mishnah Berurah
+            ('(מלכים ח, יב)', []),  # which part?
+        ))
+        self.check(self.printed, (
+            ('שנאמר (מ"ב ט) כי בשגעון ינהג', [('מ"ב ט', 'II Kings 9')]),
+            ('אז אמר שלמה ה\' אמר לשכן בערפל (מלכים ח, יב)', [('מלכים ח, יב', 'I Kings 8:12')]),
+            ('וילך האיש מהעיר (שופטים יז, ח)', [('שופטים יז, ח', 'Judges 17:8')]),
+        ))
+
+    def test_what_does_not_exist_or_does_not_parse(self):
+        for text in ('(ישעיה יז, מ)', '(ישעיה עז, ה)', '(ישעיה יז, הי)', '(ישעיה יז, ה וצריך עיון)',
+                     '(רש"י ישעיה יז, ה)', '(קהלת רבה א, ב)', '(ישעיה)', '(ישעיה ,)', '(', ')', '[]', '(\'")',
+                     '(ישעיה יז, ה', '(ישעיה ' + 'א ' * 300 + ')'):
+            with self.subTest(text[:40]):
+                self.assertEqual(self.printed(text), [])
+                self.assertEqual(self.named(text), [])
+
+    def test_the_quoted_verse_contradicts_the_numeral(self):
+        self.assertEqual(self.printed('כדכתיב (ישעיה יז, ז) והיה כאסף קציר קמה וזרעו שבלים יקצור'), [])
+        self.assertEqual(self.printed('כדכתיב (ישעיה יז, ה) והיה כאסף קציר קמה וזרעו שבלים יקצור'),
+                         [('ישעיה יז, ה', 'Isaiah 17:5')])
+
+    def test_another_work_owns_the_address(self):
+        for lead in ('ועיין במדרש', 'וכדפירש"י בחומש', 'וראה בספר רינת יצחק'):
+            with self.subTest(lead):
+                self.assertEqual(self.printed(f'{lead} (ישעיה יז, ה).'), [])
+        # The verse itself is quoted, or its book is named.
+        self.assertEqual(self.printed('ופירש"י והיה כאסף קציר קמה (ישעיה יז, ה)'), [('ישעיה יז, ה', 'Isaiah 17:5')])
+        self.assertEqual(self.printed('וכתוב בספר ישעיה (ישעיה יז, ה).'), [('ישעיה יז, ה', 'Isaiah 17:5')])
+        self.assertEqual(self.printed('זש"ה [ישעיה יז, ה] אמרו'), [('ישעיה יז, ה', 'Isaiah 17:5')])
+        self.assertEqual(self.printed('ונאמר להלן (ישעיה יז, ה) מה'), [('ישעיה יז, ה', 'Isaiah 17:5')])
+        self.assertEqual(self.printed('וכן פירש רש"י לעיל (ישעיה יז, ה).'), [])
+        self.assertEqual(self.printed('במדרש שוחר טוב [תהלים סימן צ"ב], בכל המוספין'), [])
+
+    def test_a_portion_and_its_verse(self):
+        self.check(self.printed, (
+            ('כתיב (וישב ל"ז ב\') אלה תולדות יעקב', [('וישב ל"ז ב\'', 'Genesis 37:2')]),
+            ('ועיין (וישב ל"ז ב\')', []),
+            ('כתיב (וישב א\' כ\')', []),  # not in the portion
+            ('במדרש (וישב ל"ז ב\')', []),
+        ))
+
+    def test_the_book_before_the_bracket(self):
+        self.check(self.named, (
+            ('כדכתיב בישעיה (יז, ה) והיה', [('בישעיה (יז, ה)', 'Isaiah 17:5')]),
+            ('במשלי [כה, יד]', [('במשלי [כה, יד]', 'Proverbs 25:14')]),
+            ('במשלי <small>[כ״ה, י״ד]</small>', [('במשלי <small>[כ״ה, י״ד]', 'Proverbs 25:14')]),
+            ('ובמלכים (א\' ז\' נ\') ואת', [('ובמלכים (א\' ז\' נ\')', 'I Kings 7:50')]),
+            ('עיין ישעיה (י, ו; יז, ה)', [('ישעיה (י, ו', 'Isaiah 10:6'), ('יז, ה', 'Isaiah 17:5')]),
+            ('רד"ק ישעיה (יז, ה)', []),
+            ('ורש"י בישעיה (יז, ה)', []),
+            ('במדרש ישעיה (יז, ה)', []),
+            ('בישעיה (יז עד פסוק ה)', []),  # "until", not 74
+            ('בישעיה (יז)', []),  # may be a note's number
+            ('בישעיה (יז, ה וצ"ע)', []),
+            ('בישעיה הנביא (יז, ה)', []),
+            ('ממשפטים (טו, א)', []),
+        ))
+
+    def test_taken_spans_and_the_missing_library(self):
+        text = 'כדכתיב (ישעיה יז, ה) והיה'
+        self.assertEqual(lb.printed_address_citations(text, [(8, 18)], Ref), [])
+        text = 'כדכתיב בישעיה (יז, ה) והיה'
+        self.assertEqual(lb.tanakh_name_before_citations(text, [(8, 18)], Ref), [])
+        self.assertEqual(lb.tanakh_name_before_citations(text, (), None), [])
+        with mock.patch.object(lb, '_tanakh_skeleton_index', side_effect=ModuleNotFoundError):
+            self.assertEqual(self.printed('(ישעיה יז, ה)'), [])
+
+    def test_a_heading_that_names_a_commentator(self):
+        ref, text = Ref('Isaiah 17:5'), 'לשון אסיפה. (ישעיה יז, ה)'
+        for found, expected in ((None, ref), (False, None), ('segment', 'segment')):
+            with mock.patch.object(lb, 'labeled_commentary_ref', return_value=found):
+                self.assertEqual(lb._pa_tanakh_under_heading('רד"ק', ref, text, 13, 23, Ref), expected)
+        self.assertIs(lb._pa_tanakh_under_heading(None, ref, text, 13, 23, Ref), ref)
+
+    def test_through_process_batch(self):
+        self.assertEqual(self.batch('כדכתיב (ישעיה יז, ה) והיה, ובישעיה (י, ו) בגוי חנף'),
+                         [('ישעיה יז, ה', 'Isaiah 17:5'), ('ובישעיה (י, ו)', 'Isaiah 10:6')])
+        # Offsets count UTF-16 units.
+        self.assertEqual(self.batch('\U0001F4D6 כדכתיב (ישעיה יז, ה) ובישעיה (י, ו)'),
+                         [('ישעיה יז, ה', 'Isaiah 17:5'), ('ובישעיה (י, ו)', 'Isaiah 10:6')])
+        # What the model resolved keeps its link.
+        self.assertEqual(self.batch('כדכתיב בישעיה (יז, ה)', [
+            ('בישעיה (יז, ה)', [('NAMED', 'ישעיה'), ('NUMBERED', 'יז'), ('NUMBERED', 'ה')], ['Isaiah 17:5'])]),
+            [('בישעיה (יז, ה)', 'Isaiah 17:5')])
+
+
+if __name__ == '__main__':
+    unittest.main()
