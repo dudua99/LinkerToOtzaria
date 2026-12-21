@@ -129,6 +129,7 @@ class OwnerTest(OwnerCase):
                 owner = self.owner(f'{lead} (|בכורות פ"ה מ"ב)')
                 self.assertIsNotNone(owner)
                 self.assertEqual(owner.names, names if names is not None else owner.names)
+        self.assertEqual(self.owner('ולשון רבינו שלמה פרק ואלו מגלחין [|מו"ק כ"ד ע"א]').kind, 'work')
         for lead in ('הקשה על המשנה', 'כדאמרינן במשניות', 'וכמו ששנינו במשנה'):
             with self.subTest(lead=lead):
                 self.assertIsNone(self.owner(f'{lead} (|בכורות פ"ה מ"ב)'))

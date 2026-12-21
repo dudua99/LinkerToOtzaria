@@ -16439,6 +16439,13 @@ def _pa_scripture_words():
     return frozenset(name.split()[0] for name in _pa_commentaries()[2])
 
 
+def _pa_titled(items, at):
+    """Whether ``items[at]`` opens a title of one to three words that the address follows:
+    "ולשון רבינו שלמה פרק ואלו מגלחין [מו"ק כ"ד ע"א]", not "פירוש התואר אב במה שהוא זוכה לבנו (...)"."""
+    words = [word for word, _ in reversed(items[:at])]
+    return not items[at][0].endswith('הלכות') and any(_pa_gap(words[size:])[0] for size in (1, 2, 3))
+
+
 def _pa_unknown_owner(items, at):
     """'self', 'verb', 'genre' or 'work' for a word that hands the address to someone, or None."""
     word = items[at][0]
@@ -16446,7 +16453,7 @@ def _pa_unknown_owner(items, at):
     stems = {stem for _, stem in _pa_stems(word)} | {word}
     if (stems & _PA_DISCOURSE or word.endswith('ספר') and at and items[at - 1][0] in _pa_scripture_words()
             or stems & {"ה'", 'לעיל', 'לקמן', 'להלן', 'למעלה', 'למטה'} or word in _PA_PLAIN_WORDS or at == 0 and word == 'הלכות'
-            or at > 3 and any(_pa_name_word(stem) in _PA_NOUNS for stem in stems)
+            or at > 3 and any(_pa_name_word(stem) in _PA_NOUNS for stem in stems) and not _pa_titled(items, at)
             or word in ('המדרש', 'מדרש') and before.endswith('בית') or word == 'רבינו' and before.endswith('משה')):
         # "כדאמרינן לקמן [פסחים ק"ד ע"א]": the tractate is printed, and it is the Talmud's.
         return 'self' if _PA_OWN_NOTE_RE.fullmatch(word) else None
