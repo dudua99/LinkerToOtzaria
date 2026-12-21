@@ -18,7 +18,7 @@ from test_fused_daf_7720 import BOOKS, Chapter, DafRef
 SHABBAT = ((Chapter('Shabbat', 3, 40), frozenset({'פ"ק', 'יציאות השבת'})),
            (Chapter('Shabbat', 252, 257), frozenset({'פ"ח', 'מפנין', 'פרק מפנין'})),
            (Chapter('Shabbat', 258, 270), frozenset({'פ"ט', 'המביא'})))
-KETUBOT = ((Chapter('Ketubot', 3, 30), frozenset({'פ"ק', 'בתולה נשאת'})),
+KETUBOT = ((Chapter('Ketubot', 3, 30), frozenset({'פ"ק', 'פרק קמא', 'בתולה נשאת'})),
            (Chapter('Ketubot', 31, 60), frozenset({'פ"ב', 'המביא'})))
 CHAPTERED = tuple(
     (title, aliases, SHABBAT if title == 'Shabbat' else KETUBOT if title == 'Ketubot' else chapters)
@@ -244,6 +244,143 @@ class ParenDafTest(unittest.TestCase):
                                    lambda *_: None, context_ref_factory=DafRef, ibid_context=ibid)[0]
         self.assertEqual([r.target_ref for r in records], ['Berakhot 51a'])
         self.assertIsNone(ibid.last_emitted_ref)
+
+    def quoted(self, text, title='אחיעזר חלק ג'):
+        """cites() when the words beside the bracket are found on the printed daf."""
+        with mock.patch.object(lb, '_paren_daf_quoted', return_value=True):
+            return self.cites(text, title)
+
+    def test_a_doubtful_lead_needs_a_quotation_from_the_daf(self):
+        for text, title, expected in (
+            ('אנא סוטה (מ"ט א\'). והיוחסין', '', [('סוטה (מ"ט א\')', 'Sotah 49a')]),
+            ('שנק"ט בכתובות (דף ז.) ע"ש', '', [('בכתובות (דף ז.)', 'Ketubot 7a')]),
+            ('כדאיתא בפ"ב דברכות (דף ה.) הכי', '', [('דברכות (דף ה.)', 'Berakhot 5a')]),
+            ('ואמרינן בפרק מפנין (דף קל) הכי', '', [('בפרק מפנין (דף קל)', 'Shabbat 130')]),
+            ('ובשבת ובכתובות (דף ז.) ע"ש', '', [('ובכתובות (דף ז.)', 'Ketubot 7a')]),
+            ('כדאמרינן בברכות (דף נא.) טרוקו', 'נמוקי יוסף על בבא קמא', [('בברכות (דף נא.)', 'Berakhot 51a')]),
+            ('כדאמרינן בברכות (דף נא.) טרוקו', 'פני משה על תלמוד ירושלמי ברכות',
+             [('בברכות (דף נא.)', 'Berakhot 51a')]),
+            ('ויש בכתובות (כא) הכי', '', [('בכתובות (כא)', 'Ketubot 21')]),
+            ('מתני\' פ"ק דקדושין (כ"ט א\'):', '', [('דקדושין (כ"ט א\')', 'Kiddushin 29a')]),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text, title), [])
+                self.assertEqual(self.quoted(text, title), expected)
+
+    def test_a_quotation_never_accepts_a_writers_place(self):
+        for text in (
+            'ופירש רש"י בכתובות (דף כ"א) והר"ש', 'וכתב החת"ס בכתובות (דף ז.) ע"ש', 'וכתב הפ"י בכתובות (דף ז.) ע"ש',
+            'ובחידושי לכתובות (דף ז.) ע"ש', 'ועיין בכתובות (דף ז.) ד"ה אלא', 'ומדברי הט״א בכתובות (דף ז.) ע"ש',
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.quoted(text), [])
+
+    def test_the_quotation_is_read_from_the_printed_daf(self):
+        text = 'אנא סוטה (מ"ט א\') חורבה דליתבה עופות מנקרין'
+        for words, expected in (('חורבה דליתבה עופות מנקרין בה', [('סוטה (מ"ט א\')', 'Sotah 49a')]),
+                                ('דברים אחרים לגמרי נאמרו כאן', [])):
+            with self.subTest(words=words), mock.patch.object(
+                    lb, 'quote_target_segments', return_value=[('Sotah 49a:1', lb._qe_segment_words(words))]):
+                lb._QE_TARGET_CACHE.clear()
+                self.addCleanup(lb._QE_TARGET_CACHE.clear)
+                self.assertEqual(self.cites(text), expected)
+                self.assertEqual(self.links(text), expected)
+
+    def test_a_bare_number_above_every_chapter_count(self):
+        for text, expected in (
+            ('כדאיתא בכתובות (נ"ט) הכי', [('בכתובות (נ"ט)', 'Ketubot 59')]),
+            ('כדאיתא בכתובות (נ״ט) הכי', [('בכתובות (נ״ט)', 'Ketubot 59')]),
+            ('כדאיתא בכתובות  [נט] הכי', [('בכתובות  [נט]', 'Ketubot 59')]),
+            ('כדאיתא בכתובות <small>(נט א)</small> הכי', [('בכתובות <small>(נט א)', 'Ketubot 59a')]),
+            ('כדאיתא בכתובות (דף נט א) הכי', [('בכתובות (דף נט א)', 'Ketubot 59a')]),
+            ('כדאיתא בכתובות (כא) הכי', []),  # may be a chapter or a note
+            ('ואסור לטלטל בשבת (נט) הכי', []),  # "בשבת" may be the day
+            ('כדאיתא בכתובות (נט) הכי (ס) ועוד', []),  # a run of note markers
+            ('כדאיתא בכתובות (ד ב) הכי', []),
+            ('ובדמ"י בכתובות (נ"ט) הכי', []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text), expected)
+        # "(פ"ח א')": chapter 8 mishnah 1, or daf 88a.
+        self.assertEqual(self.cites('כדאיתא בשבת (פ"ח א\') הכי'), [])
+        self.assertEqual(self.cites('כדאיתא בשבת (דף פ"ח א\') הכי'), [('בשבת (דף פ"ח א\')', 'Shabbat 88a')])
+        self.assertEqual(self.cites('כדאיתא בשבת (פ"ח ע"א) הכי'), [('בשבת (פ"ח ע"א)', 'Shabbat 88a')])
+
+    def test_the_words_that_place_an_unprefixed_tractate(self):
+        for text, expected in (
+            ('ואין לזה ענין ממה שאמר רבא מכות (ו.) והוא', [('מכות (ו.)', 'Makkot 6a')]),
+            ('וכן הוא לר\' מאיר מכות (דף ד) הוא אזהרה', [('מכות (דף ד)', 'Makkot 4')]),
+            ('דעת החיים מאיר מכות (דף ד) הוא אזהרה', []),
+            ('כמו שמחלק בש"ס דילן גיטין (דף כ\') שלחו', [('גיטין (דף כ\')', 'Gittin 20')]),
+            ('ומפרשינן בשחיטת חולין [כ"ד:] תוכו', [('חולין [כ"ד:]', 'Chullin 24b')]),
+            ('ממה שאמרו בראשון של כתובות [דף י\' ע"ב] הכי', [('כתובות [דף י\' ע"ב]', 'Ketubot 10b')]),
+            ('ממה שאמרו בשני של כתובות [דף י\' ע"ב] הכי', []),  # the second chapter starts later
+            ('ובידו האחת של כתובות [דף י\' ע"ב] הכי', []),
+            ('כמבואר יבמות (דף ל.), גיטין (דף ה:), סוטה (ט.)', [
+                ('יבמות (דף ל.)', 'Yevamot 30a'), ('גיטין (דף ה:)', 'Gittin 5b'), ('סוטה (ט.)', 'Sotah 9a')]),
+            ('רש"י יבמות (דף ל.), גיטין (דף ה:)', []),
+            ('ולד טרפה חשיב חולין (נח ע"א) דאמר רבא הכי', [('חולין (נח ע"א)', 'Chullin 58a')]),
+            ('ועיין בהפלאה כתובות (דף ז) דאמר רבא הכי', []),  # a book on the tractate
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text), expected)
+
+    def test_the_talmuds_own_voice_frees_the_address_from_a_writer_before_it(self):
+        self.assertEqual(self.cites('הקשו התוס\' מהא דתנן בכתובות (דף ז.) ע"ש'), [('בכתובות (דף ז.)', 'Ketubot 7a')])
+        self.assertEqual(self.cites('כדתנן ופירש רש"י בכתובות (דף ז.) ע"ש'), [])
+        self.assertEqual(self.cites('ובדמ"י איתא בגמ\' בכתובות (דף ז.) ע"ש'), [('בכתובות (דף ז.)', 'Ketubot 7a')])
+
+    def test_the_spellings_of_a_chapter_number(self):
+        for text in ('כדמוכח בפירקא קמא דכתובות (דף ה.) הכי', 'כדמוכח בפרקא קמא דכתובות (דף ה.) הכי',
+                     'כדמוכח [ב]פ"ק דכתובות (דף ה.) הכי', 'כדמוכח ההוא דכתובות (דף ה.) הכי',
+                     'כדמוכח בעובדא דכתובות (דף ה.) הכי'):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text), [('דכתובות (דף ה.)', 'Ketubot 5a')])
+        self.assertEqual(self.cites('כדמוכח בטרקלין דכתובות (דף ה.) הכי'), [])
+
+    def test_a_chapter_name_shared_shortened_or_without_its_word(self):
+        table = {
+            'הזורק': {('Shabbat', 1)}, 'הזורק גט': {('Ketubot', 0)}, 'אלו דברים': {('Shabbat', 1), ('Ketubot', 0)},
+            'מפנין': {('Shabbat', 1)}, 'כל הכלים': {('Shabbat', 1)}, 'במה מדליקין': {('Ketubot', 0)}}
+        with mock.patch.object(lb, '_paren_chapter_table', return_value=table):
+            for text, expected in (
+                ('ותנן בפרק הזורק (דף קכ"ז:) הכי', [('בפרק הזורק (דף קכ"ז:)', 'Shabbat 127b')]),
+                ('ותנן בפרק הזורק (דף ז:) הכי', [('בפרק הזורק (דף ז:)', 'Ketubot 7b')]),
+                ('ותנן בפרק  הזורק <small>[דף ז:]</small> הכי', [('בפרק  הזורק <small>[דף ז:]', 'Ketubot 7b')]),
+                ('ותנן בפ\' אלו דברים (דף ז:) הכי', [('בפ\' אלו דברים (דף ז:)', 'Ketubot 7b')]),
+                ('ותנן בפ\' אלו דברים (דף ק:) הכי', []),  # neither chapter holds it
+                ('ותנן בפ\' ב"מ (דף ז:) הכי', []),  # an acronym needs a quotation
+                ('ותנן במפנין (דף קכ"ז:) הכי', [('במפנין (דף קכ"ז:)', 'Shabbat 127b')]),
+                ('ותנן בכל הכלים (דף קכ"ז:) הכי', [('בכל הכלים (דף קכ"ז:)', 'Shabbat 127b')]),
+                ('ותנן בכל הבתים (דף קכ"ז:) הכי', []),
+                ('ותנן במפנין (קכ"ז) הכי', []),  # no page word and no amud
+                ('ופירש רש"י במפנין (דף קכ"ז:) הכי', []),
+                ('ותנן במפנין, (דף קכ"ז:) הכי', []),
+            ):
+                with self.subTest(text=text):
+                    self.assertEqual(self.cites(text), expected)
+            # The tractate and the chapter are both tried: the quotation decides.
+            for proven, expected in (('Ketubot', ('בפ\' ב"מ (דף ז:)', 'Ketubot 7b')),
+                                     ('Bava Metzia', ('ב"מ (דף ז:)', 'Bava Metzia 7b'))):
+                with self.subTest(proven=proven), mock.patch.object(
+                        lb, '_paren_daf_quoted', side_effect=lambda _c, _s, _e, ref, _stop, p=proven: ref.index.title == p):
+                    self.assertEqual(self.cites('ותנן בפ\' ב"מ (דף ז:) הכי'), [expected])
+
+    def test_an_ambiguous_ner_citation_does_not_block(self):
+        text = 'כדאמרינן בברכות (דף נא.) טרוקו'
+        anchor, parts = 'בברכות (דף נא.', [('NAMED', 'בברכות'), ('NUMBERED', 'דף נא.')]
+        cit = citation(text, anchor, parts, [DafRef('Berakhot 51a')])
+        for ambiguous, failed, blocks in ((False, False, True), (True, False, False), (False, True, False)):
+            cit.is_ambiguous, cit.resolution_failed = ambiguous, failed
+            self.assertEqual(bool(lb.paren_daf_blocking_spans([cit])), blocks)
+
+    def test_odd_input_never_raises(self):
+        for text in ('', '(דף ז.)', '[ז.', 'בכתובות (', 'בכתובות (דף )', 'בפרק (דף ז.)', '" (דף ז.)', 'ב (דף ז.)',
+                     'של כתובות (דף ז.)', 'בפ\' " (דף ז.)', '&nbsp;(נט)', '<b>(דף ז.)</b>', 'בכתובות (דף ז.]',
+                     'ב"  (דף ז.)', "ב' (דף ז.)", '\n(דף ז.)\n', 'ערבי פסחים (דף ז.)', '[ב] [ג] (דף ז.)'):
+            with self.subTest(text=text):
+                self.cites(text)
+                self.quoted(text)
 
     def test_perturbation_keeps_the_target(self):
         for before, after in (('', ''), ('והנה זה דבר אחר לגמרי. ', ''), ('', ' ועוד דבר אחר לגמרי.')):
