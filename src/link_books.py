@@ -16177,7 +16177,7 @@ _PA_WORK_HEADS = frozenset({
 _PA_POINTS_OF_VIEW = frozenset({'שיטת', 'תלמידי', 'תלמיד'})
 _PA_WRITING_WORDS = frozenset({'כתב', 'כתבו', "כ'", "כת'", 'פירש', 'פירשו', "פי'", 'ביאר', 'ביארו', 'שכתב', 'שכתבו', 'דכתב', 'דכתבו'})
 _PA_OWN_PLACES = frozenset({
-    'בפירושו', "בפי'", 'בחידושיו', 'בחדושיו', "בחי'", 'בפיה"מ', 'בפיהמ"ש', 'כאן', 'על', 'התורה', 'הפסוק', 'בפסוק', 'פסוק', 'במקומו', 'להדיא', 'בחומש',
+    'בפירושו', "בפי'", 'בחידושיו', 'בחדושיו', "בחי'", 'בפיה"מ', 'בפיהמ"ש', 'כאן', 'בפסוק', 'במקומו', 'להדיא', 'בחומש',
     'המשנה', 'המשניות'})
 # Between two writers these hand the address to the second: "הר"ן הביא דעת תוס' (ב"מ סו.)".
 _PA_BRINGS_RE = re.compile(
@@ -16357,6 +16357,9 @@ def _pa_gap(words):
                      or _PA_TALMUD_PLACE_RE.fullmatch(words[0])
                      or len(words) > 1 and words[0][1:] in _pa_tractate_names() and words[0][0] in 'בד'):
         words = words[1:]
+        # "רש"י על הפסוק (...)"; "שמביא רש"י הפסוק (שופטים יא כט)" is the verse.
+    if words[:1] == ['על'] and words[1:] in (['פסוק'], ['הפסוק'], ['התורה'], ['קרא'], ['המשנה'], ['המשניות']):
+        words = []
     if words and words[0] in ('פרשת', 'בפרשת'):  # "רש"י בפרשת ויצא (בראשית כח, טו)"
         words = words[4:]
     if len(words) == 1 and words[0] == 'ר"פ':
@@ -16559,7 +16562,7 @@ def _pa_owner_after(bracket, turned):
                 found = _pa_name_at(lead, at)
                 if found:
                     names += tuple(name for name in found[2] if name not in names)
-        names = names or ('רש"י', 'תוספות', 'רשב"ם')
+        names = names or ('רש"י', 'תוספות', 'רשב"ם', 'ר"ן')
         return _PaOwner(0, first, 'caption', names, True)
     def named(at):
         run = []
@@ -16617,16 +16620,21 @@ def _pa_owner(bracket):
     return bracket.owner[0]
 
 
+def _pa_same_address(node, base, size):
+    """Whether two texts count by the same units: pages, or chapter and verse ("Chizkuni" numbers
+    its verses by plain integers; Alshekh on the Torah counts paragraphs)."""
+    return any(getattr(node, names, None) and list(getattr(node, names)[:size]) == list(getattr(base, names)[:size])
+               for names in ('addressTypes', 'sectionNames'))
+
+
 def _pa_commentary_ref(title, base, bracket):
     """``title``'s own text on exactly the address ``base``, or None."""
     book = base.index.title
-    address = base.normal()[len(book):].strip()
+    address, size = base.normal()[len(book):].strip(), len(base.sections)
     for name in (f'{title} {address}', f'{title}, {book} {address}'):
         ref = bracket.ref(name)
         if (ref is not None and ref.index.title == title and list(ref.sections) == list(base.sections)
-                and list(ref.toSections) == list(base.toSections)
-                and list(ref.index_node.addressTypes[:len(base.sections)])
-                == list(base.index_node.addressTypes[:len(base.sections)])):
+                and list(ref.toSections) == list(base.toSections) and _pa_same_address(ref.index_node, base.index_node, size)):
             return ref
     return None
 

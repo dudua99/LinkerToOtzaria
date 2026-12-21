@@ -20,12 +20,16 @@ TABLE = {
         'חידושי הלכות': (f'Chidushei Halachot on {title}',), 'חידושי אגדות': (f'Chidushei Agadot on {title}',),
     } for title in SHAS},
     'Genesis': {'רש"י': ('Rashi on Genesis',), 'רמב"ן': ('Ramban on Genesis',), 'ספורנו': ('Sforno on Genesis',),
-                'רבינו חננאל': ('Rabbeinu Chananel on Genesis',), 'רשב"א': ('A on Genesis', 'B on Genesis')},
+                'רבינו חננאל': ('Rabbeinu Chananel on Genesis',), 'רשב"א': ('A on Genesis', 'B on Genesis'),
+                'חזקוני': ('Chizkuni',), 'אלשיך': ('Alshekh on Torah',)},
 }
 WORKS = frozenset({'ערוך השולחן', 'משנה ברורה'})
 SCRIPTURE = frozenset({'שמואל א', 'בראשית'})
 # No text there: Rashba on Chullin 90a.
 MISSING = {'Rashba on Chullin 90a'}
+
+# One work on the whole Torah, and what its second number counts.
+UNITS = {'Chizkuni': 'Verse', 'Alshekh on Torah': 'Paragraph'}
 
 
 class Ref:
@@ -33,12 +37,15 @@ class Ref:
 
     def __init__(self, name):
         match = re.fullmatch(r'(.+?) (?:(\d+)([ab])|(\d+):(\d+))', name)
-        if match is None or name in MISSING:
+        # "Chizkuni 9:14" lacks its book; "Rashi on Genesis, Genesis 9:14" is no address.
+        if match is None or name in MISSING or match[1] in UNITS or ', ' in name and match[1].split(',')[0] not in UNITS:
             raise ValueError(name)
         self.name, daf = name, match[2]
-        self.index = NS(title=match[1], categories=['Talmud', 'Bavli'] if daf else ['Tanakh'], dependence=None)
+        work = match[1].split(', ')[0]
+        self.index = NS(title=work, categories=['Talmud', 'Bavli'] if daf else ['Tanakh'], dependence=None)
         self.sections = self.toSections = ([2 * int(daf) - (match[3] == 'a')] if daf else [int(match[4]), int(match[5])])
-        self.index_node = NS(addressTypes=['Talmud'] if daf else ['Perek', 'Pasuk'])
+        self.index_node = NS(addressTypes=['Talmud'] if daf else ['Perek', 'Integer' if work in UNITS else 'Pasuk'],
+                             sectionNames=['Daf'] if daf else ['Chapter', UNITS.get(work, 'Verse')])
 
     def normal(self):
         return self.name
@@ -124,7 +131,7 @@ class OwnerTest(OwnerCase):
     def test_the_owner_after_the_bracket(self):
         for tail, names, clear in (
             (' בתוס\' ד"ה הכי', ('תוספות',), True), (' ברש"י', ('רש"י',), True), (' הקשו התוס\' דהא', ('תוספות',), False),
-            (' ד"ה הכי', ('רש"י', 'תוספות', 'רשב"ם'), True), (', בתוס\' ורא"ש', ('תוספות',), False), (' תוד"ה הכי', ('תוספות',), True),
+            (' ד"ה הכי', ('רש"י', 'תוספות', 'רשב"ם', 'ר"ן'), True), (', בתוס\' ורא"ש', ('תוספות',), False), (' תוד"ה הכי', ('תוספות',), True),
         ):
             with self.subTest(tail=tail):
                 owner = self.owner(f'ועיין (|שבת לא ע"א){tail}')
@@ -161,6 +168,7 @@ class OwnedRefTest(OwnerCase):
             ('ה<b>רשב"א</b> [|ב"ק קיג.]', 'Bava Kamma 113a', 'Rashba on Bava Kamma 113a'),
             ('וכ"כ התוס\' בפרק הגוזל בתרא (|ב"ק קיג.)', 'Bava Kamma 113a', 'Tosafot on Bava Kamma 113a'),
             ('הרמב"ן (|בראשית ט, יד)', 'Genesis 9:14', 'Ramban on Genesis 9:14'),
+            ('חזקוני (|בראשית ט, יד)', 'Genesis 9:14', 'Chizkuni, Genesis 9:14'),
             ('פי\' ר"ח (|שבת עג:)', 'Shabbat 73b', 'Rabbeinu Chananel on Shabbat 73b'),
             ('מהרש"א ח"א (|שבת לא.)', 'Shabbat 31a', 'Chidushei Agadot on Shabbat 31a'),
         ):
@@ -175,6 +183,8 @@ class OwnedRefTest(OwnerCase):
             ('הגהות הב"ח על הרשב"א (|שבת ז.)', 'Shabbat 7a'),
             ('מהרש"א (|שבת לא.)', 'Shabbat 31a'),  # Halachot or Agadot
             ('הרשב"א (|בראשית ט, יד)', 'Genesis 9:14'),  # two works
+            ('כמו שמביא רש"י הפסוק (|בראשית ט, יד)', 'Genesis 9:14'),  # the verse he quotes
+            ('האלשיך (|בראשית ט, יד)', 'Genesis 9:14'),  # numbered by paragraphs
             ('בר"ח (|בראשית ט, יד)', 'Genesis 9:14'),  # the new moon
             ('להזכיר של ר"ח בראש השנה (|שבת עג:)', 'Shabbat 73b'),
             ('רש"י ותוס\' (|שבת ז.)', 'Shabbat 7a'),
