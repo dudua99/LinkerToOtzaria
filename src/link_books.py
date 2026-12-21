@@ -16558,6 +16558,10 @@ _PA_TANAKH_BOOK_WORD_RE = re.compile(r"ו?ש?[בדלמ]?(?:ספר|ס')")
 _PA_TANAKH_OF_SCRIPTURE = frozenset({'תורה', 'התורה', 'הישר', 'הברית', 'מלחמות', 'משנה', 'תולדות', 'כריתות'})
 
 
+_PA_TANAKH_TWO_WORD_NAMES = frozenset(
+    name.lstrip('ובד') for name in (*_PA_TANAKH_TITLES, 'תרי עשר', 'משנה תורה', 'עשרת הדברות') if ' ' in name)
+
+
 def _pa_tanakh_work_word(word):
     """"במדרש", "בזוה"ק", "בילקוט", "תרגום": a work that is itself laid out by the verses."""
     return any(stem in _BP_WORK_OWNERS for stem in _phrase_unprefixed(word, _PHRASE_GENRE_PREFIXES)) or any(
@@ -16568,9 +16572,9 @@ def _pa_tanakh_owner(bracket):
     """Whoever stands right before the bracket and owns the address, or None."""
     words = bracket.lead_words
     for i in range(len(words) - 1, max(-1, len(words) - 6), -1):
-        if _PA_TANAKH_NEUTRAL_RE.fullmatch(words[i]) or _PORTION_MARKER_RE.fullmatch(words[i]) or (
+        if words[i] in _BP_POSITION_WORDS or _PA_TANAKH_NEUTRAL_RE.fullmatch(words[i]) or _PORTION_MARKER_RE.fullmatch(words[i]) or (
                 i and _PORTION_MARKER_RE.fullmatch(words[i - 1])):
-            continue  # "כתב ה"ר אברהם א"ע בפרשת וארא [שמות ו']"
+            continue  # "כתב ה"ר אברהם א"ע בפרשת וארא [שמות ו']", "הרמב"ן ריש פר' מצורע (ויקרא יד. ד)"
         if _PA_TANAKH_SCRIPTURE_RE.fullmatch(words[i]) or _PA_TANAKH_NAMED_RE.fullmatch(words[i]):
             return None  # "כתיב (...)", "בש"א (ב, ג)"
         back = len(words) - 1 - i
@@ -16588,6 +16592,9 @@ def _pa_tanakh_owner(bracket):
             if _PA_TANAKH_NAMED_RE.fullmatch(words[i + 1]) or words[i + 1] in _PA_TANAKH_OF_SCRIPTURE:
                 return None
             return len(words) - 1 - i, words[i]
+    if len(words) > 1 and ' '.join(words[-2:]).lstrip('ובד') not in _PA_TANAKH_TWO_WORD_NAMES and (
+            clause_names_a_work(bracket.linker, words[-2:])):
+        return 0, words[-1]  # "מדברי בעל הטורים (במדבר יא. כב)", "בהעמק דבר [במדבר ה, י]"
     return None
 
 

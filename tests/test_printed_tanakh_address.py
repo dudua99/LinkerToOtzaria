@@ -200,6 +200,16 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         self.assertEqual(self.printed('וכן פירש רש"י לעיל (ישעיה יז, ה).'), [])
         self.assertEqual(self.printed('במדרש שוחר טוב [תהלים סימן צ"ב], בכל המוספין'), [])
 
+    def test_a_work_known_by_its_two_words(self):
+        def named(_linker, words, _tractate=None):
+            return words in (['העמק', 'דבר'], ['דברי', 'הימים'])
+        with mock.patch.object(lb, 'clause_names_a_work', side_effect=named):
+            self.check(self.printed, (
+                ('וכתב העמק דבר [ישעיה יז, ה].', []),
+                ('והיה כאסף קציר קמה וגו\' העמק דבר (ישעיה יז, ה).', []),
+                ('עיין דברי הימים (דברי הימים א יא, כג)', [('דברי הימים א יא, כג', 'I Chronicles 11:23')]),
+            ))
+
     def test_a_portion_and_its_verse(self):
         self.check(self.printed, (
             ('כתיב (וישב ל"ז ב\') אלה תולדות יעקב', [('וישב ל"ז ב\'', 'Genesis 37:2')]),
