@@ -16249,7 +16249,7 @@ _PA_MISHNAH_SAID_RE = re.compile(r"[ושדכבלמה]{0,3}(?:אמרו|אמרם|�
 _PA_MISHNAH_TITLED_RE = re.compile(r"<(?P<tag>[bu])>(?P<words>[^<>]{2,40})</(?P=tag)>[ ,]*(?:<small>[ ]*)?$")
 # Words after which a bare tractate name is a tractate: "כמבואר ערלה (פ"ב מ"ז)", "בסדר תמיד [פ"ז מ"ג]".
 _PA_MISHNAH_CITING_RE = re.compile(
-    r"ו?[שדכ]?[בהלמא]?(?:מסכת'?|מסכתא|מסכ'|מס'|במס'|פרק|פ'|פרקי|פירקי|סוף|ריש|תחילת|תחלת|בסדר|של|גבי|אצל|שם|התם"
+    r"ו?[שדכ]?[בהלמא]?(?:מסכת'?|מסכתא|מסכ'|מס'|במס'|פרק|פ'|פרקי|פירקי|סוף|ריש|ראש|תחילת|תחלת|בסדר|דסדר|במם'|דמס|בהדיא|סתמא|של|גבי|אצל|שם|התם"
     r"|אמרינן|אמרי'|אמרו|איתא|אי'|אית'|מבואר|מפורש|משמע|תנן|תניא|תני|שנינו|עיין|עי'|ע'|עיי'|יעוי'|יעי'|עין|ראה|כגון)")
 
 
@@ -16642,7 +16642,8 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
         ref = _pa_mishnah_resolve(
             bracket, '', _PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name['name'])], chapter, marked, unit, letter,
             last, False, True, _pa_mishnah_daf(text[pos:end], chapter, marked, unit, letter))
-        if ref is not None and not (doubtful and not _pa_mishnah_proved(_pa_mishnah_quotes(bracket), ref)):
+        if ref is not None and not (doubtful and _pa_mishnah_governor(bracket)[0] is None
+                                    and not _pa_mishnah_proved(_pa_mishnah_quotes(bracket), ref)):
             result.append((raw_start, raw_end, ref))
     return result
 # == end PA family: mishnah, yerushalmi, tosefta ==
