@@ -2930,7 +2930,7 @@ def process_batch(
                     # A citation this book drops is not an antecedent for the next "שם".
                     last_ref = None
                 start, end = rr.raw_entity.span.range
-                misread_dropped = False
+                misread_dropped = work_replaced = False
                 if ref is not None and alias_ref is None and not text_rebuilt:
                     # "סק"ט" read as ק"ט: note 109 instead of 9 (otzaria#7642 QA).
                     misread = hundred_note_misread(ref, content[start:end], context_ref_factory, relative_source,
@@ -2959,6 +2959,14 @@ def process_batch(
                         or start - history_before[1][1] > 150 else
                         [history_before[1][4]] if history_before[1][4] is not None else history_before[1][3],
                         context_ref_factory)
+                    if (other is False and _bavli_tractate_itself(getattr(ref, "index", None))
+                            and quote_untitled_address(rr)):
+                        # "מפרק כל הבשר (ק"ו ע"א) דאמרינן כי אתא רב דימי ...": its page of the
+                        # tractate cited before is wrong, and the quotation proves another's.
+                        other = quote_sibling_ref(
+                            quote_after_citation(content, end, next((at for at in citation_starts if at >= end), None)),
+                            rr, ref, context_ref_factory) or False
+                    work_replaced = other is not False and other is not None
                     if other is False:
                         if ref.normal().startswith(("Shulchan Arukh, ", "Tur, ")):
                             foreign_code = (line_index, re.sub(r" \d.*", "", ref.normal()))
@@ -3161,6 +3169,7 @@ def process_batch(
                 # The quoted words (or a printed commentator's note), not ibid history, proved this work.
                 quote_proven = sa_note
                 if (ref is not None and context_ref_factory is not None and not text_rebuilt
+                        and not work_replaced  # its own tractate was just weighed by the words
                         and (ref is original_ref or ref is contextual)):
                     if quote_untitled_address(rr) and _quote_family(ref.index):
                         # "ברמב"ם פ"ו שם ה"ו ז"ל כל ימי האשה ...": the quoted words, not
@@ -11737,9 +11746,10 @@ def _tractate_names() -> dict:
                 owners[name[len("משנה "):]].add(index.title[len("Mishnah "):])
     for alias, title in _dh_tractate_aliases()[0].items():
         owners[alias].add(title)
-    # "עי'" (see), "כר'", "שב'" are ordinary words before they are Eruvin, Keritot and Shabbat.
+    # "עי'" (see), "כר'", "שב'" are ordinary words before they are Eruvin, Keritot and Shabbat;
+    # "סנ'" is nothing but Sanhedrin.
     return {name: next(iter(titles)) for name, titles in owners.items()
-            if len(titles) == 1 and len(name) > 1 and not re.fullmatch(r"[א-ת]{1,2}'", name)}
+            if len(titles) == 1 and len(name) > 1 and not re.fullmatch(r"(?!סנ)[א-ת]{1,2}'", name)}
 
 
 _CHAPTER_END_RE = re.compile(
@@ -12145,7 +12155,8 @@ def page_four_misread(ref, content: str, start: int, end: int, ref_factory, page
 
 
 _BARE_PAGE_RE = re.compile(
-    r"[\s(\[]*(?!שם(?![א-ת]))(?:דף\s*|ד'\s*|ד)?[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?[\s,]*(?:ע\"?[אב]|[.:]|[אב]'?)?[\s\])]*")
+    r"[\s(\[]*(?!שם(?![א-ת])|[ובכדלמ]{0,2}(?:ב\"[קמב]|ר\"ה|מ\"ק)(?![א-ת]))"  # "ב"ק עב" names its tractate
+    r"(?:דף\s*|ד'\s*|ד)?[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?[\s,]*(?:ע\"?[אב]|[.:]|[אב]'?)?[\s\])]*")
 # Between the tractate and the bracket: nothing, or the chapter ("בחולין פרק גיד הנשה [").
 _PAGE_LEAD_RE = re.compile(
     r"\s*,?\s*(?:[בדמו]{0,2}(?:פרק|פ'|פ\"[א-ת]|ר\"פ|ס\"פ|ריש|סוף|שלהי|גמרא|גמ')(?:\s+\S+){0,5})?\s*")

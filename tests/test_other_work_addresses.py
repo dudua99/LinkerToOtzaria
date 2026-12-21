@@ -448,10 +448,10 @@ class OwnTractateTest(OtherWorkCase):
         model = NS(library=NS(get_indexes_in_category=lambda *_args, **_kw: books))
         with mock.patch.dict('sys.modules', {'sefaria': NS(model=model), 'sefaria.model': model}), \
                 mock.patch.object(lb, '_dh_tractate_aliases',
-                                  lambda: ({"עי'": 'Eruvin', "עירו'": 'Eruvin', 'ב"ק': 'Bava Kamma'}, '')):
+                                  lambda: ({"עי'": 'Eruvin', "עירו'": 'Eruvin', "סנ'": 'Sanhedrin'}, '')):
             TRACTATE_NAMES.cache_clear()
             self.addCleanup(TRACTATE_NAMES.cache_clear)
-            self.assertEqual(TRACTATE_NAMES(), {'עירובין': 'Eruvin', "עירו'": 'Eruvin', 'ב"ק': 'Bava Kamma'})
+            self.assertEqual(TRACTATE_NAMES(), {'עירובין': 'Eruvin', "עירו'": 'Eruvin', "סנ'": 'Sanhedrin'})
 
     def test_a_commentary_page(self):
         for text, anchor, target, expected in (
@@ -475,6 +475,34 @@ class OwnTractateTest(OtherWorkCase):
                 mock.patch.object(lb, '_tractate_names', lambda: self.NAMES):
             self.assertEqual(self.links(text, ('כ"ז ע"א', [('NUMBERED', 'כ"ז ע"א')], 'Kiddushin 27a'),
                                         book='קובץ שיטות קמאי על ב"ק'), [('כ"ז ע"א', 'Bava Kamma 27a')])
+
+
+    def test_the_quotation_may_still_prove_another_tractate(self):
+        # "מפרק כל הבשר (ק"ו ע"א) דאמרינן ...": undecided here, so the quotation is asked first.
+        text = 'ראייה מפרק כל הבשר (כ"ז ע"א) דאמרינן כי אתא רב דימי'
+        cite = ('כ"ז ע"א', [('NUMBERED', 'כ"ז ע"א')], 'Kiddushin 27a')
+        with mock.patch.object(lb, '_tractate_page_words', lambda _t: ({}, {})), \
+                mock.patch.object(lb, '_tractate_names', lambda: self.NAMES), \
+                mock.patch.object(lb, 'quote_untitled_address', lambda _rr: True):
+            for proven, expected in ((Ref('Chullin 27a'), [('כ"ז ע"א', 'Chullin 27a')]), (None, [])):
+                with self.subTest(proven=proven), mock.patch.object(lb, 'quote_sibling_ref', lambda *_a: proven):
+                    self.assertEqual(self.links(text, cite, book='קובץ שיטות קמאי על ב"ק'), expected)
+
+    def test_a_weighed_tractate_is_not_replaced_again(self):
+        text = 'כדאמרינן [כ"ז ע"א] המניח את הכד ברשות הרבים'
+        with mock.patch.object(lb, '_tractate_page_words', self.pages), \
+                mock.patch.object(lb, '_tractate_names', lambda: self.NAMES), \
+                mock.patch.object(lb, 'quote_untitled_address', lambda _rr: True), \
+                mock.patch.object(lb, '_quote_family', lambda _index: 'bavli'), \
+                mock.patch.object(lb, 'quote_sibling_ref', lambda *_a: Ref('Chullin 27a')):
+            self.assertEqual(self.links(text, ('כ"ז ע"א', [('NUMBERED', 'כ"ז ע"א')], 'Kiddushin 27a'),
+                                        book='קובץ שיטות קמאי על ב"ק'), [('כ"ז ע"א', 'Bava Kamma 27a')])
+
+    def test_an_abbreviated_bava_is_no_bare_page(self):
+        for anchor in ('ב"ק עב', 'וב"ק עב', '(ב"מ ע"ב', 'ר"ה יז.', 'מ"ק ח:'):
+            self.assertIsNone(lb._BARE_PAGE_RE.fullmatch(anchor), anchor)
+        for anchor in ('ע"ז ע"א', 'ק"ב ע"א', '[כ"ז ע"ב]', "ד' ע\"ב", 'דף עב'):
+            self.assertIsNotNone(lb._BARE_PAGE_RE.fullmatch(anchor), anchor)
 
 
 class BareLetterTest(OtherWorkCase):

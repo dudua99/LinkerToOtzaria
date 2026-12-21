@@ -306,7 +306,11 @@ All counts are of the last full run (2,831,110 records).
   A third tractate named beside the page counts only when it has a Gemara
   (`בענין כלים [כ"ז ע"א]`).
 - The tractate names these rules read leave out two-letter abbreviations: `לעי' [ח' ע"א]`
-  is "see above", not Eruvin.
+  is "see above", not Eruvin (`סנ'` alone has no other meaning and stays).
+- Before a daf that these rules leave undecided is dropped, `quote_sibling_ref` may still
+  prove another tractate by the quotation (`מפרק כל הבשר (ק"ו ע"א) דאמרינן ...` is Chullin,
+  read first in the tractate cited before). A tractate these rules did choose is not replaced
+  by it again.
 - `ibid_side_misread`: `[שם ע"ב]` read as daf, chapter or siman 72 (50 records).
 
 ### Marked portions (`marked_portion_ref`)
