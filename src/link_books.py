@@ -12638,6 +12638,12 @@ def clause_names_a_work(linker, words, tractate=None) -> bool:
     return False
 
 
+# Commentaries on the tractates that Sefaria does not hold: "נסתפק בכפות תמרים בר"ה (דף ל"ב ע"ב)".
+_PAREN_DAF_SERIES = frozenset((
+    'כפות תמרים', 'תורת חיים', 'קרן אורה', 'ברכת הזבח', 'פנים מאירות', 'בכור שור', 'מגיני שלמה', 'מרומי שדה',
+    'אור חדש', 'מנחת אהרן', 'ראש יוסף', 'מחנה אפרים', 'בית לוי'))
+
+
 @functools.lru_cache(maxsize=1)
 def _commentary_series_names():
     """The two- and three-word names of the works the library splits by the book explained:
@@ -12646,10 +12652,10 @@ def _commentary_series_names():
         from sefaria.model import library
         titles = library.full_title_list('he')
     except (ModuleNotFoundError, AttributeError):
-        return frozenset()
+        return _PAREN_DAF_SERIES
     names = (_NIQQUD_RE.sub('', _plain_quotes(title)).partition(' על ') for title in titles)
     # "קדשי בדק הבית בפ"ק דזבחים", "באיזהו מקומן בזבחים [נ"ו א']": the Talmud's own terms.
-    return frozenset(name for name, on, _ in names if on and len(name.split()) in (2, 3)) - {
+    return _PAREN_DAF_SERIES.union(name for name, on, _ in names if on and len(name.split()) in (2, 3)) - {
         'בדק הבית', *_paren_chapter_table()}
 
 
