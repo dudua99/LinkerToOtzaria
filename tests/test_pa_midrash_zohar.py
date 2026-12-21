@@ -38,7 +38,7 @@ class _Ref:
 
 class _Case(unittest.TestCase):
     source = 'פרי צדיק'
-    proven = ()
+    proven = touched = ()
 
     def setUp(self):
         self.addCleanup(mock.patch.stopall)
@@ -48,6 +48,7 @@ class _Case(unittest.TestCase):
                                                'Shoftim': ('Yalkut Shimoni on Torah', 907, 923),
                                                'Judges': ('Yalkut Shimoni on Nach', 37, 76),
                                                'Psalms': ('Yalkut Shimoni on Nach', 613, 889)}),
+                ('_pa_mz_touches', lambda _bracket, ref, _others: ref.normal() in self.touched),
                 ('_pa_mz_quotes', lambda _bracket, ref: ref.normal() in self.proven),
                 ('_pa_mz_quoted', lambda _bracket, refs: next(
                     (ref for ref in refs if ref is not None and ref.normal() in self.proven), None))):
@@ -166,7 +167,6 @@ class ZoharTest(_Case):
         self.check((
             ('(זח"א מו:)', 'Zohar, Noach 1:1-9'), ('(זח"א קנ"ח א\')', 'Zohar, Vayetzei 24:244-25:254'),
             ('(זוהר ח"ב קע"ח ע"א)', 'Zohar, Terumah 1:9'), ('[זהר חלק א דף מו ע"ב]', 'Zohar, Noach 1:1-9'),
-            ('(זוה"ק ח"ג דף קכב.)', 'Zohar, Nasso 2:5'),
             ('(זוהר ויצא קנח.)', 'Zohar, Vayetzei 24:244-25:254'),
             ('(זח"א מו:, קנח.)', 'Zohar, Noach 1:1-9', 'Zohar, Vayetzei 24:244-25:254'),
             ('(זח"א מו: ח"ב קעח.)',), ('(זח"א מו:; ח"ב קעח.)', 'Zohar, Noach 1:1-9', 'Zohar, Terumah 1:9'),
@@ -183,6 +183,11 @@ class ZoharTest(_Case):
                     ('(זח"ג קכב. ברע"מ)', "Zohar, Nasso, Ra'ya Mehemna 1:2"),
                     ('ברעיא מהימנא (זח"ג קכב.)', "Zohar, Nasso, Ra'ya Mehemna 1:2"),
                     ('(זח"א מו: בתוספתא)', 'Zohar, Noach 1:1-9')))
+        # Ra'ya Mehemna stands on the page too: the Zohar's own text needs a word for it.
+        self.check((('(זוה"ק ח"ג דף קכב.)',), ('(זח"ג קכב.) ברע"מ', "Zohar, Nasso, Ra'ya Mehemna 1:2"),
+                    ('(זח"ג קכב.) ר"מ אומר',)))
+        self.touched = ('Zohar, Nasso 2:5',)
+        self.check((('(זוה"ק ח"ג דף קכב.)', 'Zohar, Nasso 2:5'),))
         self.proven = ('Zohar, Beshalach 33:484-34:486',)
         self.check((('(זח"ב סז.)', 'Zohar, Beshalach 33:484-34:486'),))
 

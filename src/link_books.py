@@ -16224,6 +16224,14 @@ def _pa_mz_quoted(bracket, refs):
     return None
 
 
+def _pa_mz_touches(bracket, ref, others):
+    """Whether words beside the bracket stand in a run in ``ref`` and none of them in ``others``."""
+    sides = (quote_after_citation(bracket.content, bracket.raw_close + 1),
+             quote_before_citation(bracket.content, bracket.raw_open))
+    return (any(_qe_holds_run(tokens, ref) for tokens in sides)
+            and not any(_qe_holds_run(tokens, other) for tokens in sides for other in others if other is not None))
+
+
 # -- Midrash Rabbah --
 # title, the abbreviations and names, the Torah book. "במד"ר" is Bamidbar Rabbah when a
 # number follows it; "ד"ר" and "מ"ר" alone are not here ("מד"ר" is any Midrash Rabbah).
@@ -16622,6 +16630,9 @@ _PA_ZOHAR_DAF_RE = re.compile(
     r"(?:[ ,]+" + _PA_ZOHAR_TEXT % (('c',) * len(_PA_ZOHAR_TEXTS)) + r")?")
 
 
+_PA_ZOHAR_AFTER_RE = re.compile(r"[ ,.]*(?=ו?[בד])" + _PA_ZOHAR_TEXT % (('a',) * len(_PA_ZOHAR_TEXTS)))
+
+
 def _pa_zohar_daf_number(printed):
     """"קע"ח", "דמ"ז" (דף מ"ז), "ורכ"ז": the daf, or None."""
     number = _pa_mz_number(printed)
@@ -16690,6 +16701,9 @@ def _pa_zohar_ref(bracket, volume, amud, portion, printed):
         before = [match for match in _PA_ZOHAR_TEXT_RE.finditer(words)
                   if (match.start() == 0 or words[match.start() - 1] == ' ') and '"' not in match[0]]
         printed = _pa_zohar_text(before[-1]) if before else None
+    if printed is None:  # "(זח"ג ק.) ברע"מ"; a bare "ר"מ" after the bracket is Rabbi Meir
+        after = _PA_ZOHAR_AFTER_RE.match(bracket.text, bracket.close + 1)
+        printed = _pa_zohar_text(after) if after else None
     if printed is not None:
         _, wanted, own = _PA_ZOHAR_TEXTS[printed]
         # "(זח"א קכ"ג ב' בתוספתא)": a text the library prints there within the Zohar's own.
@@ -16704,6 +16718,13 @@ def _pa_zohar_ref(bracket, volume, amud, portion, printed):
         quoted = _pa_mz_quoted(bracket, [bracket.ref(name) for _, _, name in page])
         if quoted is not None:
             return quoted
+        # "(בא מ:)" on the telling of the Exodus is in Ra'ya Mehemna, printed under the
+        # Zohar: of such pages one address in five means the other text, so the words
+        # beside the address must be the Zohar's at least in part.
+        if len(refs) == 1 and any(text and text != 'Tosefta' and name not in {n for _, _, n in found}
+                                  for _, text, name in page):
+            others = [bracket.ref(name) for _, _, name in page if name != found[0][2]]
+            return refs[0] if refs[0] is not None and _pa_mz_touches(bracket, refs[0], others) else None
     return refs[0] if len(refs) == 1 else None
 
 
