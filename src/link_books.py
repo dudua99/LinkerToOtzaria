@@ -16243,7 +16243,7 @@ _PA_MISHNAH_SEE_RE = re.compile(r"ו?(?:עיין|עי'|ע'|עיי'|ראה|ראו
 _PA_MISHNAH_HERE_RE = re.compile(r"ו?(?:עוד|גם|כן|שם|היטב|לעיל|לקמן|להלן|כאן|בזה|מה|מש\"כ|מ\"ש)")
 _PA_MISHNAH_YERUSHALMI_BOOK_RE = re.compile(r"(?<!תרגום )(?<!מדרש )ירושלמי")
 # "אמרו חז"ל (אבות ב, ד)": the sages of the Mishnah, not a writer on it.
-_PA_MISHNAH_SAGES_RE = re.compile(r"[ושדכבלמה]{0,3}(?:חז\"ל|חכז\"ל|רז\"ל|ארז\"ל|אחז\"ל|אמז\"ל|אחכז\"ל)")
+_PA_MISHNAH_SAGES_RE = re.compile(r"[ושדכבלמה]{0,3}(?:חז\"ל|חכז\"ל|רז\"ל|ארז\"ל|אחז\"ל|אמז\"ל|אמרז\"ל|אחכז\"ל)")
 _PA_MISHNAH_SAID_RE = re.compile(r"[ושדכבלמה]{0,3}(?:אמרו|אמרם|מאמרם|חכמינו|רבותינו|חכמים|דרשו)")
 
 
