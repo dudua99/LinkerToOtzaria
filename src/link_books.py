@@ -12350,6 +12350,9 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False)
             continue
         if _paren_daf_author_title(clause, i):
             return None  # "בעל המאור"
+        if re.fullmatch('ו?[בדלמכ]?ה?(?:מפרשים|ראשונים|אחרונים)', word) and (
+                i + 1 == len(clause) or _PHRASE_LOCATOR_RE.match(clause[i + 1])):
+            return None  # "עיי' במפרשים במס' יבמות [צו ב] שהקשו", "נחלקו הראשונים בפסחים [נא ב]"
         if _paren_daf_owned_word(word, own):
             if re.fullmatch(r"ו?ד?[בדמכ]?ה?(?:משנה|משנת|מתני'|מתניתין)", word):
                 # "משנה בסוף סוכה (דף נ"ו)": the mishnah, by its place in the Gemara; not
@@ -12540,8 +12543,8 @@ def paren_daf_sites(content, books, in_range):
         if lead is None:
             continue
         if _paren_daf_bare_number(match):
-            if daf < 10:
-                continue  # "(ז)": far more often a chapter or a note
+            if daf < 10 or '<sup' in match['gap']:
+                continue  # "(ז)": far more often a chapter or a note; "חולין <sup>(ס)</sup>" is a note's mark
             clause, chapter, edge, doubt = lead
             if (title in _PAREN_DAF_COMMON_TITLES or daf <= _PAREN_DAF_MAX_CHAPTERS
                     or _paren_daf_marker_neighbour(content, match, daf)):
@@ -12643,14 +12646,17 @@ def _commentary_series_names():
 def _paren_daf_series_named(clause) -> bool:
     """"וכמ"ש בפני יהושע במס' ר"ה [טז:]": clause_names_a_work knows only a whole title.
 
-    Only right before the address: these names are also plain words ("למראית העין",
+    Only right before the address, or before "על מסכת ...": these names are also plain words ("למראית העין",
     "תמימים לבדק הבית ... בכריתות").
     """
-    at = next((i for i, w in enumerate(clause) if _PHRASE_LOCATOR_RE.match(w) or _PHRASE_ORDINAL_LOCATOR_RE.match(w)
-               or _PAREN_DAF_EDGE_RE.fullmatch(w)), len(clause))
-    names = _commentary_series_names() if at > 1 else ()
-    return bool(names) and any(
-        ' '.join([first, *clause[at - n + 1:at]]) in names for n in (2, 3) if n <= at
+    names = _commentary_series_names() if len(clause) > 1 else ()
+    if not names:
+        return False
+    address = next((i for i, w in enumerate(clause) if _PHRASE_LOCATOR_RE.match(w) or _PHRASE_ORDINAL_LOCATOR_RE.match(w)
+                    or _PAREN_DAF_EDGE_RE.fullmatch(w)), len(clause))
+    return any(
+        ' '.join([first, *clause[at - n + 1:at]]) in names
+        for at in (address, *(i for i in range(address) if clause[i] == 'על')) for n in (2, 3) if n <= at
         for first in {clause[at - n], *_phrase_unprefixed(clause[at - n]), re.sub('^ו?[בדלמכש]?ה', '', clause[at - n])})
 
 
@@ -13008,8 +13014,8 @@ def paren_chapter_phrase_sites(content, table, alias_map, done, chapter_holds):
         if any('"' in w for w in name) or len(name) == 1 and (
                 len(name[0]) < 4 or len(table.get(joined, ())) > 1 or name[0] in _PHRASE_WEAK_WORDS):
             doubt = doubt or owner != title or '"' in joined
-        if not full and (len(name) == 1 or joined in table) and not any(
-                (title, index) in keys and f'{spelled} '.removeprefix('ה').startswith(f'{joined} '.removeprefix('ה'))
+        if not full and joined in table and owner != title and not any(
+                (title, index) in keys and f'{spelled} '.startswith((f'{joined} ', f"{joined.removeprefix('ה')} "))
                 for spelled, keys in table.items()):
             doubt = True  # "השולח [כ"ב ע"א]" is Gittin's chapter by its letters, "השליח" of Meilah only by its sound
         found.append((tokens[at][1], match.end(), (title, index), *address, (clause, None, None, doubt)))
