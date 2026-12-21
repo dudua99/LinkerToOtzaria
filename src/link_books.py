@@ -16222,7 +16222,7 @@ _PA_MISHNAH_COMMENTARY_RE = re.compile(
     r"(?<![א-ת])[ובהדלמכש]{0,3}(?:תפארת ישראל|מלאכת שלמה|תורת זרעים|חזון איש|חזון יחזקאל|חסדי דוד|שושנים לדוד"
     r"|אליהו רבא|דרך חיים|מגן אבות|מדרש שמואל|נחלת אבות|רוח חיים|פני משה|קרבן העדה|מראה הפנים|שיירי קרבן|שירי קרבן"
     r"|ציון ירושלים|עמודי ירושלים|גליוני הש\"ס|גליון הש\"ס|שנות אליהו|עזרת כהנים|חזון נחום|תוספות יום טוב"
-    r"|תוספות אנשי שם|סדרי טהרות|ק\"ע|קה\"ע|ש\"ק|שי\"ק|פנ\"מ|פ\"מ|מה\"פ|מרה\"פ|מנחת ביכורים|מנחת בכורים|יכין|בועז|רע\"ב|ברטנורא|ברטנורה)"
+    r"|תוספות אנשי שם|סדרי טהרות|ק\"ע|קה\"ע|ש\"ק|שי\"ק|פנ\"מ|פ\"מ|מה\"פ|מרה\"פ|יעבץ|לחם שמים|מנחת ביכורים|מנחת בכורים|יכין|בועז|רע\"ב|ברטנורא|ברטנורה)"
     r"(?![א-ת])")
 
 # "במסכת אבות (אבות ג, ה)", "בפרק חלק": the place itself, not a work's title.
@@ -16245,6 +16245,12 @@ _PA_MISHNAH_YERUSHALMI_BOOK_RE = re.compile(r"(?<!תרגום )(?<!מדרש )יר
 # "אמרו חז"ל (אבות ב, ד)": the sages of the Mishnah, not a writer on it.
 _PA_MISHNAH_SAGES_RE = re.compile(r"[ושדכבלמה]{0,3}(?:חז\"ל|חכז\"ל|רז\"ל|ארז\"ל|אחז\"ל|אמז\"ל|אמרז\"ל|אחכז\"ל)")
 _PA_MISHNAH_SAID_RE = re.compile(r"[ושדכבלמה]{0,3}(?:אמרו|אמרם|מאמרם|חכמינו|רבותינו|חכמים|דרשו)")
+
+_PA_MISHNAH_TITLED_RE = re.compile(r"<(?P<tag>[bu])>(?P<words>[^<>]{2,40})</(?P=tag)>[ ,]*(?:<small>[ ]*)?$")
+# Words after which a bare tractate name is a tractate: "כמבואר ערלה (פ"ב מ"ז)", "בסדר תמיד [פ"ז מ"ג]".
+_PA_MISHNAH_CITING_RE = re.compile(
+    r"ו?[שדכ]?[בהלמא]?(?:מסכת'?|מסכתא|מסכ'|מס'|במס'|פרק|פ'|פרקי|פירקי|סוף|ריש|תחילת|תחלת|בסדר|של|גבי|אצל|שם|התם"
+    r"|אמרינן|אמרי'|אמרו|איתא|אי'|אית'|מבואר|מפורש|משמע|תנן|תניא|תני|שנינו|עיין|עי'|ע'|עיי'|יעוי'|יעי'|עין|ראה|כגון)")
 
 
 def _pa_mishnah_number(token):
@@ -16364,6 +16370,15 @@ def _pa_mishnah_governor(bracket):
     return None, owner
 
 
+def _pa_mishnah_titled(bracket):
+    """Whether a phrase set in bold or underlined, as a book's title is, stands right before the bracket:
+    "<u>לחם שמים</u> (ע"ז פרק א' משנה ח')", "כמ"ש <b>היעבץ</b> (אבות פ"ג מ"א)"."""
+    title = _PA_MISHNAH_TITLED_RE.search(bracket.content[max(0, bracket.raw_open - 80):bracket.raw_open])
+    words = re.findall(r"[א-ת\"']+", title['words']) if title else []
+    return 0 < len(words) <= 3 and not any(
+        _PA_MISHNAH_CITING_RE.fullmatch(word) or _PA_MISHNAH_LOCATION_RE.fullmatch(word) for word in words)
+
+
 def _pa_mishnah_ref(bracket, work, tractate, chapter, unit=None, last=None):
     if work == 'mishnah':
         title = {'Avot': 'Pirkei Avot', 'Taanit': "Mishnah Ta'anit"}.get(tractate, f'Mishnah {tractate}')
@@ -16431,6 +16446,8 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         elif re.search('כלים', bracket.source_title):
             return None  # the Tosefta's Bava Batra or its Kelim Batra
     quotes = _pa_mishnah_quotes(bracket) if single else ((), ())
+    if work is None and owner is None and _pa_mishnah_titled(bracket):
+        owner = 0, ''
 
     def ref(of, *address):
         return _pa_mishnah_ref(bracket, of, tractate, *address)
@@ -16439,6 +16456,8 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         if letter == 'ה':
             return None  # "הרמב"ם (שבת פ"ב ה"ג)"
         base = ref('mishnah', chapter, unit, last)
+        if not owner[1]:
+            return base if not last and _pa_mishnah_proved(quotes, base) else None
         return _pa_owned_ref(bracket, owner, base) if base is not None else None
     if work == 'tosefta':
         whole = ref('tosefta', chapter)
@@ -16607,6 +16626,12 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
                 close_at = brackets[opened]
         pos, address = printed
         start = base + name.start()
+        before = re.search(r"(?P<word>[א-ת\"']+)(?P<gap>[^א-ת\"']*)$", text[base:start])
+        # "הגעלת כלים (פרק י"ג)", "והיין הרקח כלאים (פ"ט מ"ד)": a bare name may end another name.
+        doubtful = before is not None and not name['lead'] and not name['prefix'] and (
+            _PA_MISHNAH_ACRONYM_RE.fullmatch(before['word']) is not None
+            or not before['gap'].strip() and not _PA_MISHNAH_CITING_RE.fullmatch(before['word'])
+            and not any(regex.fullmatch(before['word']) for _, regex in _PA_MISHNAH_WORKS))
         raw_start, raw_end = at[start], at[close_at] + 1
         if (any(left < raw_end and raw_start < right for left, right in taken)
                 or any(left <= raw_start and raw_end - 1 <= right for left, right in rejected)):
@@ -16617,7 +16642,7 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
         ref = _pa_mishnah_resolve(
             bracket, '', _PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name['name'])], chapter, marked, unit, letter,
             last, False, True, _pa_mishnah_daf(text[pos:end], chapter, marked, unit, letter))
-        if ref is not None:
+        if ref is not None and not (doubtful and not _pa_mishnah_proved(_pa_mishnah_quotes(bracket), ref)):
             result.append((raw_start, raw_end, ref))
     return result
 # == end PA family: mishnah, yerushalmi, tosefta ==
