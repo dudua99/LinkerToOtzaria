@@ -149,6 +149,7 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             ('הרמב"ם (שבת פ"ב ה"ג)', []),
             ('(סוטה פ"ח ה"ג) כיצד היו הלוחות כתובין חמשה על לוח זה', [('סוטה פ"ח ה"ג', "Jerusalem Talmud Sotah 8:3")]),
             ('(סוטה פ"ז ה"ב) כיצד שבועת הדיינין הנשבע בבית דין', [('סוטה פ"ז ה"ב', "Tosefta Sotah 7:2")]),
+            ('מפני שבירושלמי [פאה פ"א ה"א]', [('פאה פ"א ה"א', "Jerusalem Talmud Peah 1:1")]),
             ('ובירושלמי [פאה פ"א ה"א]', [('פאה פ"א ה"א', "Jerusalem Talmud Peah 1:1")]),
             ('בירושלמי [מעשרות פ"ג הט"ו]', [('מעשרות פ"ג הט"ו', "Jerusalem Talmud Maasrot 3")]),  # it has fewer
             ('ובירושלמי [פאה פ"א הל"ד]', [('פאה פ"א הל"ד', "Jerusalem Talmud Peah 1:4")]),
@@ -217,7 +218,7 @@ class PrintedMishnahAddressTest(unittest.TestCase):
                 self.assertEqual(self.cites(text) + self.named(text), [])
 
     def test_the_sages_own_nothing(self):
-        for lead in ('אמרו חז"ל', 'אמרו ז"ל', 'ארז"ל', "ביאור משנה"):
+        for lead in ('אמרו חז"ל', 'אמרו ז"ל', 'ארז"ל', "ביאור משנה", 'שאמרו רז"ל במתני\''):
             with self.subTest(lead=lead):
                 self.assertEqual(self.cites(lead + ' (אבות פ"א מ"א)'), [('אבות פ"א מ"א', "Pirkei Avot 1:1")])
 

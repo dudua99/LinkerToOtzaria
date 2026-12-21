@@ -16215,7 +16215,7 @@ _PA_MISHNAH_WORKS = (
 # "פירוש המשנה", "כסף משנה", "על הירושלמי": a book on the work, not the work.
 _PA_MISHNAH_BOOK_LEADS = _MISHNAH_BOOK_LEADS | frozenset({'על', 'פירוש', 'בפירוש', "פי'", "בפי'",
                                                          'פני', 'נועם', 'שערי', 'גליון', 'חידושי'})
-_PA_MISHNAH_BOOK_LEAD_RE = re.compile(r"ו?[שדכ]?[בלמה]?(?:נועם|שערי|פני|גליון|גליוני|חידושי|חי'|ביאורי|הגהות)")
+_PA_MISHNAH_BOOK_LEAD_RE = re.compile(r"ו?[שדכ]?[בל]?(?:נועם|שערי|גליון|גליוני|חידושי|חי'|ביאורי|הגהות)")
 _PA_MISHNAH_BOOK_TAILS = frozenset({'אחרונה', 'ראשונה', 'ברורה', 'למלך', 'תורה', 'הלכה', 'שכיר', 'כסף', 'לחם'})
 # Commentaries on these works that are named by plain words.
 _PA_MISHNAH_COMMENTARY_RE = re.compile(
@@ -16345,6 +16345,7 @@ def _pa_mishnah_governor(bracket):
                 or i + 1 < len(words) and words[i + 1] in _PA_MISHNAH_BOOK_TAILS
                 or i and re.match("ו?(?:ל|במשנ|במתנ)", word) and (
                     not _PA_MISHNAH_SEE_RE.fullmatch(words[i - 1])
+                    and not _PA_MISHNAH_SAGES_RE.fullmatch(words[i - 1])  # "אמרו רז"ל במתני'"
                     and _paren_daf_owned_word(words[i - 1])  # "בש"ק לירושלמי", "רש"ש במשניות"
                     or words[i - 1] in ('ליקוטים', 'בליקוטים', 'גדול', 'סדר'))  # "אור גדול במשניות"
                 or word.endswith('משנת') and i + 1 < len(words) and words[i + 1] != 'חסידים'  # Avot
