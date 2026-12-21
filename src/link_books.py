@@ -11823,12 +11823,18 @@ def _quoted_sides(content: str, start: int, end: int) -> list:
     return [[_skeleton_word(word) for word in words] for words in (before, after)]
 
 
+# A pair of these is in too many verses to prove one ("בעצם היום הזה", "בני ישראל").
+_COMMON_VERSE_WORDS = frozenset(_skeleton_word(word) for word in (
+    "בן בני ישראל היום ביום הזה כל אשר את אל על לא כי והיה ויהי אמר ויאמר משה לפני ה' יהוה אלהים הארץ").split())
+
+
 def untitled_verse_ref(rr, ref, content: str, start: int, end: int, source_ref, previous_refs, ref_factory):
     """The verse of a lone "(פסוק כ"ב)": the ref itself, a proven one, or False.
 
     Only the resolver's history chose its chapter, and it is often an older citation's
-    than the one discussed. Kept when three words beside it are the verse's, when it is the
-    chapter the source comments on, or when the citation just before it is of that chapter.
+    than the one discussed. Kept when three words beside it are the verse's (or two that no
+    other verse N of these books has: "(פסוק כד) "זכרון תרועה""), when it is the chapter
+    the source comments on, or when the citation just before it is of that chapter.
     Otherwise verse N of the source's own book or of the previous citation's, when the
     words prove exactly one; else nothing is known.
     """
@@ -11844,9 +11850,10 @@ def untitled_verse_ref(rr, ref, content: str, start: int, end: int, source_ref, 
     def run(target):
         words = [_skeleton_word(word) for word in _tanakh_ref_words(target.normal())]
         runs = [_common_run(side, words) for side in quoted]
-        return max([len(found) for found in runs if any(len(word) > 2 for word in found)], default=0)
+        return max([found for found in runs if any(len(word) > 2 for word in found)], key=len, default=())
 
-    own = run(ref)
+    shared = run(ref)
+    own = len(shared)
     if own >= 3:
         return None
     places = set()
@@ -11856,16 +11863,21 @@ def untitled_verse_ref(rr, ref, content: str, start: int, end: int, source_ref, 
         places = {(base, source_ref.sections[0]) for base in bases}
     near = {(other.index.title, other.sections[0]) for other in previous_refs
             if getattr(other, "sections", None) and _is_tanakh_book(other.index)}
-    proven = []
+    proven, rival = [], 0
     for title in sorted({title for title, _ in places | near} | {book}):
         for at in range(1, 151):
             if not _tanakh_chapter_exists_by(title, at, ref_factory):
                 break
             target = _tanakh_verse(title, at, verse, ref_factory)
-            if target is not None and (title, at) != (book, chapter) and run(target) >= max(3, own + 2):
-                proven.append(target)
+            if target is not None and (title, at) != (book, chapter):
+                other = len(run(target))
+                rival = max(rival, other)
+                if other >= max(3, own + 2):
+                    proven.append(target)
     if len(proven) == 1:
         return proven[0]
+    if own == 2 and rival < 2 and not _COMMON_VERSE_WORDS.issuperset(shared):
+        return None
     if not proven and ((book, chapter) in places or not places and (book, chapter) in near):
         return None
     return False
@@ -12127,6 +12139,11 @@ _PAGE_LEAD_RE = re.compile(
     r"\s*,?\s*(?:[בדמו]{0,2}(?:פרק|פ'|פ\"[א-ת]|ר\"פ|ס\"פ|ריש|סוף|שלהי|גמרא|גמ')(?:\s+\S+){0,5})?\s*")
 
 
+_SOME_DAY_RE = re.compile(r"(?:כל|כולי|האי|ההוא|חד|תריסר)\s+$")  # "זוזי בפשיטא כל יומא (ס"ט:)"
+# These are cited by the pages of the Rif, which no tractate shares.
+_RIF_PAGES_RE = re.compile(r"(?<![א-ת\"])[ובהכלמד]{0,2}(?:רי\"ף|ר\"ן|נמוק\"י|נימוקי|נמוקי|מרדכי)(?![א-ת\"])")
+
+
 def _tractate_before_bracket(content: str, start: int, names):
     """(tractate, is it said to be cited, is its name a common word) nearest before a bracket."""
     lead = _fp_plain(content[max(0, start - 240):start])
@@ -12145,9 +12162,12 @@ def _tractate_before_bracket(content: str, start: int, names):
             for cut in range(4):
                 if cut and spelled[cut - 1] not in "ובכדלמשה" or not spelled[cut:]:
                     break
+                if spelled[cut:] == "יומא" and not cut and _SOME_DAY_RE.search(clause[:words[at].start()]):
+                    break
                 if spelled[cut:] in names:
                     rest = clause[words[at + size - 1].end():]
-                    cited = _PAGE_LEAD_RE.fullmatch(rest) is not None and bool(cut or rest.strip())
+                    cited = (_PAGE_LEAD_RE.fullmatch(rest) is not None and bool(cut or rest.strip())
+                             or "הקורא את המגילה" in clause) and not _RIF_PAGES_RE.search(clause)
                     return names[spelled[cut:]], cited, spelled[cut:] == "שבת"
     return None
 

@@ -12,7 +12,7 @@ from test_recovery_evidence import lb, citation, NS
 
 TORAH = {'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy'}
 TANAKH = TORAH | {'Joshua', 'II Kings', 'I Kings', 'Isaiah', 'Esther', 'Psalms'}
-BAVLI = {'Berakhot', 'Yevamot', 'Chullin', 'Bava Kamma', 'Shabbat', 'Sanhedrin', 'Kiddushin', 'Niddah'}
+BAVLI = {'Berakhot', 'Yoma', 'Megillah', 'Yevamot', 'Chullin', 'Bava Kamma', 'Shabbat', 'Sanhedrin', 'Kiddushin', 'Niddah'}
 NAMES = {'ברכות': 'Berakhot', 'יבמות': 'Yevamot', 'ב"ק': 'Bava Kamma', 'שבת': 'Shabbat', 'חלה': 'Challah',
          'סנהדרין': 'Sanhedrin', 'קידושין': 'Kiddushin', 'קדושין': 'Kiddushin', 'סוטה': 'Sotah',
          'מגילה': 'Megillah', 'תרומות': 'Terumot', 'נדה': 'Niddah', 'מקואות': 'Mikvaot'}
@@ -259,6 +259,9 @@ class UntitledAddressTest(OtherWorkCase):
         self.assertIsNone(self.verse('ועוד (פסוק יח) ואילך', 'פסוק יח', 'Leviticus 23:18', None, ['Leviticus 23:14']))
         self.assertIs(self.verse('ועוד (פסוק יח) ואילך', 'פסוק יח', 'Leviticus 23:18'), False)
         self.assertIs(self.verse('כאמור (פסוק ט) ואילך', 'פסוק ט', 'Psalms 9'), False)
+        # two words that no other verse 18 has prove it; a pair found everywhere does not
+        self.assertIsNone(self.verse('נקרא כאן (פסוק יח) "שבעת כבשים", ואילו', 'פסוק יח', 'Leviticus 23:18'))
+        self.assertIs(self.verse('נקרא כאן (פסוק יד) "היום הזה", ואילו', 'פסוק יד', 'Leviticus 23:14'), False)
         self.assertIsNone(self.verse('(ויקרא כג פסוק יח) ואילך', 'ויקרא כג פסוק יח', 'Leviticus 23:18'))
 
     def tosefta(self, text, anchor, target, book=''):
@@ -337,7 +340,7 @@ class PageFourTest(OtherWorkCase):
 
 
 class ProseTractateTest(OtherWorkCase):
-    NAMES = {'חולין': 'Chullin', 'ברכות': 'Berakhot', 'ע"ז': 'Avodah Zarah', 'שבת': 'Shabbat', 'ב"ק': 'Bava Kamma'}
+    NAMES = {'חולין': 'Chullin', 'יומא': 'Yoma', 'מגילה': 'Megillah', 'ברכות': 'Berakhot', 'ע"ז': 'Avodah Zarah', 'שבת': 'Shabbat', 'ב"ק': 'Bava Kamma'}
     WORDS = {'Chullin': 'שלשה גנבים הן הראשון שבכולם גונב דעת הבריות', 'Bava Kamma': 'הגוזל עצים ועשאן כלים משלם כשעת הגזלה'}
 
     def pages(self, title):
@@ -362,6 +365,9 @@ class ProseTractateTest(OtherWorkCase):
             # nothing decides: a common word, or a name that is not plainly the one cited
             ('ולענין מלאכה בשבת (צ"ד א\') ועוד', False),
             ('ואכלו חולין על השלחן (צ"ד א\') ועוד', False),
+            ('מה שכתב הר"ן בחולין (צ"ד א\') ועוד', False),  # a page of the Rif
+            ('והיה משכיר מעות כל יומא (צ"ד א\') ועוד', None),
+            ('בפרק הקורא את המגילה עומד (צ"ד א\') ועוד', 'Megillah 94a'),
             # no tractate in the sentence, its own tractate, or no bracket
             ('בחולין. ועוד שם (צ"ד א\') ועוד', None),
             ('וכן מבואר בב"ק (צ"ד א\') ועוד', None),

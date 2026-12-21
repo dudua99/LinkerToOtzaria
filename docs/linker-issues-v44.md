@@ -288,7 +288,16 @@ All counts are of the last full run (2,831,110 records).
   takes its book from the ibid history. The words beside it decide; without
   them the target stands only when it is the source's own chapter or tractate,
   or one cited or named just before.
+  Two words that no other verse N of these books has are enough for the resolved verse
+  (71 of 72 such records were right; the wrong one leaned on `היום הזה`, now excluded).
 - `midrash_on_book_ref` (`מד' תהלים פ"קו`), `yerushalmi_list_ref`.
+- `page_four_misread`: `(שבת ד' ע"א)` is page 4a or daf 71 (`ד'` for `דף`); 1,384
+  records had 71 or 72. The words around it are weighed against both pages: about 820 move
+  to page 4, 280 that nothing decides are dropped, the rest stay.
+- `prose_tractate_ref`: `בחולין בגיד הנשה [צ"ד א']` took its tractate from the citation
+  before. The words decide between the two tractates; 308 records move to the tractate the
+  sentence names, 97 are dropped (`ולא (לא)` among them).
+- `ibid_side_misread`: `[שם ע"ב]` read as daf, chapter or siman 72 (50 records).
 
 ### Marked portions (`marked_portion_ref`)
 - Sefaria knows only `פרשת X`; `פ' X`, `פר' X`, `סדר X` always failed, and the NER
@@ -316,6 +325,8 @@ All counts are of the last full run (2,831,110 records).
   the 60 narrowings it would have undone were right.
 - An ascending `<book> X-Y` without a quotation, and a marked portion name without
   words of the portion beside it: nothing proves the reading.
+- `הרב"י בספרו יו"ד סי' N` is the code itself, `פלוני בספרו` another book: `בספרו` proves
+  neither (95 records with `בתשובה`, of which only `בתשובה`, `בתשובתו` are dropped).
 - `סי' N` against 100 + N: of all records whose target is not the printed number,
   294 differ from it by exactly 100. 44 were read, and none is a misreading.
   `סקי"ג` that may be 13 or 113 is decided by no text beside it.
