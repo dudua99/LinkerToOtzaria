@@ -35,13 +35,14 @@ class Ref:
         title = match[1]
         known = (title in TANAKH or title in BAVLI or title.startswith((
             'Shulchan Arukh, ', 'Tur, ', 'Mishnah', 'Midrash Tehillim', 'Chayyei Adam', 'Jerusalem Talmud ',
-            'Mishneh Torah, ', 'Rashi on ', 'Tosafot on ')) or any(key.startswith(title + ' ') for key in TEXTS))
+            'Mishneh Torah, ', 'Rashi on ', 'Tosafot on ', 'Ran on ', 'Rosh on ')) or any(key.startswith(title + ' ') for key in TEXTS))
         if not known:
             raise type('InputError', (Exception,), {'__module__': 'sefaria.system.exceptions'})(text)
         bavli = title in BAVLI
         self.index = NS(title=title, dependence=None, base_text_titles=[], get_title=lambda _lang: '',
                         categories=['Tanakh', 'Torah' if title in TORAH else 'Writings'] if title in TANAKH
                         else ['Talmud', 'Bavli', 'Seder Moed'] if bavli else [title.split(' ')[0]])
+        self.index.nodes = NS(addressTypes=['Talmud' if title.startswith('Ran on ') else 'Integer'])
         self.sections = [int(n) for n in (match[2], match[3]) if n]
         self.toSections = list(self.sections[:-1]) + [int(match[4])] if match[4] else list(self.sections)
         self.text_ = text
@@ -225,6 +226,13 @@ class NamedTractateTest(OtherWorkCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.read(text, anchor, target), expected)
+
+    def test_a_chapter_number_is_no_daf(self):
+        text = 'למ"ש הר"ן פ"ב דכתובות לחלק'
+        with mock.patch.dict(NAMES, {'כתובות': 'Ketubot'}):
+            self.assertIs(self.read(text, 'הר"ן פ"ב', 'Ran on Yevamot 82'), False)
+            self.assertEqual(self.read(text.replace('הר"ן', 'הרא"ש'), 'הרא"ש פ"ב', 'Rosh on Yevamot 2'),
+                             'Rosh on Ketubot 2')
 
     def test_the_target_stands(self):
         for text, anchor, target in (
@@ -418,6 +426,12 @@ class OwnTractateTest(OtherWorkCase):
         for book in ('שו"ת חתם סופר', 'תלמוד ירושלמי על נדה', 'משנה ב"ק', None):
             self.assertIsNone(self.read(own, 'כ"ז ע"א', 'Kiddushin 27a', book))
         self.assertEqual(self.read(own, 'כ"ז ע"א', 'Kiddushin 27a', 'קובץ שיטות על ב"ק חלק ב'), 'Bava Kamma 27a')
+
+    def test_a_third_tractate_named_beside_it(self):
+        with mock.patch.dict(self.NAMES, {'כלים': 'Kelim'}):
+            self.assertEqual(self.read('בענין כלים [כ"ז ע"א] המניח את הכד ברשות', 'כ"ז ע"א', 'Kiddushin 27a'),
+                             'Bava Kamma 27a')
+            self.assertIs(self.read('כדאמרינן בשבת [כ"ז ע"א] הכד ברשות', 'כ"ז ע"א', 'Kiddushin 27a'), False)
 
     def test_a_commentary_page(self):
         for text, anchor, target, expected in (

@@ -11804,7 +11804,9 @@ def chapter_of_named_tractate(rr, ref, content: str, start: int, end: int, ref_f
                 continue
             spelled = chapter_lead_names(chapter["chapter"])
             found = [whole for whole, titles in _book_chapters(work) if spelled & titles]
-            if not found and number is not None and not _bavli_tractate_itself(index):
+            # "הר"ן פ"ב דכתובות": his "2" is a daf, not the second chapter.
+            by_daf = next(iter(getattr(getattr(index, "nodes", None), "addressTypes", None) or ()), None) == "Talmud"
+            if not found and number is not None and not by_daf and not _bavli_tractate_itself(index):
                 found = [ref_factory(f"{work} {number}")]
         except Exception as error:
             if not _is_catalog_miss(error):
@@ -12285,12 +12287,23 @@ def own_tractate_page(ref, content: str, start: int, end: int, book_title, ref_f
     if _outweighs(old, new):
         return None
     # "כדתנן בר"ה [ט"ז ע"ב]" names a third tractate: only strong evidence is for the own one.
-    third = any(_mentions_tractate(before[-60:], title, names) for title in set(names.values()) - {own})
+    # Only one that has a Gemara: "כלים", "תמיד", "טהרות" are words before anything else.
+    third = any(_mentions_tractate(before[-60:], title, names) and _has_bavli(title, ref_factory)
+                for title in set(names.values()) - {own})
     third = third or bool(target["work"]) and _mentions_tractate(lead, target["tractate"], names)
     if found is not None and (new[0] >= old[0] + 14 or not third and (
             _outweighs(new, old) or target["work"] and marked)):
         return found
     return None if not target["work"] and old[0] >= new[0] + 4 else False
+
+
+def _has_bavli(tractate: str, ref_factory) -> bool:
+    try:
+        return bool(_bavli_tractate_itself(ref_factory(f"{tractate} 3a").index))
+    except Exception as error:
+        if not _is_catalog_miss(error):
+            raise
+        return False
 
 
 def _page_weights(content, start, end, tractates, target, page_words=None) -> list:
