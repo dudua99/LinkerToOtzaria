@@ -74,7 +74,8 @@ class MidrashTest(_Case):
             ('ז"ל (שמו"ר פ"א סכ"ט)', 'Shemot Rabbah 1:29'),
             ('ז"ל (בראשית רבה פרשה ח)', 'Bereshit Rabbah 8'),
             ('ז"ל (שמות רבה פרשה א סימן ד)', 'Shemot Rabbah 1:4'),
-            ('ז"ל (ש"ר ריש פ"ג)', 'Shemot Rabbah 3'),
+            ('ז"ל (ש"ר ריש פ"ג)', 'Shemot Rabbah 3'), ('ז"ל (שמות רבה פרשה א\' פסקא ז\')', 'Shemot Rabbah 1:7'),
+            ('ז"ל (שהש"ר פ"א פסוק ט\')', 'Shir HaShirim Rabbah 1:9'), ('ז"ל (ש"ר פ"א פסוק ט\')',),
             ('ז"ל (שמות רבה א, כח-כט)', 'Shemot Rabbah 1:28-29'),
             ('ז"ל (מד"ר וארא פרשה ז)', 'Shemot Rabbah 7'), ('ז"ל (מ"ר שמות פ"ז)', 'Shemot Rabbah 7'),
             ('ז"ל (איכ"ר פתיחתא כד)', 'Eikhah Rabbah, Petichta 24'),
@@ -130,7 +131,7 @@ class MidrashTest(_Case):
             ('(פדר"א פמ"ח)', 'Pirkei DeRabbi Eliezer 48'), ('(פדר"א פנ"ח)',),
             ('(שוחר טוב מזמור צ"א)', 'Midrash Tehillim 91'), ('(תהלים צ"א)',),
             ('(אבות דר"נ פרק ד)', 'Avot DeRabbi Natan 4'),
-            ('(תדב"א רבה פ"ט)', 'Tanna DeBei Eliyahu Rabbah 9'), ('(תדב"א פ"ט)',),
+            ('(תדב"א רבה פ"ט)',), ('(תדב"א פ"ט)',),
             ('(פסיקתא רבתי פ"ל)',),
             ('(ספרי במדבר קכב)', 'Sifrei Bamidbar 122'), ('(ספרי דברים כג)',),
             ('(ספרי דברים פיסקא כג)', 'Sifrei Devarim 23'), ('(שוח"ט פ"א)',),
@@ -140,6 +141,10 @@ class MidrashTest(_Case):
             ('(ילק"ש שופטים רמז מ)', 'Yalkut Shimoni on Nach 40'),
             ('(ילקוט תהלים רמז תרי"ג)', 'Yalkut Shimoni on Nach 613'), ('(ילקוט שמעוני רמז קלד)',),
         ))
+
+    def test_a_tanna_debei_eliyahu_chapter_must_be_proven(self):
+        self.proven = ('Tanna DeBei Eliyahu Rabbah 9',)
+        self.check((('(תדב"א רבה פ"ט)', 'Tanna DeBei Eliyahu Rabbah 9'), ('(תדב"א רבה פ"ח)',), ('(תדב"א פ"ט)',)))
 
     def test_a_sifra_address_must_be_proven(self):
         self.proven = ('Sifra, Tzav, Section 1:8', 'Sifra, Emor, Chapter 9')

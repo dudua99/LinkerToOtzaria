@@ -16252,8 +16252,8 @@ _PA_RABBAH_CHAPTER_RE = re.compile(
     r"(?:(?:ריש|סוף|ר\"פ|ס\"פ|סו\"פ)[ ])?(?:(?P<mark>פרשה|פרשתא|פרש'|פר'|פרק|פ')[ ]?(?P<marked>" + _PA_MZ_NUM
     + r")|(?:ריש |סוף |ר|סו?)?פ(?P<glued>" + _PA_MZ_GLUED + r")|(?P<bare>" + _PA_MZ_NUM + r"))")
 _PA_RABBAH_SECTION_RE = re.compile(
-    r"(?:[ ]*[,:][ ]*|[ ])(?!פ[\"א-ת])(?:(?:סימן|סי'|אות|פסקא|פיסקא|ס')[ ]?(?P<marked>" + _PA_MZ_NUM + r")|ס(?P<glued>"
-    + _PA_MZ_GLUED + r")|(?P<bare>" + _PA_MZ_NUM + r"))(?:-(?P<to>" + _PA_MZ_NUM + r"))?")
+    r"(?:[ ]*[,:][ ]*|[ ])(?!פ(?!סוק |סקא |יסקא )[\"א-ת])(?:(?:(?P<verse>פסוק)|סימן|סי'|אות|פסקא|פיסקא|ס')[ ]?(?P<marked>"
+    + _PA_MZ_NUM + r")|ס(?P<glued>" + _PA_MZ_GLUED + r")|(?P<bare>" + _PA_MZ_NUM + r"))(?:-(?P<to>" + _PA_MZ_NUM + r"))?")
 # Works whose second number is a verse in one edition and a running section in another, or
 # is cut elsewhere in every tenth citation: only the chapter is one address in all of them,
 # unless the quotation proves the rest.
@@ -16340,26 +16340,29 @@ def _pa_rabbah(bracket, pos, prev):
     section = _PA_RABBAH_SECTION_RE.match(text, found.end(), close)
     if section:
         number, to = _pa_mz_number(_pa_group(section, 'marked', 'glued', 'bare')), _pa_mz_number(section['to'])
-        if number and (section['to'] is None or (to and number < to <= number + 10)):
+        by_verse = title in ('Kohelet Rabbah', 'Shir HaShirim Rabbah')
+        if number and (by_verse or not section['verse']) and (
+                section['to'] is None or (to and number < to <= number + 10)):
             yield (section.end(), ('rabbah', title, chapter, number),
-                   lambda: _pa_rabbah_ref(bracket, title, chapters, number, to))
+                   lambda: _pa_rabbah_ref(bracket, title, chapters, number, to, bool(section['verse'])))
     # "(ש"ר ג')", but "(ב"ר נח)" may be a man's father, and "(ש"ר א, ב; ג)" a further section.
     if not found['bare'] or (not again and (re.search('["\']', found['bare']) or name is None or name['w0'] != 'ב"ר')):
         yield (found.end(), ('rabbah', title, chapter, None),
                lambda: _pa_rabbah_ref(bracket, title, chapters, None, None))
 
 
-def _pa_rabbah_ref(bracket, title, chapters, section, to):
+def _pa_rabbah_ref(bracket, title, chapters, section, to, verse=False):
     tail = '' if section is None else f':{section}' + (f'-{to}' if to else '')
     refs = [ref for ref in (bracket.ref(f'{title} {chapter}{tail}') for chapter in chapters) if ref is not None]
     if len(refs) > 1:
         return _pa_mz_resolve(bracket, _pa_mz_quoted(bracket, refs))
     base = refs[0] if refs else None
-    if base is not None and section is not None:
+    if base is not None and section is not None and not verse:
         chapter = next(number for number in chapters if base.normal().startswith(f'{title} {number}:'))
         if not to:
-            base = _pa_mz_shifted(bracket, base, [f'{title} {chapter}:{number}' for number in (
-                section - 2, section - 1, section + 1, section + 2) if number > 0])
+            base = _pa_mz_shifted(bracket, base, [f'{title} {near}:{number}' for near, number in (
+                (chapter, section - 2), (chapter, section - 1), (chapter, section + 1), (chapter, section + 2),
+                (chapter - 1, section), (chapter + 1, section)) if near > 0 and number > 0])
         if title in _PA_RABBAH_CHAPTER_ONLY and not _pa_mz_quotes(bracket, base):
             base = bracket.ref(f'{title} {chapter}')
     elif base is None and title in ('Kohelet Rabbah', 'Shir HaShirim Rabbah') and section is not None:
@@ -16505,11 +16508,13 @@ def _pa_midrash_ref(bracket, title, number, last, found):
     base = bracket.ref(f'{title} {number}')
     if re.search('פ"[א-ט]$', found[0]) and number + 80 <= last:  # "שוח"ט פ"א": psalm 1 or 81
         return _pa_mz_quoted(bracket, (base, bracket.ref(f'{title} {number + 80}')))
-    base = _pa_mz_shifted(bracket, base, [f'{title} {near}' for near in (number - 1, number + 1) if 0 < near <= last])
-    if number <= _PA_SIFREI_TORAH_CHAPTERS.get(title, 0) and not (found['mark'] or '').endswith(
-            ('סקא', "פיס'", "פסי'", "פס'")) and base is not None and not _pa_mz_quotes(bracket, base):
-        return None
-    return base
+    base = _pa_mz_shifted(bracket, base, [f'{title} {near}' for near in (number - 2, number - 1, number + 1, number + 2)
+                                          if 0 < near <= last])
+    # Tanna deBei Eliyahu is cut into other chapters in each edition: "פכ"ג" is chapter 25 here.
+    unproven = title == 'Tanna DeBei Eliyahu Rabbah' or (
+        number <= _PA_SIFREI_TORAH_CHAPTERS.get(title, 0)
+        and not (found['mark'] or '').endswith(('סקא', "פיס'", "פסי'", "פס'")))
+    return None if unproven and base is not None and not _pa_mz_quotes(bracket, base) else base
 
 
 def _pa_tanchuma_ref(bracket, portion, number, buber):
