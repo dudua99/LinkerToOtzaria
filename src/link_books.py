@@ -16026,7 +16026,7 @@ _PA_TAIL_RE = re.compile(r"[ .,;:]*(?:(?:וש\"נ|ו?ע\"ש|ו?עיי\"ש|ו?ע�
 class _PrintedBracket:
     """One bracket and its surroundings, as the families see it."""
     __slots__ = ('text', 'open', 'close', 'content', 'raw_open', 'raw_close', 'ref_factory', 'linker',
-                 'source_title', 'source_ref', '_words', '_boundary')
+                 'source_title', 'source_ref', 'owner', '_lead_text', '_words', '_boundary')
 
     def __init__(self, text, open_at, close_at, content, raw_open, raw_close, ref_factory, linker,
                  source_title, source_ref):
@@ -16034,13 +16034,23 @@ class _PrintedBracket:
         self.content, self.raw_open, self.raw_close = content, raw_open, raw_close
         self.ref_factory, self.linker = ref_factory, linker
         self.source_title, self.source_ref = source_title or '', source_ref
+        self.owner = None  # _pa_owner's memo
+        self._lead_text = None
         self._words = None
+
+    @property
+    def lead_text(self):
+        """The text before the bracket (_pa_lead_text)."""
+        if self._lead_text is None:
+            self._lead_text = _pa_lead_text(self.content, self.raw_open)
+        return self._lead_text
 
     @property
     def lead_words(self):
         """Up to 8 words of the clause before the bracket, in printed order."""
         if self._words is None:
-            self._words, self._boundary = _paren_daf_clause(self.content, self.raw_open)
+            # The view joins what tags split: "ה<b>רי"ף</b>", "<b>תוס</b>'".
+            self._words, self._boundary = _paren_daf_clause(self.lead_text, len(self.lead_text))
         return self._words
 
     @property
@@ -16060,20 +16070,610 @@ class _PrintedBracket:
 
 
 # == PA ownership ==
-def _pa_owner(bracket):
-    """The nearest writer or other work the clause before the bracket names, as
-    (words between it and the bracket, the word), or None."""
-    words = bracket.lead_words
-    for back, i in enumerate(range(len(words) - 1, -1, -1)):
-        if _paren_daf_owned_word(words[i]) or _paren_daf_author_title(words, i):
-            return back, words[i]
+#
+# Who owns the address of a bracket: "חשוקי חמד (ברכות דף נד.)", "ה<b>ריטב"א</b>
+# (ב"ב קעה:)" and "(שבת לא ע"א) בתוס' ד"ה X" cite that writer's words on the page,
+# "הביאו תוס' מהגמ' (חולין צ.)" the Gemara itself. The clause is read back from the
+# bracket to the nearest writer or work; a word that turns to the Talmud ("דאיתא
+# בגמ'", "מהא ד", "ארז"ל") on the way ends the search: nobody owns the address.
+_PaOwner = collections.namedtuple('_PaOwner', 'back word kind names clear caption', defaults=('work', (), False, ()))
+_PA_LEAD_WINDOW = 700
+_PA_LEAD_WORDS = 10
+_PA_FOOTNOTE_OPEN = '<i class="footnote">'
+# A note marker with the note printed inline after it; a bare marker.
+_PA_FOOTNOTE_RE = re.compile(r'<sup\b[^>]*>[^<]{0,12}</sup>\s*(?:<i class="footnote">.*?</i>)?', re.S)
+_PA_TOKEN_RE = re.compile(r"(?P<word>[א-ת]+(?:[\"'][א-ת]+)*'?)|(?P<mark>[.:;,?!()\[\]{}]|(?<![א-ת])-|-(?![א-ת]))")
+
+# Said of any writer, between his name and the address.
+_PA_HONORIFICS = frozenset({
+    'ז"ל', 'זצ"ל', 'זצוק"ל', 'זצוקללה"ה', 'זללה"ה', 'זי"ע', 'זיע"א', 'נ"ע', 'ע"ה', 'נר"ו', 'שליט"א', "הק'",
+    'הקדוש', 'הנ"ל', 'שם', 'עה"ת', 'עה"פ', 'זלה"ה', 'ז"ל"ה'})
+# One printed form of a word that stands for another in a name.
+_PA_NAME_WORDS = {
+    **dict.fromkeys(("תוס'", 'תוס', "תוספ'", 'תוספ', 'תוספת', "תוספו'", "תו'", 'תוד"ה', 'תד"ה', 'תוספות'), 'תוספות'),
+    **dict.fromkeys(('פרש"י', 'פירש"י', 'פרשי', 'פירשי', "רש'י", "פרש'י", 'רש"י'), 'רש"י'),
+    **dict.fromkeys(("חי'", 'חדושי', 'חידושי'), 'חידושי'),
+    **dict.fromkeys(("פי'", 'פירוש', 'פרוש', "פיר'"), 'פירוש'),
+    **dict.fromkeys(("הג'", "הגה'", 'הגהת', 'הגהות'), 'הגהות'),
+    'רבנו': 'רבינו', 'מקובצות': 'מקובצת', 'שטה': 'שיטה', 'נמוקי': 'נימוקי', 'ריטב"ה': 'ריטב"א',
+    'יו"ט': 'יום טוב', 'רעק"א': 'רבי עקיבא איגר', 'רע"א': 'רבי עקיבא איגר', 'שי"ף': 'שיף',
+}
+# A writer's printed names -> the names Sefaria gives his commentaries (empty: not there, or
+# not by the page). A name of the library itself needs no entry (_pa_commentaries).
+_PA_WRITERS = {
+    'רש"י': ('רש"י',), 'תוספות': ('תוספות',), 'רשב"ם': ('רשב"ם',), 'פרשב"ם': ('רשב"ם',),
+    'רמב"ן': ('רמב"ן', 'חידושי רמב"ן'), 'חידושי רמב"ן': ('חידושי רמב"ן',),
+    'רשב"א': ('רשב"א',), 'חידושי רשב"א': ('רשב"א',), 'ריטב"א': ('ריטב"א',), 'חידושי ריטב"א': ('ריטב"א',),
+    'ר"ן': ('ר"ן',), 'פירוש ר"ן': ('ר"ן',), 'חידושי ר"ן': (), 'מאירי': ('מאירי',), 'חידושי מאירי': ('מאירי',),
+    'בית הבחירה': ('מאירי',), 'רא"ש': ('רא"ש',), 'פירוש רא"ש': ('פירוש רא"ש',), 'רי"ף': (), 'מרדכי': (),
+    'ר"ח': ('רבינו חננאל',), 'פירוש ר"ח': ('רבינו חננאל',), 'רבינו חננאל': ('רבינו חננאל',),
+    'רגמ"ה': ('רבינו גרשום',), 'רבינו גרשום': ('רבינו גרשום',),
+    'רא"ה': ('רא"ה', 'חידושי רא"ה'), 'רמ"ה': ('יד רמה',), 'יד רמ"ה': ('יד רמה',), 'יד רמה': ('יד רמה',),
+    'תוספות רא"ש': ('תוספות רא"ש',), 'תוהרא"ש': ('תוספות רא"ש',), 'תוספות רי"ד': ('תוספות רי"ד',),
+    'תורי"ד': ('תוספות רי"ד',), 'תוספות ישנים': ('תוספות ישנים',), 'תו"י': ('תוספות ישנים',),
+    'תוספות שאנץ': ('תוספות שאנץ',),
+    'מהרש"א': ('חידושי הלכות', 'חידושי אגדות'), 'חידושי מהרש"א': ('חידושי הלכות', 'חידושי אגדות'),
+    'מהרש"א ח"א': ('חידושי אגדות',), 'ח"א מהרש"א': ('חידושי אגדות',), 'ח"א למהרש"א': ('חידושי אגדות',),
+    'מהר"ם': ('מהר"ם',), 'מהר"ם שיף': ('מהר"ם שיף',), 'פנ"י': ('פני יהושע',), 'פני יהושע': ('פני יהושע',),
+    'רש"ש': ('רש"ש',), 'צל"ח': ('צל"ח',), 'שיטה מקובצת': ('שיטה מקובצת',),
+    **dict.fromkeys(('שטמ"ק', 'שיטמ"ק', 'שמ"ק'), ('שיטה מקובצת',)),
+    'יעב"ץ': ('הגהות יעב"ץ',), 'הגהות יעב"ץ': ('הגהות יעב"ץ',), 'גליון ש"ס': ('גליון ש"ס',),
+    'חידושי רבי עקיבא איגר': ('חידושי רבי עקיבא איגר',),
+    'חידושי חתם סופר': ('חידושי חתם סופר',), 'חידושי חת"ס': ('חידושי חתם סופר',),
+    'ערוך לנר': ('ערוך לנר',), 'ערל"נ': ('ערוך לנר',),
+    # On Scripture.
+    **dict.fromkeys(('ראב"ע', 'אב"ע', 'אבן עזרא', "ן' עזרא"), ('אבן עזרא',)),
+    **dict.fromkeys(('רבינו בחיי', "ר' בחיי", 'רבי בחיי', 'בחיי'), ('רבינו בחיי',)),
+    **dict.fromkeys(('בעה"ט', 'בעל הטורים'), ('בעל הטורים',)), **dict.fromkeys(('אוה"ח', 'אור החיים'), ('אור החיים',)),
+    'רד"ק': ('רד"ק',), 'רלב"ג': ('רלב"ג',), 'מלבי"ם': ('מלבי"ם',), 'ספורנו': ('ספורנו',), 'חזקוני': ('חזקוני',),
+    **dict.fromkeys(('אלשיך', 'מהר"ם אלשיך', 'משה אלשיך'), ('אלשיך',)),
+    **dict.fromkeys(('רא"ם', 'מזרחי', 'אליהו מזרחי'), ('מזרחי',)),
+    'גו"א': ('גור אריה',), 'רס"ג': ('רס"ג',), 'אברבנאל': ('אברבנאל',), 'כלי יקר': ('כלי יקר',),
+    'העמק דבר': ('העמק דבר',), 'עמ"ד': ('העמק דבר',), 'אונקלוס': ('תרגום אונקלוס',),
+    'תיב"ע': ('תרגום יונתן',), 'ריקאנטי': (), 'רקאנטי': (),
+    # On the Mishnah.
+    **dict.fromkeys(('רע"ב', 'ברטנורא', 'ברטנורה', 'עובדיה מברטנורא', 'ר"ב'), ('ברטנורא',)),
+    **dict.fromkeys(('תוי"ט', 'תויו"ט', 'תיו"ט', 'תוספות יום טוב'), ('תוספות יום טוב',)),
+    'רמב"ם': ('רמב"ם',),
+    **dict.fromkeys(('פיה"מ', 'פיהמ"ש', 'פהמ"ש', 'פירוש המשניות', 'פירוש המשנה', 'פירוש המשניות לרמב"ם', 'פירוש המשנה לרמב"ם',
+                     'פיה"מ לרמב"ם', 'פיהמ"ש לרמב"ם', 'משניות לרמב"ם'), ('רמב"ם',)),
+    'תוספות רבי עקיבא איגר': ('תוספות רבי עקיבא איגר',), 'ר"ש משאנץ': ('ר"ש משאנץ',), 'מלאכת שלמה': ('מלאכת שלמה',),
+}
+# Names that are also something else: a sage or a date without the article or a "ב" ("ר"ש", "ר"ב").
+_PA_ARTICLED_NAMES = {'ר"ש': ('ר"ש משאנץ',), 'ר"ב': ('ברטנורא',), 'ש"מ': ()}
+# "בר"ח (במדבר כח, יא)" is the new moon; these are named only on the Talmud.
+_PA_TALMUD_NAMES = frozenset({'ר"ח', 'יעב"ץ', 'רמ"ה', 'מהר"ם', 'תו"י', 'רא"ה'})
+
+# Words that place what follows in the Talmud, bare or with their prefixes.
+_PA_TALMUD_PLACE_RE = re.compile(
+    r"(?P<prefix>ו?(?:כד|[שדכ])?[בהלמד]{0,2})(?:גמרא|גמ'?|גמר'|ש\"ס|תלמוד|תלמודא|תלמודינו|סוגיא|סוגיין|סוגית|סוגיית|סוגי'|"
+    r"שמעתין|שמעתא|ברייתא|ברייתות|ברית'|מימרא|משנה|משנת|משנתנו|משנתינו|משניות|מתני'?|מתניתין|מתנית'|מסכת|מס'|מסכתא)")
+# Words that quote it: "כדאמרינן (שבת ז.)", "ת"ר (...)", "מאמר חז"ל (...)", "ילפינן מהא (...)".
+_PA_TALMUD_SPEECH_RE = re.compile(
+    r"ו?[כדשמה]{0,3}(?:אמרינן|אמרי'|אמרי|אמרו|אמרם|אמרום|איתא|אית'|אי'|תנן|תנינן|תניא|תני'|תני|תנא|תנו|שנינו|גרסינן|גרסי'|גר'|"
+    r"ילפינן|ילפי'|דרשינן|דרשי'|דרשו|דרשוהו|פריך|פרכינן|מקשינן|מקשי'|מייתי|אשכחן|מצינו|קתני|מסקינן|קיי\"ל|קי\"ל|קיימ\"ל|אמר|קאמר|"
+    r"אתמר|איתמר)"
+    r"|ו?[דכ]?(?:ת\"ר|ת\"ש|תנ\"ה|תנו רבנן)|ו?[דכשבמל]{0,2}(?:הא|הך|ההיא|התם)"
+    r"|ו?[דכשבמלה]{0,3}(?:מאמר|מאמרם|מאמרי|מאמרז\"ל|מארז\"ל|אמרז\"ל|ארז\"ל|אחז\"ל|אז\"ל|חז\"ל|רז\"ל|חכז\"ל|חכמינו|חכמים|חכמי'|רבותינו|רבנן|חכמי)")
+# Abbreviations that name nobody, whatever letters precede them: "וכ"כ תוס'", "הקב"ה", "ועד"ז".
+_PA_DISCOURSE = frozenset((
+    'כ"כ כ"ה כ"מ כ"ד כ"פ כה"ק ה"ק הק"ק כעי"ז עי"ז עד"ז עפ"ז לפ"ז עז"א עד"ש ז"ש ז"פ ז"ס זש"ה זשה"כ זש"נ זה"ש זפ"ה '
+    'כמ"ש כמו"ש כומ"ש כמש"נ עפמ"ש עפימ"ש עפמש"נ עדמ"ש במ"ש למ"ש מ"ש '
+    'ה"ד הה"ד כד"א כמד"א ד"א ה"א כה"א א"ה ע"מ ע"פ עפ"י עפ"ד עכ"פ עכ"ל עכ"ד עכל"ה קמ"ל מ"ע ל"ת מל"ת כו"ע דכו"ע ש"מ ש"ם ס"ל ל"ק ק"ק '
+    'קב"ה קוב"ה שי"ת השי"ת ש"י אאע"ה אע"ה משרע"ה מרע"ה דהמע"ה מע"ה שהע"ה שלמהע"ה יצה"ר יצר"ר יצ"ט ת"ח ת"ת ס"ת סת"ם ד"ת א"י ח"ל חו"ל '
+    'בי"ד ב"ד בנ"י כנ"י ק"ש רה"ר רה"י יוה"כ יוהכ"פ עוה"ז עוה"ב עו"כ עכו"ם נ"ח ר"ה בהמ"ד בהמ"ק ביהמ"ד ביהמ"ק גמ"ח ח"ו מה"ש מדה"ת מה"ד '
+    'גזה"כ גזיה"כ תוכ"ד כ"י ל"א י"א י"מ י"ל צ"ל נ"ל א"א א"ש אח"ז אח"כ משו"ה מש"ה מ"ה תנ"ך תוה"ק ר"ל ס"פ ר"פ סו"פ פ"ר פ"ק רפ"ק ספ"ק י"י הו"ד '
+    'רשב"י רשב"ל רבב"ח ריב"ז ריה"ג ר"ט ר"פ ר"ע ר"מ ר"א ר"י ר"ג ר"נ ר"ל ב"ש ב"ה ריב"ל רשב"ג ת"ק חכ"א ח"א ח"ב ח"ג ח"ד נ"ט ש"ץ '
+    'בס"ד בסה"ד סד"ה נח\' ש"ח ש"ש מז"ל כמשז"ל שז"ל ז"א ע"ז ע"כ ע"ש עי"ש יעו"ש הנז"ל כש"נ ריה"ז קרי"ס יצי"מ אדה"ר חוה"מ יו"ט ב"נ ע"ה א"ל').split())
+_PA_OWN_NOTE_RE = re.compile(r'ו?ע(?:יי)?מ(?:"ש|ש"כ)')  # "ועמ"ש (שבת לא.)": see what I wrote
+_PA_REVERED = frozenset({'ז"ל', 'זצ"ל', 'זצוק"ל', 'זללה"ה', 'זלה"ה', 'נר"ו', 'שליט"א'})
+_PA_CAPTION_WORD_RE = re.compile(r'ו?[בס]{0,2}(?:תו?|ר)?ד"ה')
+_PA_NAME_PREFIX_RE = re.compile(r'ו?(?:כש|כד|[שדכ])?[בכלמד]?ה?')
+# Before a name: the head of another work ("הגהות מהר"ם", "תוספות הרשב"א"), unless the pair is itself a name.
+_PA_WORK_HEADS = frozenset({
+    'הגהות', 'ביאור', 'באור', 'תוספות', 'פסקי', 'פסק', 'שו"ת', 'תשובות', 'תשובת', "תשו'", 'ספר', 'גליון', 'גליוני', 'מהדורא',
+    'קונטרס', 'ליקוטי', 'לקוטי', 'חידושי', 'פירוש', 'שיטת', 'שיטה', 'תלמידי', 'תלמיד', 'בעל', 'כתבי', 'שיעורי', 'חכמת', 'ח"א',
+    'ח"ב', 'הלכות', 'השגות', 'השגת', 'רבינו', "ר'", 'רבי', 'הרב', 'ר', 'נכד', 'חתן', 'בן', 'אבי', 'בית'})
+_PA_POINTS_OF_VIEW = frozenset({'שיטת', 'תלמידי', 'תלמיד'})
+_PA_WRITING_WORDS = frozenset({'כתב', 'כתבו', "כ'", "כת'", 'פירש', 'פירשו', "פי'", 'ביאר', 'ביארו', 'שכתב', 'שכתבו', 'דכתב', 'דכתבו'})
+_PA_OWN_PLACES = frozenset({
+    'בפירושו', "בפי'", 'בחידושיו', 'בחדושיו', "בחי'", 'בפיה"מ', 'בפיהמ"ש', 'כאן', 'על', 'התורה', 'הפסוק', 'בפסוק', 'פסוק', 'במקומו', 'להדיא', 'בחומש',
+    'המשנה', 'המשניות'})
+# Between two writers these hand the address to the second: "הר"ן הביא דעת תוס' (ב"מ סו.)".
+_PA_BRINGS_RE = re.compile(
+    r"ו?[דשכ]?(?:הביא|הביאו|הבי'|מביא|מביאים|ציין|ציינו|הוכיח|הוכיחו|בשם|משם|הקשה|הקשו|ע\"פ|עפ\"י|עפ\"ד|דלא|עיין|עי'|ע'|וע\"ע|ע\"ע|ועי'|ראה)")
+
+_PA_SEE_RE = re.compile(r"ו?(?:עיין|עיי'|עי'|ע'|ע\"ע|ראה)")  # "ע' ר' שמואל (ב"מ כו:)": a writer; the Talmud's speakers are not looked up
+
+
+@functools.lru_cache(maxsize=1)
+def _pa_commentaries():
+    """({base text: {name: titles}}, names of works, names of Scripture's books): the commentaries laid out by the base text itself.
+
+    A name is the collective title Sefaria gives them ("ריטב"א"), or the work's own. A
+    commentary on a commentary (Milchemet Hashem, on the Rif) follows other pages.
+    """
+    try:
+        from sefaria.model import library, Term
+    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+        return {}, frozenset(), frozenset()
+    indices = list(library.all_index_records())
+    bases = {index.title for index in indices if not getattr(index, 'dependence', None)}
+    terms, table, works, ours, scripture = {}, {}, set(), set(), set()
+    for index in indices:
+        dependence = getattr(index, 'dependence', None)
+        titles = {re.split(r' על |[,;(]', _alias_text(title))[0].strip() for title in index.nodes.get_titles('he')}
+        if not dependence and _top_category(index) in ('Tanakh', 'Talmud', 'Mishnah', 'Tosefta'):
+            ours.update(_pa_name(title.split()) for title in titles)
+            if _top_category(index) == 'Tanakh':
+                scripture.update(title for title in titles if title)
+            continue
+        collective = getattr(index, 'collective_title', None)
+        if collective and collective not in terms:
+            term = Term().load({'name': collective})
+            terms[collective] = [_alias_text(title) for title in term.get_titles('he')] if term else []
+        names = {_pa_name(title.replace('_', ' ').split()) for title in terms.get(collective, ())}
+        works.update(names, (_pa_name(title.split()) for title in titles))
+        on = list(getattr(index, 'base_text_titles', None) or ())
+        if dependence and on and all(title in bases for title in on):
+            for title in on:
+                for name in names or {_pa_name(title_.split()) for title_ in titles}:
+                    table.setdefault(title, {}).setdefault(name, set()).add(index.title)
+    works = frozenset(name for name in works if 1 < len(name.split()) < 5 or '"' in name)
+    works -= {f'{lead}{name}' for name in ours for lead in ('', 'ספר ', 'מסכת ', 'משנה ')}
+    return {base: {name: tuple(sorted(found)) for name, found in names.items()}
+            for base, names in table.items()}, works - _PA_NOT_WORKS, frozenset(scripture)
+
+
+# Titles that are ordinary words before an address.
+_PA_NOT_WORKS = frozenset({
+    'משנה תורה', 'דברי תורה', 'דברי חכמים', 'לשון חכמים', 'יום טוב', 'בית אל', 'בית יעקב', 'אור חדש', 'בית המלך'})
+# Books on the Talmud, Scripture and the Mishnah that Sefaria does not have, or has under another
+# name, as they are printed before an address on them.
+_PA_BOOKS = frozenset((
+    'חשוקי חמד|מכתם|ראש יוסף|תורת חיים|קרן אורה|עולת שלמה|חשק שלמה|ראשית בכורים|שפת אמת|שפ"א|טורי אבן|טור"א|טו"א|'
+    'נימוקי יוסף|נמק"י|נמוק"י|נמ"י|נ"י|מאור|בעל מאור|מאור קטן|מאור גדול|מלחמות|מלחמות השם|מלחמת השם|שלטי גבורים|שלטי הגבורים|'
+    'מהר"ם חלאווה|ר"י מגאש|ר"י מיגאש|ר"י בן מיגש|הר"י בן מיגש|ן\' מיגש|אבן מיגש|אבן מיגאש|בן מיגש|ר"י ן\' מיגש|רב אלפסי|אלפסי|'
+    'רבינו דוד|רבינו יונה|ר\' יונה|רבינו פרץ|רבינו גרשום|רבינו תם|תלמידי רבינו יונה|תוספות חדשים|תוספות חד מקמאי|שיטה לר"ן|'
+    'שיטה לתלמיד ר"ן|מהדורא קמא|מהדורא בתרא|מהרצ"ח|מהר"ץ חיות|מהר"צ חיות|חזון נחום|תורת זרעים|תורת גיטין|סדר זרעים|סדר טהרות|'
+    'ביאור גר"א|חידושי הגרי"ז|כתבי הגרי"ז|פורת יוסף|שיח יצחק|עיני שמואל|טל תורה|מרומי שדה|'
+    'מגיני שלמה|באר שמואל|לחם שמים|מלאכה שלמה|אנשי שם|תוספות אנשי שם|משנה ראשונה|משנה אחרונה|תפארת ישראל|אבי עזרי|קובץ שיעורים|'
+    'קהלות יעקב|אור גדול|גבורת ארי|יד דוד|יד מלאכי|מצפה איתן|אילת השחר|אהבת איתן|עצי ארזים|בית הבחירה|דרוש וחידוש|בית מאיר|'
+    'חכמת מנוח|חכמת שלמה|ים של שלמה|הגהות אשרי|הגהות אשר"י|הגהות מרדכי|קיקיון דיונה|תוספות רבינו פרץ|תוספות רבי פרץ|'
+    'תוספות ר\' פרץ|תוספות רבינו אלחנן|תוספות ר\' אלחנן|עבד המלך|אדרת אליהו|פת לחם|רינת יצחק|מנחת חינוך|תורה תמימה').split('|'))
+# "ע"ע בראשונים (קידושין ז.)": those who write on the page, not the page.
+_PA_WRITERS_AT_LARGE = frozenset({'ראשונים', 'אחרונים', 'מפרשים', 'פוסקים', 'הראשונים', 'האחרונים', 'המפרשים', 'הפוסקים'})
+# "שנאמר ו"טפח (סוכה ז.)", "ש"דומיא (...)": a quotation opened after a prefix, not an abbreviation.
+_PA_OPEN_QUOTE_RE = re.compile(r'[ושדהכלמב]{1,2}"[א-ת]{3,}')
+
+
+def _pa_name_word(word):
+    word = _PA_NAME_WORDS.get(word, word)
+    if word.startswith('ה') and len(word) > 3 and ('"' in word or word[1:] in _PA_WRITERS or word[1:] in _PA_NAME_WORDS):
+        word = _PA_NAME_WORDS.get(word[1:], word[1:])
+    return word
+
+
+def _pa_name(words):
+    """A name as the tables spell it: "התוס' הרי"ד" -> "תוספות רי"ד"."""
+    return ' '.join(map(_pa_name_word, words))
+
+
+@functools.lru_cache(maxsize=1)
+def _pa_books():
+    return frozenset(_pa_name(book.split()) for book in _PA_BOOKS)
+
+
+def _pa_stems(word):
+    """(prefix, rest) of every reading of a word with Hebrew prefixes, the whole word first."""
+    return [(word[:i], word[i:]) for i in range(min(5, len(word) - 1))
+            if len(word) - i >= 2 and _PA_NAME_PREFIX_RE.fullmatch(word[:i])]
+
+
+def _pa_name_at(items, at):
+    """(size, prefix, names, kind) of the longest name of a writer or a work that ends at ``items[at]``
+    (words nearest the bracket first), or None."""
+    works, books = _pa_commentaries()[1], _pa_books()
+    for size in (5, 4, 3, 2, 1):
+        words = [word for word, _ in reversed(items[at:at + size])]
+        if len(words) < size or any(mark for _, mark in items[at + 1:at + size]):
+            continue
+        for prefix, first in _pa_stems(words[0]):
+            name = _pa_name([first, *words[1:]])
+            if name in _PA_WRITERS:
+                return size, prefix, _PA_WRITERS[name], 'writer'
+            if name in _PA_ARTICLED_NAMES and prefix[-1:] in ('ה', 'ב'):
+                return size, prefix, _PA_ARTICLED_NAMES[name], 'writer'
+            if name in works or name in books:
+                return size, prefix, (name,), 'work'
     return None
+
+
+def _pa_lead_text(content, raw_open):
+    """The text before a bracket, as _pa_view shows it, without inline notes; inside a note, the note's own."""
+    start = max(0, raw_open - _PA_LEAD_WINDOW)
+    text = content[start:raw_open]
+    if start:
+        cut = max(text.find('>') + 1 if '>' in text and not 0 <= text.find('<') < text.find('>') else 0, text.find(' ') + 1)
+        text = text[cut:]
+    text = _PA_FOOTNOTE_RE.sub('', text)
+    note = text.rfind(_PA_FOOTNOTE_OPEN)
+    if note >= 0:
+        text = text[note + len(_PA_FOOTNOTE_OPEN):]
+    return _pa_view(text)[0]
+
+
+def _pa_lead_items(text):
+    """[(word, mark)] back from the end of ``text``, nearest first: ``mark`` is the punctuation after the word.
+
+    "(שם)", "(לעיל)" and an editor's one added word are passed over, "[רש"י]" is read, and
+    any other bracket is a mark ("close").
+    """
+    tokens = [(m.lastgroup, m[0]) for m in _PA_TOKEN_RE.finditer(text)]
+    items, mark, pos = [], '', len(tokens) - 1
+    while pos >= 0 and len(items) < 2 * _PA_LEAD_WORDS + 4:
+        kind, value = tokens[pos]
+        if kind == 'word':
+            items.append((value, mark))
+            mark = ''
+        elif value in ')]}':
+            opener = {')': '(', ']': '[', '}': '{'}[value]
+            at = pos - 1
+            while at >= 0 and tokens[at][0] == 'word' and pos - at < 6:
+                at -= 1
+            inner = [word for _, word in tokens[at + 1:pos]]
+            if at >= 0 and tokens[at] == ('mark', opener) and inner:
+                pos = at
+                if value == ']' and _pa_name_at([(word, '') for word in reversed(inner)], 0):
+                    items.extend((word, '') for word in reversed(inner))
+                    mark = ''
+                elif not (len(inner) == 1 and '"' not in inner[0]
+                          or all(word in _PA_HONORIFICS or word in ('לעיל', 'לקמן', 'להלן', 'כאן') for word in inner)):
+                    mark = 'close'
+            else:
+                mark = 'close'
+                while pos > 0 and tokens[pos] != ('mark', opener):
+                    pos -= 1
+        elif value in '([{':
+            break
+        elif not mark or mark == '-':
+            mark = value
+        pos -= 1
+    return items
+
+
+def _pa_gap(words):
+    """(whether the words between a writer and the address leave it his, the caption they quote).
+
+    "תוס' בפרק הגוזל בתרא (ב"ק קיג.)", "רש"י ד"ה הכי גרסינן (...)", "הרמב"ם בפיה"מ (...)".
+    """
+    words = [word for word in words if word not in _PA_HONORIFICS]
+    caption = ()
+    for i, word in enumerate(words):
+        if _PA_CAPTION_WORD_RE.fullmatch(word):
+            words, caption = words[:i], tuple(words[i + 1:])
+            break
+    while words and (words[0] in _PA_OWN_PLACES or words[0] in _PA_WRITING_WORDS
+                     or _PA_TALMUD_PLACE_RE.fullmatch(words[0])
+                     or len(words) > 1 and words[0][1:] in _pa_tractate_names() and words[0][0] in 'בד'):
+        words = words[1:]
+    if words and words[0] in ('פרשת', 'בפרשת'):  # "רש"י בפרשת ויצא (בראשית כח, טו)"
+        words = words[4:]
+    if len(words) == 1 and words[0] == 'ר"פ':
+        return False, caption  # "תוס' ר"פ (ב"ק מו.)": Rabbenu Peretz, or the start of an unnamed chapter
+    if words and (_PHRASE_LOCATOR_RE.match(words[0]) or _PHRASE_ORDINAL_LOCATOR_RE.match(words[0])
+                  or _PAREN_DAF_EDGE_RE.fullmatch(words[0])):
+        words = words[7:]
+    return not words and len(caption) < 9, caption
+
+
+def _pa_named_alone(items, at, size, prefix, names):
+    """Whether the name at ``items[at:at + size]`` is one writer's own, not part of a list or of another's work.
+
+    "רש"י ותוס' (ב"ק ל.)", "הגהות הב"ח על הרא"ש (...)", "מהרש"א בתוס' (...)", "תוס' הרשב"א (...)".
+    """
+    rest = items[at + size:]
+    while rest and rest[0][0] in _PA_HONORIFICS and rest[0][1] in ('', ','):
+        rest = rest[1:] if rest[0][1] == '' else [(rest[1][0], ',')] + rest[2:] if len(rest) > 1 else []
+    if not rest or rest[0][1] not in ('', ','):
+        return True
+    def other(i):  # another writer or work; "וכתבו התוס' (...)" has only a verb
+        found = _pa_name_at(rest, i)
+        if found:
+            return found[2] != names or found[3] == 'work'  # "הרמב"ם בפי' המשנה (...)" is one
+        return _pa_unknown_owner(rest, i) in ('work', 'genre')
+    named = other(0)
+    if rest[0][1] == ',':
+        return not named
+    if named or prefix.startswith('ו') and _PA_TALMUD_PLACE_RE.fullmatch(rest[0][0]):
+        return False
+    if not prefix and any(_pa_name_word(stem) in _PA_WORK_HEADS for _, stem in _pa_stems(rest[0][0])):
+        head = next(_pa_name_word(stem) for _, stem in _pa_stems(rest[0][0]) if _pa_name_word(stem) in _PA_WORK_HEADS)
+        # "פירוש התוס' (...)", "ספר פני יהושע (...)" are the writer's one work on the page.
+        if head not in _PA_POINTS_OF_VIEW and head != 'פירוש' and not (size > 1 and head in ('ספר', 'חידושי')):
+            return False
+        rest = rest[1:]
+    if prefix.startswith('ו'):
+        return True
+    for i, (word, mark) in enumerate(rest[:5]):
+        if mark or _PA_BRINGS_RE.fullmatch(word):
+            break
+        if other(i):
+            return False
+    return True
+
+
+@functools.lru_cache(maxsize=1)
+def _pa_tractate_names():
+    try:
+        return _paren_daf_pattern(_fused_daf_books())[2]['']
+    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+        return frozenset()
+
+
+@functools.lru_cache(maxsize=1)
+def _pa_scripture_words():
+    """First words of the names of Scripture's books: "בספר שמואל (...)" is no other work."""
+    return frozenset(name.split()[0] for name in _pa_commentaries()[2])
+
+
+def _pa_unknown_owner(items, at):
+    """'self', 'verb', 'genre' or 'work' for a word that hands the address to someone, or None."""
+    word = items[at][0]
+    before = items[at + 1][0] if at + 1 < len(items) and not items[at + 1][1] else ''
+    stems = {stem for _, stem in _pa_stems(word)} | {word}
+    if (stems & _PA_DISCOURSE or word.endswith('ספר') and at and items[at - 1][0] in _pa_scripture_words()
+            or stems & {"ה'", 'לעיל', 'לקמן', 'להלן', 'למעלה', 'למטה'} or word in ('הכותב', "הל'")
+            or word in ('המדרש', 'רבינו', 'מדרש') and before in ('בית', 'לבית', 'בבית', 'מבית', 'משה')):
+        # "כדאמרינן לקמן [פסחים ק"ד ע"א]": the tractate is printed, and it is the Talmud's.
+        return 'self' if _PA_OWN_NOTE_RE.fullmatch(word) else None
+    if _PA_OPEN_QUOTE_RE.fullmatch(word):
+        return None
+    if stems & _PA_WRITERS_AT_LARGE:
+        return 'work'
+    if is_self_writing(word) or _PA_OWN_NOTE_RE.fullmatch(word):
+        return 'self'
+    if _PAREN_DAF_WRITING_RE.fullmatch(word):
+        return 'verb'
+    if not _paren_daf_owned_word(word, _pa_tractate_names()):
+        return None
+    return 'genre' if any(regex.fullmatch(word) for genre, regex in _PA_GENRE_RES
+                          if genre in ('yerushalmi', 'tosefta', 'midrash', 'zohar')) else 'work'
+
+
+def _pa_read_lead(items):
+    """(owner or None, whether the clause turns to the Talmud) from the words before a bracket."""
+    if not items:
+        return None, False
+    if items[0][1] in ('.', ';', '?', '!', 'close'):
+        return None, False
+    apart = bool(items[0][1])  # "הר"ן, (נדרים כז.)": only a name touching the mark
+    back, verb, revered = 0, None, False
+    heading = 0  # "רש"י ד"ה הכי גרסינן (...)": the words of a heading are not the clause's
+    for at, (word, mark) in enumerate(items[:_PA_LEAD_WORDS]):
+        if at and mark:
+            break
+        if _PA_CAPTION_WORD_RE.fullmatch(word):
+            after = at + 1
+            while after < len(items) and items[after][0] in _PA_HONORIFICS and not items[after][1]:
+                after += 1
+            if _pa_name_at(items, at):
+                heading = at
+            elif after < len(items) and not items[after][1] and _pa_name_at(items, after):
+                heading = at + 1
+            break
+    for at, (word, mark) in enumerate(items[:_PA_LEAD_WORDS]):
+        if at and mark:
+            break
+        if at < heading:
+            back += 1
+            continue
+        if word in _PA_HONORIFICS:
+            revered = revered or word in _PA_REVERED
+            continue
+        if (at in (1, 2) and word in ("ר'", 'רבי', 'הרב', 'הגאון') and at + 1 < len(items) and not items[at + 1][1]
+                and _PA_SEE_RE.fullmatch(items[at + 1][0])):
+            return _PaOwner(0, items[0][0], 'work'), False
+        named = _pa_name_at(items, at)
+        if named:
+            size, prefix, names, kind = named
+            gap, caption = _pa_gap([word for word, _ in reversed(items[:at])])
+            clear = (gap and not apart and _pa_named_alone(items, at, size, prefix, names)
+                     and not (back and _pa_name_word(word).lstrip('ושדבהלמכ') == 'ר"ח'))  # "של ר"ח בראש השנה (...)"
+            return _PaOwner(back, word, kind, names, clear, caption), False
+        place = _PA_TALMUD_PLACE_RE.fullmatch(word)
+        if place:
+            after = at + 1
+            while after < len(items) and items[after][0] in _PA_HONORIFICS and not items[after][1]:
+                after += 1
+            # "רש"י בגמ' (...)" is Rashi on that Gemara; "הביאו מהגמ' (...)", "דבגמ' (...)" the Gemara.
+            if not (place['prefix'] in ('', 'ב') and after < len(items) and not items[after][1]
+                    and _pa_name_at(items, after)):
+                return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), True
+        elif _PA_TALMUD_SPEECH_RE.fullmatch(word):
+            return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), True
+        else:
+            kind = _pa_unknown_owner(items, at) or ('work' if revered else None)
+            if kind == 'work' and word in _PA_OWN_PLACES:
+                after = at + 1
+                while after < len(items) and items[after][0] in _PA_HONORIFICS and not items[after][1]:
+                    after += 1
+                if after < len(items) and not items[after][1] and _pa_name_at(items, after):
+                    kind = None  # "הר"ן ז"ל בחי' (חולין קל"ב ע"ב)"
+            if kind == 'verb':
+                verb = verb or (back, word)
+            elif kind:
+                return _PaOwner(back, word, kind), False
+        if apart:
+            break
+        revered = False
+        back += 1
+    return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), False
+
+
+def _pa_list_owner(text, items):
+    """The owner of the address a list goes on from: "כתב הרמב"ן בפ"ק דמציעא [י"ד ע"א] ובפרק הספינה [...]"."""
+    end = next((at for at, (_, mark) in enumerate(items) if at and mark), None)
+    if end is None or items[end][1] != 'close' or not (
+            items[end - 1][0].startswith('וב') or items[end - 1][0].startswith('וד')):
+        return None
+    lead = items[end - 1][0]
+    if not (_PHRASE_LOCATOR_RE.match(lead) or _PHRASE_ORDINAL_LOCATOR_RE.match(lead) or _PAREN_DAF_EDGE_RE.fullmatch(lead)
+            or lead[2:] in _pa_tractate_names()):
+        return None
+    at = text.rfind(lead)
+    cut = max(text.rfind('(', 0, at), text.rfind('[', 0, at))
+    owner, _ = _pa_read_lead(_pa_lead_items(text[:max(cut, 0)]))
+    return owner and owner._replace(kind='list', clear=False)
+
+
+def _pa_tail_items(bracket):
+    """[(word, mark before it)] of the first words after the bracket."""
+    text = _PA_FOOTNOTE_RE.sub('', bracket.content[bracket.raw_close + 1:bracket.raw_close + 200])
+    items, mark = [], ''
+    for match in _PA_TOKEN_RE.finditer(_pa_view(text)[0]):
+        if match['word']:
+            items.append((match[0], mark))
+            mark = ''
+            if len(items) == 6:
+                break
+        else:
+            mark = mark or match[0]
+    return items
+
+
+def _pa_owner_after(bracket, turned):
+    """The owner named right after a bracket: "(שבת לא ע"א) בתוס' ד"ה X", "(ב"ק ל.) הקשו התוס'"."""
+    items = _pa_tail_items(bracket)
+    if not items or items[0][1] not in ('', ','):
+        return None
+    first = items[0][0]
+    if _PA_CAPTION_WORD_RE.fullmatch(first):
+        names = ('תוספות',) if 'תד' in first or 'תוד' in first else ('רש"י',) if 'רד' in first else ()
+        if not names:
+            # "מדברי רשב"ם ... שכתב בגמרא [פסחים קו:] ד"ה נטל ידיו": the writers the clause names.
+            lead = _pa_lead_items(bracket.lead_text)
+            for at, (_, mark) in enumerate(lead):
+                if mark in ('.', ';', '?', '!'):
+                    break
+                found = _pa_name_at(lead, at)
+                if found:
+                    names += tuple(name for name in found[2] if name not in names)
+        names = names or ('רש"י', 'תוספות', 'רשב"ם')
+        return _PaOwner(0, first, 'caption', names, True)
+    def named(at):
+        run = []
+        for word, mark in items[at:at + 4]:
+            if run and mark:
+                break
+            run.append((word, ''))
+        for size in range(len(run), 0, -1):
+            found = _pa_name_at(run[:size][::-1], 0)
+            if found and found[0] == size:
+                return found
+        return None
+    found = named(0)
+    if found and found[1] in ('ב', 'בה'):
+        after = items[found[0]][0] if len(items) > found[0] else ''
+        return _PaOwner(0, first, found[3], found[2], not after.startswith('ו'))
+    if turned or items[0][1]:
+        return None
+    if found and not found[1].startswith('ו') and _PAREN_DAF_WRITING_RE.fullmatch(first):
+        return _PaOwner(1, first, found[3], found[2])  # "(...) פרש"י ..."
+    if _PAREN_DAF_AFTER_WRITING_RE.fullmatch(first) and not first.startswith('ו'):
+        found = named(1)
+        if found:
+            return _PaOwner(1, items[1][0], found[3], found[2])
+    return None
+
+
+def _pa_owner(bracket):
+    """The writer or other work that owns the bracket's address, or None.
+
+    A tuple that starts (words between it and the bracket, the word); honorifics ("ז"ל",
+    "שם", "עה"ת") are not counted, so 0 is a name right before the bracket. Then ``kind``
+    ('writer', 'work', 'genre' for a Yerushalmi, Tosefta or midrash word, 'verb', 'self',
+    'caption', 'list'), ``names`` in Sefaria's spelling, ``clear`` when the words around
+    prove the address his, and the caption quoted before the bracket.
+    """
+    if bracket.owner is None:
+        text = bracket.lead_text
+        items = _pa_lead_items(text)
+        owner, turned = _pa_read_lead(items)
+        for _ in range(4):
+            # "תוס' (גיטין מא.) ו(חגיגה ב:)": the list's owner.
+            bare = items[1:] if items and items[0] == ('ו', '') else items
+            if owner is not None or not bare or bare[0][1] != 'close':
+                break
+            cut = max(text.rfind('('), text.rfind('['))
+            text = text[:max(cut, 0)]
+            items = _pa_lead_items(text)
+            owner, turned = _pa_read_lead(items)
+            if owner is not None:
+                owner = owner._replace(kind='list', clear=False)
+        if owner is None and not turned:
+            owner = _pa_list_owner(text, items)
+        bracket.owner = (owner or _pa_owner_after(bracket, turned),)
+    return bracket.owner[0]
+
+
+def _pa_commentary_ref(title, base, bracket):
+    """``title``'s own text on exactly the address ``base``, or None."""
+    book = base.index.title
+    address = base.normal()[len(book):].strip()
+    for name in (f'{title} {address}', f'{title}, {book} {address}'):
+        ref = bracket.ref(name)
+        if (ref is not None and ref.index.title == title and list(ref.sections) == list(base.sections)
+                and list(ref.toSections) == list(base.toSections)
+                and list(ref.index_node.addressTypes[:len(base.sections)])
+                == list(base.index_node.addressTypes[:len(base.sections)])):
+            return ref
+    return None
+
+
+_PA_CAPTION_AFTER_RE = re.compile(r'\s*,?\s*[(\[]?\s*(?:ב?(?:סוף|ריש)\s+)?ו?[בס]{0,2}(?:תו?|ר)?ד"ה\s+')
+
+
+def _pa_caption(bracket, owner):
+    """(words, whether they are the whole caption) quoted with the address, or ((), False)."""
+    if owner.caption:
+        return list(owner.caption), False
+    text = _pa_view(bracket.content[bracket.raw_close + 1:bracket.raw_close + 240])[0]
+    match = _PA_CAPTION_AFTER_RE.match(text)
+    if match is None:
+        return (), False
+    words, _, closed = _dh_cited_words(text, match.end())
+    return words, closed
 
 
 def _pa_owned_ref(bracket, owner, base):
     """The owner's own text on the address ``base`` ("רש"י (שבת לא ע"א)" -> Rashi on Shabbat
     31a), or None when it is not proven or not in the library: then nothing is linked."""
-    return None
+    if not getattr(owner, 'clear', False) or not owner.names or base is None:
+        return None
+    book = base.index.title
+    talmud = bool(_bavli_tractate_itself(base.index))
+    table = _pa_commentaries()[0].get(book, {})
+    titles = {title for name in owner.names for title in table.get(name, ())
+              if talmud or owner.word is None or not any(
+                  _pa_name_word(stem) in _PA_TALMUD_NAMES for _, stem in _pa_stems(owner.word))}
+    found = {title: ref for title in titles for ref in (_pa_commentary_ref(title, base, bracket),) if ref is not None}
+    words, closed = _pa_caption(bracket, owner)
+    amud = re.fullmatch(r'(\d+)([ab])', base.normal()[len(book):].strip()) if talmud else None
+    if words and amud:
+        matched = {title: _dh_segment_matches(title, int(amud[1]), ('א' if amud[2] == 'a' else 'ב',), words, closed,
+                                              bracket.ref_factory) for title in found}
+        opened = [title for title in matched if matched[title][2]]
+        if len(opened) == 1:
+            segment = matched[opened[0]][0]
+            if segment is not None and target_has_text(segment):
+                return segment
+        elif not opened and (owner.caption or not re.search(r'[,;]', bracket.text[bracket.open:bracket.close])):
+            return None  # that heading is not on the printed page
+        found = {title: found[title] for title in opened or found}
+    if owner.kind == 'caption' or len(found) != 1:
+        return None  # a heading alone does not say whose it is
+    return next(iter(found.values()))
 
 
 # == end PA ownership ==
