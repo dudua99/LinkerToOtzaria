@@ -3520,7 +3520,12 @@ def process_batch(
                 target_ref=ref.normal(), source_hash=src_hash))
         # "אמרו חז"ל (שבת לא ע"א)", "בפסוק (בראשית א, ב)": a bracket that holds nothing
         # but complete addresses, which no record of the line touches. A citation the
-        # model resolved and a rule above rejected whole stays rejected.
+        # model resolved and a rule above rejected whole stays rejected, unless the model
+        # only guessed a place that does not exist: "(אבות ד כח)", "(רפ"ד דחלה)" as 3:284.
+        rejected = [rr.raw_entity.span.range for rr in doc.resolved_refs
+                    if id(rr) not in emitted and not getattr(rr, "resolution_failed", False)
+                    and not getattr(rr, "is_ambiguous", False)
+                    and (getattr(rr, "ref", None) is None or target_has_text(rr.ref))]
         # The second pass reads an address whose tractate stands before its bracket.
         for cites in (printed_address_citations, mishnah_named_citations):
             for start, end, ref in cites(
@@ -3528,10 +3533,7 @@ def process_batch(
                               (bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end))
                               for record in records[line_first_record:]],
                     context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
-                    source_ref=relative_source, rejected=[
-                        rr.raw_entity.span.range for rr in doc.resolved_refs
-                        if id(rr) not in emitted and not getattr(rr, "resolution_failed", False)
-                        and not getattr(rr, "is_ambiguous", False)]):
+                    source_ref=relative_source, rejected=rejected):
                 if (heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
                                              context_ref_factory, _bracket_lead(content, start))
                         or cites_own_location(ref, relative_source)):

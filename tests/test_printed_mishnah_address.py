@@ -6,7 +6,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_recovery_evidence import lb, NS
+from test_recovery_evidence import NS, citation, lb
 
 TEXTS = {
     "Pirkei Avot 4:17": "הוא היה אומר יפה שעה אחת בתשובה ומעשים טובים בעולם הזה מכל חיי העולם הבא",
@@ -274,6 +274,22 @@ class PrintedMishnahAddressTest(unittest.TestCase):
                 context_ref_factory=Ref, **kwargs)[0]]
         self.assertEqual(links(), [('ערלה פ"ב מי"א', "Mishnah Orlah 2:11"),
                                    ('ובמסכת בכורים (פ"א מ"ד)', "Mishnah Bikkurim 1:4")])
+
+    def test_a_place_that_does_not_exist_rejects_nothing(self):
+        text = "והקנאה (אבות ד, כב) יפה שעה אחת בתשובה ומעשים טובים"
+        guess = Ref("Pirkei Avot 4:22")
+        guessed = citation(text, "אבות ד, כב", [("NAMED", "אבות"), ("NUMBERED", "ד"), ("NUMBERED", "כב")],
+                           [guess])
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=[guessed])])
+
+        def links(has_text):
+            with mock.patch.object(lb, "target_has_text", side_effect=lambda ref: has_text or ref is not guess), mock.patch.object(
+                    lb, "base_code_has_commentary_address", return_value=True):  # any rule that refuses it
+                return [r.target_ref for r in lb.process_batch(
+                    linker, lb.BookKey("DictaToOtzaria", "x"), [(5, text, None)], lambda *_: None,
+                    context_ref_factory=Ref)[0]]
+        self.assertEqual(links(False), ["Pirkei Avot 4:17"])
+        self.assertEqual(links(True), [])
 
 
 if __name__ == "__main__":
