@@ -16049,8 +16049,9 @@ class _PrintedBracket:
         if self._words is None:
             words, self._boundary = _paren_daf_clause(self.content, self.raw_open)
             # A footnote's number or brace is printed onto the word after it ("הטומאה12ובתוספתא",
-            # "(736)המאירי", "{ותוס'").
-            self._words = [word for word in (re.sub(r'^.*[\d{}*][)\]]*', '', w) for w in words) if word]
+            # "(736)המאירי", "{ותוס'", "1213[ותוס'"); "בריטב''א" prints two geresh marks.
+            self._words = [word for word in (re.sub(r"^.*[\d{}*][()\[\]]*", '', w).replace("''", '"') for w in words)
+                           if word]
         return self._words
 
     @property
@@ -16161,7 +16162,8 @@ _PA_BAVLI_BOOK_RE = re.compile(
     r"פרי (?:מגדים|חדש)|פני (?:יהושע|משה)|מנחת חי?נוך|צפנת פענח|אבני (?:נזר|מי?לואים)|קצות החו?שן|חזון איש|"
     r"דברי (?:יחזקאל|מלכיאל)|אמרי משה|זכר יצחק|שב שמעתתא|עמודי (?:אש|אור)|טורי אבן|גליון הש\"ס|שיטה מקובצת|"
     r"נחל יצחק|ים של שלמה|שלמי נדרים|פתחי נדה|דבר שאול|מכתם|מאירי|ראשונים|אחרונים|מפרשים|(?:רב|רבינו) אלפס|"
-    r"(?:רבינו|רבנו|ר'|רב) (?:יונה|חננאל|גרשום|תם|ירוחם|ניסים|ניסים גאון|האי|האי גאון)|(?:אבן|ר\"י) מי?גא?ש|הלכותיו)$")
+    r"(?:רבינו|רבנו|ר'|רב) (?:יונה|חננאל|גרשום|תם|ירוחם|ניסים|ניסים גאון|האי|האי גאון)|(?:אבן|ר\"י) מי?גא?ש|הלכותיו|"
+    r"ה\"ה|הה\"מ|עתוס'|קונ'|קונטרס)$")
 # "ועי' X (שבת ז. ח.)": whatever X is, the reader is sent to it, not to the Gemara.
 _PA_BAVLI_LOOK_RE = re.compile(r"ו?(?:עיין|עי'|ע'|עיי'|ראה|ע\"ע|יעוי'|יעויין|כ\"כ|מש\"כ|כמש\"כ|הביא|הביאו|ציין|תמה)")
 _PA_BAVLI_TALMUDIC_RE = re.compile(
