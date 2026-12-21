@@ -16772,7 +16772,7 @@ def _pa_tanakh_quoted(bracket, ref):
 # Headings that place a line in its own book, and name no other work.
 _PA_TANAKH_PLACE_HEADING_RE = re.compile(
     r"(?:פסוק|פסוקים|פרק|סימן|סי'|משנה|הלכה|פסקה|חלק|שער|דף|פרשה|פרשת|אות|פירוש|מאמר|דרוש|מצוה|שאלה|תשובה"
-    r"|תורה|נביאים|כתובים|הקדמה|פתיחה|הערות|מתני')(?![א-ת\"']).*")
+    r"|נביאים|כתובים|הקדמה|פתיחה|הערות|מתני')(?![א-ת\"']).*|תורה(?: -.*)?")
 
 
 def _pa_tanakh_under_heading(label, ref, content, start, end, ref_factory):

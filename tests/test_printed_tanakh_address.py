@@ -261,7 +261,7 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         closing = 'לשון אסיפה. (ישעיה יז, ה)'
         self.assertIsNone(linked('רד"ק', closing, False))
         self.assertEqual(linked('רד"ק', closing, 'segment'), 'segment')
-        for label in ('מדרש רבה', 'זהר', 'עקדה'):  # the place is the work's own
+        for label in ('מדרש רבה', 'זהר', 'עקדה', 'תורה תמימה'):  # the place is the work's own
             self.assertIsNone(linked(label, closing))
             self.assertIsNone(linked(label, 'לשון אסיפה... <small>(ישעיה יז, ה)</small>.'))
             self.assertIs(linked(label, 'והיה כאסף קציר (ישעיה יז, ה).'), ref)
