@@ -1,0 +1,263 @@
+"""Brackets that hold an address in the Mishnah, the Yerushalmi or the Tosefta."""
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_recovery_evidence import lb, NS
+
+TEXTS = {
+    "Pirkei Avot 4:17": "הוא היה אומר יפה שעה אחת בתשובה ומעשים טובים בעולם הזה מכל חיי העולם הבא",
+    "Pirkei Avot 4:22": "הוא היה אומר הילודים למות והמתים להחיות והחיים לדון לידע להודיע ולהודע",
+    "Mishnah Sanhedrin 4:1": "דיני ממונות מחזירין בין לזכות בין לחובה דיני נפשות מחזירין לזכות ואין מחזירין לחובה",
+    "Mishnah Kelim 1:9": "בין האולם ולמזבח מקודש ממנה שאין בעלי מומין ופרועי ראש נכנסים לשם",
+    "Zevachim 85b": "הנרבע והמוקצה והנעבד והאתנן והמחיר והטריפה מטמאין בגדים אבית הבליעה",
+    "Mishnah Zevachim 5:2": "פרים הנשרפים ושעירים הנשרפים שחיטתן בצפון וקבול דמן בכלי שרת בצפון",
+    "Jerusalem Talmud Sotah 8:3": "כיצד היו הלוחות כתובין חמשה על לוח זה וחמשה על לוח זה",
+    "Tosefta Sotah 7:2": "כיצד שבועת הדיינין הנשבע בבית דין אומרים לו הוי יודע שכל העולם נזדעזע",
+}
+LAST = {"Mishnah": 14, "Pirkei": 26, "Jerusalem": 12, "Tosefta": 14}
+
+
+class Ref:
+    """A whole or one-unit address of a work in chapters, or a daf ("Zevachim 85", "85b")."""
+
+    def __init__(self, name):
+        title, address = name.rsplit(" ", 1)
+        self.name = name
+        self.index = NS(title=title, categories=[], dependence=None, base_text_titles=[])
+        work = title.split()[0]
+        if work in LAST:
+            first, _, last = address.partition("-")
+            self.sections = [int(n) for n in first.split(":")]
+            self.toSections = self.sections[:-1] + [int(last)] if last else self.sections
+            if self.sections[0] > 30 or self.sections[1:] and self.toSections[1] > LAST[work]:
+                raise ValueError(name)
+        else:
+            daf = int(address.rstrip("ab"))
+            if not 2 <= daf <= 120:
+                raise ValueError(name)
+            low = 2 * daf - 1
+            self.sections = [low + (address[-1] == "b")]
+            self.toSections = self.sections if address[-1] in "ab" else [low + 1]
+
+    def normal(self):
+        return self.name
+
+    def is_empty(self):
+        return False
+
+    def contains(self, other):
+        return other.name == self.name or other.name.startswith(self.name + ":")
+
+    def all_segment_refs(self):
+        return [self]
+
+    def starting_ref(self):
+        return self
+
+    ending_ref = starting_ref
+
+    def is_range(self):
+        return self.sections != self.toSections
+
+
+def target(ref):
+    """The unit's words; of a chapter, those of all its units."""
+    held = [(name, lb.hebrew_quote_words(text)) for name, text in TEXTS.items()
+            if name == ref.name or name.startswith(ref.name + ":")]
+    return lb._QuoteTarget(held) if held else None
+
+
+class PrintedMishnahAddressTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(lb, "_PA_FAMILIES", (lb._pa_mishnah,)).start()
+        mock.patch.object(lb, "_qe_target", side_effect=target).start()
+        mock.patch.object(lb, "_tanakh_quote_occurrences", side_effect=lambda quote: ()).start()
+        mock.patch.object(lb, "clause_names_a_work", return_value=False).start()
+
+    def cites(self, text, title=""):
+        return [(text[s:e], ref.normal()) for s, e, ref in lb.printed_address_citations(
+            text, (), Ref, source_title=title)]
+
+    def named(self, text, taken=(), rejected=()):
+        return [(text[s:e], ref.normal()) for s, e, ref in lb.mishnah_named_citations(
+            text, taken, Ref, rejected=rejected)]
+
+    def check(self, cases, cites=None):
+        for text, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual((cites or self.cites)(text), expected)
+
+    def test_chapter_and_mishnah(self):
+        self.check((
+            ('שעורים (ערלה פ"ב מי"א)', [('ערלה פ"ב מי"א', "Mishnah Orlah 2:11")]),
+            ("שעורים [ערלה פ״ב מי״א]", [("ערלה פ״ב מי״א", "Mishnah Orlah 2:11")]),
+            ("שעורים (<b>ערלה</b>  פ''ב מי''א.)", [("ערלה</b>  פ''ב מי''א", "Mishnah Orlah 2:11")]),
+            ('(משנה ברכות פ"ט מ"ה)', [('משנה ברכות פ"ט מ"ה', "Mishnah Berakhot 9:5")]),
+            ('(ב"ק פ"א מ"א)', [('ב"ק פ"א מ"א', "Mishnah Bava Kamma 1:1")]),
+            ('(תענית פרק א משנה ב)', [('תענית פרק א משנה ב', "Mishnah Ta'anit 1:2")]),
+            ('(פ"ב דבכורות מ"ג)', [('פ"ב דבכורות מ"ג', "Mishnah Bekhorot 2:3")]),
+            ("(אבות א, ג)", [("אבות א, ג", "Pirkei Avot 1:3")]),
+            ("(פאה ד, ב)", [("פאה ד, ב", "Mishnah Peah 4:2")]),
+        ))
+
+    def test_lists_and_ranges_continue_the_tractate(self):
+        self.check((
+            ('(כלים פ"א מ"ח ומ"ט, פ"ב מ"א)', [('כלים פ"א מ"ח', "Mishnah Kelim 1:8"), ('ומ"ט', "Mishnah Kelim 1:9"),
+                                             ('פ"ב מ"א', "Mishnah Kelim 2:1")]),
+            ('(אהלות פ"ב, פ"ד)', [('אהלות פ"ב', "Mishnah Oholot 2"), ('פ"ד', "Mishnah Oholot 4")]),
+            ('(אהלות פ"ו, פ"א)', []),
+            ('(אהלות פ"ז מ"ב ורפ"ח)', [('אהלות פ"ז מ"ב', "Mishnah Oholot 7:2"), ('ורפ"ח', "Mishnah Oholot 8")]),
+            ("(אבות א ב וג)", [("אבות א ב", "Pirkei Avot 1:2"), ("וג", "Pirkei Avot 1:3")]),
+            ('(אהלות פי"ח מ"ב-מ"ד)', [('אהלות פי"ח מ"ב-מ"ד', "Mishnah Oholot 18:2-4")]),
+            ('(ירושלמי ברכות פ"א ה"ב, ושבת פ"ב ה"ג)', [
+                ('ירושלמי ברכות פ"א ה"ב', "Jerusalem Talmud Berakhot 1:2"),
+                ('ושבת פ"ב ה"ג', "Jerusalem Talmud Shabbat 2:3")]),
+        ))
+
+    def test_a_mishnah_after_a_daf_of_its_tractate(self):
+        def daf(bracket, pos, prev):
+            match = lb.re.compile(r'שבת סה ע"א').match(bracket.text, pos, bracket.close)
+            if match:
+                yield match.end(), ("bavli", "Shabbat", 65, "א"), lambda: Ref("Shabbat 65a")
+        with mock.patch.object(lb, "_PA_FAMILIES", (daf, lb._pa_mishnah)):
+            self.check((
+                ('(שבת סה ע"א, פ"ו מ"ו)', [('שבת סה ע"א', "Shabbat 65a"), ('פ"ו מ"ו', "Mishnah Shabbat 6:6")]),
+                ('(שבת סה ע"א, פ"ו)', []),
+                ("(שבת סה ע\"א, ו ב)", []),
+            ))
+
+    def test_an_unknown_word_blocks_the_bracket(self):
+        for text in ('(ערלה פ"ב מי"א בדה"ס)', '(ערלה דבר פ"ב מי"א)', '(ד"ה ערלה פ"ב מי"א)', '(ערלה פ"ב סימן ג)',
+                     '(ערלה פ"ב סי\' ג)', '(ערלה)', '(כלים)', '(כלים ד\')', '(ידים)', '(מכות מ"א)', '(ערלה פ"ב מ"צט)'):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text), [])
+
+    def test_common_words_are_no_tractates_without_a_whole_address(self):
+        for text in ("(כלים אלו)", "(ידים, רגלים)", "(מדות טובות)", "(קנים ושרביטים)", "(חלה בתורה)", "(ערלה ג שנים)",
+                     "כלים (א, ב) ועוד", "ידים (ב) ועוד", "מדות (י\"ג) ועוד"):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text) + self.named(text), [])
+
+    def test_a_halakhah_is_never_the_mishnah(self):
+        self.check((
+            ('(סוטה פ"ח ה"ג)', []),
+            ('הרמב"ם (שבת פ"ב ה"ג)', []),
+            ('(סוטה פ"ח ה"ג) כיצד היו הלוחות כתובין חמשה על לוח זה', [('סוטה פ"ח ה"ג', "Jerusalem Talmud Sotah 8:3")]),
+            ('(סוטה פ"ז ה"ב) כיצד שבועת הדיינין הנשבע בבית דין', [('סוטה פ"ז ה"ב', "Tosefta Sotah 7:2")]),
+            ('ובירושלמי [פאה פ"א ה"א]', [('פאה פ"א ה"א', "Jerusalem Talmud Peah 1:1")]),
+            ('בירושלמי [מעשרות פ"ג הט"ו]', [('מעשרות פ"ג הט"ו', "Jerusalem Talmud Maasrot 3")]),  # it has fewer
+            ('ובירושלמי [פאה פ"א הל"ד]', [('פאה פ"א הל"ד', "Jerusalem Talmud Peah 1:4")]),
+        ))
+
+    def test_a_tosefta_halakhah_needs_its_quotation_and_its_chapter_does_not(self):
+        self.check((
+            ('(תוספתא סוטה פ"ז ה"ב)', [('תוספתא סוטה פ"ז ה"ב', "Tosefta Sotah 7")]),
+            ('(תוספתא סוטה פ"ז ה"ב) כיצד שבועת הדיינין הנשבע בבית דין',
+             [('תוספתא סוטה פ"ז ה"ב', "Tosefta Sotah 7:2")]),
+            ('תניא בתוספתא (ב"מ פ"א)', [('ב"מ פ"א', "Tosefta Bava Metzia 1")]),
+            ('בתוספתא דכלים פרק כיפת (ב"ב פ"ב)', [('ב"ב פ"ב', "Tosefta Kelim Batra 2")]),
+        ))
+        # "תניא בתוספתא [ב"ב פ"ג]" in a commentary on Kelim is its own Batra.
+        self.assertEqual(self.cites('תניא בתוספתא [ב"ב פ"ג]', title='ר"ש משאנץ על משנה כלים'), [])
+
+    def test_a_daf_is_not_a_chapter(self):
+        quote = " הנרבע והמוקצה והנעבד והאתנן והמחיר מטמאין בגדים"
+        self.check((
+            ("(ברכות ה, א)", []),
+            ("(זבחים פ\"ה ב')" + quote, []),  # daf 85b
+            ("(זבחים פ\"ה ב')", []),
+            ('(זבחים פ"ה מ"ב)', [('זבחים פ"ה מ"ב', "Mishnah Zevachim 5:2")]),
+            ('(ב"ק ד\' מ"א)', []),  # daf 41
+            ("משנה (עירובין פ' ב)", []),  # daf 80b
+            ('משנה (עירובין פ"ט:)', []),  # daf 89b
+            ('(ע"ז פ"ה ע"ב)', []),
+            ('[במשנה יומא פ"ה:]', []),
+            ('כדתנן (גיטין פ"ז) גט שכתבו עברית', []),  # daf 87b
+            ('כדתנן בגיטין (פ"ז) גט שכתבו עברית', []),
+            ('כדתנן (פ"ז דגיטין) גט', [('פ"ז דגיטין', "Mishnah Gittin 7")]),
+            ('כדתנן (גיטין פרק ז) גט', [('גיטין פרק ז', "Mishnah Gittin 7")]),
+            ('כדתנן (סנהדרין פ"ד) דיני נפשות מחזירין לזכות ואין מחזירין לחובה', [('סנהדרין פ"ד', "Mishnah Sanhedrin 4")]),
+            ("(סנהדרין ד א) מחזירין לזכות ואין מחזירין לחובה", [("סנהדרין ד א", "Mishnah Sanhedrin 4:1")]),
+            ("ירושלמי (יומא ה, א)", []),  # the Venice edition's daf 5a
+        ))
+
+    def test_the_quotation_corrects_the_printed_unit(self):
+        self.check((
+            ("(אבות ד, כב) יפה שעה אחת בתשובה ומעשים טובים", [("אבות ד, כב", "Pirkei Avot 4:17")]),
+            ("(אבות ד, כב) הילודים למות והמתים להחיות", [("אבות ד, כב", "Pirkei Avot 4:22")]),
+            ("(אבות ד, כב) ודבר אחר לגמרי", [("אבות ד, כב", "Pirkei Avot 4")]),
+            ('[כלים פ"א מ"ח] בין האולם ולמזבח מקודש ממנה, שאין בעלי מומין', [('כלים פ"א מ"ח', "Mishnah Kelim 1:9")]),
+        ))
+
+    def test_a_writer_or_a_book_on_the_work_owns_the_address(self):
+        for text in ('הרמב"ם (כלים פ"א מ"ב)', 'תוי"ט (כלים פ"א מ"ב)', 'עי\' רע"ב (שבת פ"ו מ"ט)',
+                     'משנה אחרונה (אהלות פ"ז מ"ג)', 'תפארת ישראל (אהלות פ"ז מ"ג)', 'בפירוש המשנה (אבות פ"א מ"א)',
+                     "אור שמח (מעשר שני ג, י)", 'במל"מ ה\' ביכורים (פ"ב מ"ט)', "עיין ה' ביכורים (פ\"ב מ\"ט)", "הלכות תרומות (פ\"ז ה\"א)",
+                     'ובש"ק לירושלמי יבמות (פ"ה ה"ד) ראיתי',
+                     'וראה עזרת כהנים (מידות ג ו, ה א)', 'וע"ע במעדני ארץ (כלאים ב, א)', 'עי\' משנת רב יוסף (כלים פ"ה מ"ו)',
+                     'וראה עוד רש"ש במשניות כלים (פי"ב מ"ג)', "עי' חסדי דוד (תוספתא תענית ב. ח.)",
+                     'ועיין תיו"ט (משנה, פרה ט, ה)', 'בגליון הש"ס לירושלמי ברכות (פ"ה ה"ב)'):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text) + self.named(text), [])
+
+    def test_the_sages_own_nothing(self):
+        for lead in ('אמרו חז"ל', 'אמרו ז"ל', 'ארז"ל', "ביאור משנה", "לעבודת ה'"):
+            with self.subTest(lead=lead):
+                self.assertEqual(self.cites(lead + ' (אבות פ"א מ"א)'), [('אבות פ"א מ"א', "Pirkei Avot 1:1")])
+
+    def test_a_reader_is_sent_to_the_mishnah_itself(self):
+        for lead in ('ועיין', "עי' עוד", "ועי' מס'", 'ועיין במשניות', "ועיין משנה"):
+            with self.subTest(lead=lead):
+                self.assertEqual(self.cites(lead + ' (כלים פ"ה מ"ו)'), [('כלים פ"ה מ"ו', "Mishnah Kelim 5:6")])
+
+    def test_a_chapter_alone(self):
+        self.check((
+            ('(פאה פ"א)', []),
+            ('(שבת פ"א)', []),
+            ('(אהלות פ"א)', [('אהלות פ"א', "Mishnah Oholot 1")]),
+            ('דתנן (פאה פ"א)', [('פאה פ"א', "Mishnah Peah 1")]),
+            ('בירושלמי (פאה פ"א)', [('פאה פ"א', "Jerusalem Talmud Peah 1")]),
+            ('בתוספתא (פאה פ"א)', [('פאה פ"א', "Tosefta Peah 1")]),
+        ))
+
+    def test_the_tractate_before_the_bracket(self):
+        self.check((
+            ('כדתנן במסכת בכורים (פ"א מ"ד) אלו', [('במסכת בכורים (פ"א מ"ד)', "Mishnah Bikkurim 1:4")]),
+            ('כדתנן בבכורים [פ״א מ״ד.] אלו', [('בבכורים [פ״א מ״ד.]', "Mishnah Bikkurim 1:4")]),
+            ('בירושלמי דביצה (פ"ב הל\' ד\') אמר', [('דביצה (פ"ב הל\' ד\')', "Jerusalem Talmud Beitzah 2:4")]),
+            ('בתוספתא דב"ק (פ"ט ה"ה), החובל', [('דב"ק (פ"ט ה"ה)', "Tosefta Bava Kamma 9")]),
+            ('ומשמע בסוטה (פ"ח ה"ג) דבר', []),
+            ('כדתנן בבכורים (א, ד) אלו', []),
+            ('כדתנן בבכורים (פ"א מ"ד ד"ה אלו)', []),
+            ('הר"ש כלים (פ"ט מ"ה)', []),
+        ), self.named)
+        text = 'כדתנן בבכורים (פ"א מ"ד)'
+        self.assertEqual(self.named(text, taken=[(6, 13)]), [])
+        self.assertEqual(self.named(text, rejected=[(0, len(text))]), [])
+
+    def test_odd_input_never_raises(self):
+        for text in ("(" * 3000, "כלים (" * 800, '(כלים פ"', "(כלים פ', מ')", "כלים (פ')", '(כלים פ"א מ"א-)',
+                     "\U0001F600(כלים פ\"א מ\"ב)", "(" + 'כלים פ"א מ"ב, ' * 300 + ")", "בכלים" * 2000 + '(פ"א מ"ב)'):
+            self.cites(text)
+            self.named(text)
+
+    def test_through_process_batch(self):
+        text = '\U0001F600 כדתנן (ערלה פ"ב מי"א) ובמסכת בכורים (פ"א מ"ד) אלו'
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=[])])
+
+        def links(**kwargs):
+            units = text.encode("utf-16-le")
+            return [(units[2 * r.start:2 * r.end].decode("utf-16-le"), r.target_ref) for r in lb.process_batch(
+                linker, lb.BookKey("DictaToOtzaria", "x"), [(5, text, None)], lambda *_: None,
+                context_ref_factory=Ref, **kwargs)[0]]
+        self.assertEqual(links(), [('ערלה פ"ב מי"א', "Mishnah Orlah 2:11"),
+                                   ('ובמסכת בכורים (פ"א מ"ד)', "Mishnah Bikkurim 1:4")])
+
+
+if __name__ == "__main__":
+    unittest.main()
