@@ -3525,17 +3525,25 @@ def process_batch(
                     if id(rr) not in emitted and not getattr(rr, "resolution_failed", False)
                     and not getattr(rr, "is_ambiguous", False)
                     and (getattr(rr, "ref", None) is None or target_has_text(rr.ref))]
-        # The second pass reads an address whose tractate stands before its bracket.
-        tagged = {'tagged': [rr.raw_entity.span.range for rr in doc.resolved_refs]}
-        for cites, more in ((printed_address_citations, tagged), (mishnah_named_citations, {})):
+        resolved_spans = [rr.raw_entity.span.range for rr in doc.resolved_refs
+                          if not getattr(rr, "resolution_failed", False)]
+        # The later passes read an address whose book stands before its bracket: "בירושלמי
+        # דביצה (פ"ב ה"ד)", "בישעיה (א, ב)".
+        for cites, blocked, more in (
+                (printed_address_citations, (), {
+                    'rejected': rejected, 'tagged': [rr.raw_entity.span.range for rr in doc.resolved_refs]}),
+                (mishnah_named_citations, (), {'rejected': rejected}),
+                (tanakh_name_before_citations, resolved_spans, {})):
             for start, end, ref in cites(
                     content, [(record.start, record.end) if u16_at is None else
                               (bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end))
-                              for record in records[line_first_record:]],
+                              for record in records[line_first_record:]] + list(blocked),
                     context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
-                    source_ref=relative_source, rejected=rejected, **more):
-                if (heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
-                                             context_ref_factory, _bracket_lead(content, start))
+                    source_ref=relative_source, **more):
+                label = heading_labels.get(line_index) if heading_labels else None
+                ref = _pa_tanakh_under_heading(label, ref, content, start, end, context_ref_factory)
+                if ref is None or (
+                        heading_work_contradicts(label, ref, context_ref_factory, _bracket_lead(content, start))
                         or cites_own_location(ref, relative_source)):
                     continue
                 if has_non_bmp:
@@ -16434,11 +16442,15 @@ _PA_ITEM_LEAD_RE = re.compile(
     r"ע\"פ|עפ\"י|על פי|ע\"ד|לפי|ועוד|וגם|גם|וכן|וכ\"ה|כ\"ה|ו?ע\"ע|ו?ב?ה?(?:גמרא|גמ'|בבלי|ש\"ס))[ :,]+)")
 # After an amud's own mark a space is enough: "(יומא ה. סוטה ז:)".
 _PA_JOIN_RE = re.compile(r"[ ]*(?:[;,.][ ]*|[ ](?=ו)|(?<=[.:])[ ]+)")
-# Families whose next address may follow a space alone, when it names another book:
-# "(נדרים לג ב"ק נח כתובות קח)". The second item of their keys is the book.
+# Families whose addresses may be listed with bare spaces: "(יחזקאל יח כז כח)"; and those
+# whose next address may follow a bare space only when it names another book: "(נדרים לג
+# ב"ק נח כתובות קח)". The second item of the latter's keys is the book.
+_PA_SPACE_LISTS = frozenset({'tanakh'})
 _PA_SPACED_LISTS = frozenset({'bavli'})
-_PA_TAIL_RE = re.compile(r"[ .,;:]*(?:(?:וש\"נ|ו?ע\"ש|ו?עיי\"ש|ו?עיין שם|ועוד|וע\"ש היטב|וכו'|ובכ\"מ|"
-                         r"וראה שם עוד|ו?שם|ב?(?:משנה|מתני'|גמ'|גמרא))[ .,;]*)?")
+_PA_SPACE_JOIN_RE = re.compile(r"[ ]+")
+_PA_TAIL_RE = re.compile(
+    r"[ .,;:]*(?:(?:וש\"נ|והלאה|ואילך|ו?ראה ערכו|ו?ע\"ש|ו?עיי\"ש|ו?עיין שם|ועוד|וע\"ש היטב|וכו'|ובכ\"מ|"
+    r"וראה שם עוד|ו?שם|ב?(?:משנה|מתני'|גמ'|גמרא))[ .,;]*)?")
 
 
 class _PrintedBracket:
@@ -17626,6 +17638,701 @@ def _pa_bavli_after_chapter(bracket, ref):
 # == end PA family: bavli ==
 
 # == PA family: tanakh ==
+# "(בראשית א, ב)", "[תהלים פ"ט]", "(מלכים-א ב, ח)", "(ירמיה י"א י"ח, יחזקאל ז' ג')".
+# key: ('tanakh', book, chapter, last verse or None, how chapter and verse were parted, spelling).
+# The mark is ',', ':', '.', '-', ' ' or 'word' ("פרק ג פסוק ד"); it is '?' after an item that
+# was not certain, and then nothing continues it. A chapter of None: the book alone was named,
+# before the bracket (tanakh_name_before_citations).
+_PA_TANAKH_BOOKS = {  # title: (chapters, spellings; "_" is a space)
+    'Genesis': (50, "בראשית בראשי' בראש' ברא' בר'"),
+    'Exodus': (40, "שמות שמו' שמ'"),
+    'Leviticus': (27, "ויקרא ויקר' ויק'"),
+    'Numbers': (36, "במדבר במדב' במד'"),
+    'Deuteronomy': (34, "דברים דברי' דבר'"),
+    'Joshua': (24, "יהושע יהושוע יהוש'"),
+    'Judges': (21, "שופטים שפטים שופטי' שופט' שופ'"),
+    'Isaiah': (66, "ישעיה ישעיהו ישעי' ישעי ישע'"),
+    'Jeremiah': (52, "ירמיה ירמיהו ירמי' ירמי ירמ'"),
+    'Ezekiel': (48, "יחזקאל יחזקא' יחזק' יחז'"),
+    'Hosea': (14, "הושע הוש'"),
+    'Joel': (4, "יואל יוא'"),
+    'Amos': (9, "עמוס עמו'"),
+    'Obadiah': (1, "עובדיה עובדי' עובדיהו"),
+    'Jonah': (4, "יונה"),
+    'Micah': (7, "מיכה מיכ'"),
+    'Nahum': (3, "נחום"),
+    'Habakkuk': (3, "חבקוק חבקו' חבק'"),
+    'Zephaniah': (3, "צפניה צפני' צפנ'"),
+    'Haggai': (2, "חגי"),
+    'Zechariah': (14, "זכריה זכריהו זכרי' זכרי זכר'"),
+    'Malachi': (3, "מלאכי מלאכ'"),
+    'Psalms': (150, "תהלים תהילים תהילם תהלי' תהילי' תהל' תהי' תה' תלים תילים"),
+    'Proverbs': (31, "משלי משל'"),
+    'Job': (42, "איוב איו'"),
+    'Song of Songs': (8, "שיר_השירים שה\"ש שהש\"י שיר_השי'"),
+    'Ruth': (4, "רות"),
+    'Lamentations': (5, "איכה איכ'"),
+    'Ecclesiastes': (12, "קהלת קהל'"),
+    'Esther': (10, "אסתר אסת'"),
+    'Daniel': (12, "דניאל דניא' דני'"),
+    'Ezra': (10, "עזרא עזר'"),
+    'Nehemiah': (13, "נחמיה נחמי' נחמ'"),
+    'I Samuel': (31, "ש\"א שמ\"א שמו\"א שמוא\"א"),
+    'II Samuel': (24, "ש\"ב שמ\"ב שמו\"ב שמוא\"ב"),
+    'I Kings': (22, "מ\"א מל\"א מלכ\"א"),
+    'II Kings': (25, "מ\"ב מל\"ב מלכ\"ב"),
+    'I Chronicles': (29, "דה\"א דהי\"א דבה\"א דבהי\"א דברי\"א"),
+    'II Chronicles': (36, "דה\"ב דהי\"ב דבה\"ב דבהי\"ב דברי\"ב"),
+    'Samuel': (31, "שמואל שמוא'"),
+    'Kings': (25, "מלכים מלכי' מל'"),
+    'Chronicles': (36, "דברי_הימים דברי_הימי' ד'_הימים דה\"י דהי\"מ דבה\"י דב\"ה"),
+}
+_PA_TANAKH_TITLES = {spelling.replace('_', ' '): title for title, (_, spellings) in _PA_TANAKH_BOOKS.items()
+                     for spelling in spellings.split()}
+_PA_TANAKH_PARTED = frozenset({'Samuel', 'Kings', 'Chronicles'})
+_PA_TANAKH_NAME = '(?P<name>' + '|'.join(re.escape(n).replace(r'\ ', '[ ]+') for n in sorted(
+    _PA_TANAKH_TITLES, key=len, reverse=True)) + r""")(?![א-ת"'])"""
+_PA_TANAKH_PREFIX = r"(?:(?:ו?ב?(?:ספר|ס')|ב?תרי[ ]עשר|ב?תנ\"ך)[ ]+)?(?:ו?[דש]?[בלמ]|ו?[דשכ]|ו)?"
+# The bare name first: "בראשית" and "במדבר" open with a letter that is no prefix. "משפטים" is
+# the portion, not "from שפטים".
+_PA_TANAKH_NAME_RES = (re.compile(_PA_TANAKH_NAME),
+                       re.compile(r"(?!ו?[דש]?משפטים)" + _PA_TANAKH_PREFIX + _PA_TANAKH_NAME))
+# "שמואל א", "מלכים - ב'": the book's part.
+_PA_TANAKH_PART_RE = re.compile(
+    r"[ ]*(?P<dash>-?)[ ]*(?P<part>ראשון|שני|[אב])'?(?![א-ת\"'])(?P<mark>[ ]*[,.:])?")
+_PA_TANAKH_NUM = r"(?!עד(?![א-ת\"']))(?:[א-ת]{1,3}\"[א-ת]|[א-ת]{1,4}'?)(?![א-ת\"'])"  # "עד" is "until"
+_PA_TANAKH_CHAPTER_WORD = (r"(?:פרקים|פרק|פר'|פ'|קאפיטל|קאפי'|קאפ'|קפיטל|קפי'|מזמור|סימן|סי')[ ]*")
+_PA_TANAKH_VERSE_WORD = r"(?:פסוקים|פסוק|פסו'|פס'|פ')[ ]*"
+_PA_TANAKH_MARK = r"(?:[ ]*[,:.][ ]*|[ ]*-[ ]*|[ ]+)"
+_PA_TANAKH_PLACE_RE = re.compile(
+    rf"(?P<cword>{_PA_TANAKH_CHAPTER_WORD})?(?P<c>{_PA_TANAKH_NUM})(?:(?P<mark>{_PA_TANAKH_MARK})"
+    rf"(?P<vword>{_PA_TANAKH_VERSE_WORD})?(?P<v>{_PA_TANAKH_NUM})(?:[ ]*-[ ]*(?P<to>{_PA_TANAKH_NUM}))?)?")
+_PA_TANAKH_VERSES_RE = re.compile(
+    rf"(?P<vword>{_PA_TANAKH_VERSE_WORD})?(?P<v>{_PA_TANAKH_NUM})(?:[ ]*-[ ]*(?P<to>{_PA_TANAKH_NUM}))?")
+_PA_TANAKH_NEXT_RE = re.compile(rf"[ ]+(?P<v>{_PA_TANAKH_NUM})")
+_PA_TANAKH_AND_RE = re.compile(rf"(?P<whole>ו{_PA_TANAKH_NUM})")
+_PA_TANAKH_IBID_RE = re.compile(r"ו?שם(?P<again>[ ,]+שם)?[ ,]+")
+# A numeral spelled by its letter's name: "(משלי כה יו"ד)".
+_PA_TANAKH_SPELLED = {'יוד': 10, 'וו': 6, 'ויו': 6, 'הא': 5}
+
+
+def _pa_tanakh_number(token, *, pe=False):
+    """The value of a printed numeral; with ``pe`` also behind the "פ" of "פרק"/"פסוק" ("פי"א")."""
+    letters = re.sub(r"[^א-ת]", "", token)
+    if '"' in token and letters in _PA_TANAKH_SPELLED:
+        return _PA_TANAKH_SPELLED[letters]
+    if not pe:
+        return _numeral(letters) if _is_canonical_numeral(letters) else None
+    return _numeral(letters[1:]) if letters[:1] == 'פ' and _is_canonical_numeral(letters[1:]) else None
+
+
+def _pa_tanakh_chapter(token, book):
+    """(chapter, whether "פ" was read as "פרק"): "(תהלים פ"ט)" is psalm 89, "(ישעיה פ"ט)" chapter 9.
+
+    The second is None where the chapter has no "פ", which then says nothing of the verse's.
+    """
+    if token.startswith('ה') and '"' in token and re.sub(r"[^א-ת]", "", token) == 'הא':
+        return None, None  # "(ישעי' ה"א)": 61 misprinted, or 5:1
+    for pe in (False, True)[:1 + ('"' in token)]:  # "(שמות פח)" is a page of the Zohar
+        value = _pa_tanakh_number(token, pe=pe)
+        if value is not None and value <= _PA_TANAKH_BOOKS[book][0]:
+            return value, pe if token.startswith('פ') else None
+    return None, None
+
+
+def _pa_tanakh_verse(token, pe, exists):
+    # "ע"א", "ע"ב" are the sides of a page: "(בראשית כ"ב ע"ב)" is some book's daf.
+    if re.fullmatch(r'ע"[אב]', token):
+        return None
+    value = _pa_tanakh_number(token)
+    if value is not None and (value <= 50 or exists(value)):
+        return value
+    value = _pa_tanakh_number(token, pe=True)
+    return value if value is not None and (pe or pe is None and exists(value)) else None
+
+
+def _pa_tanakh_name(text, pos, close):
+    """(end, book, spelling, doubtful part) of a book of Tanakh with a numeral after it, or None.
+
+    The part is doubtful where a mark divides it from what follows: "(מלכים א, יח)" may be
+    chapter 18 of I Kings or 1:18.
+    """
+    match = next(filter(None, (regex.match(text, pos, close) for regex in _PA_TANAKH_NAME_RES)), None)
+    if match is None:
+        return None
+    name, end, doubtful = ' '.join(match['name'].split()), match.end(), False
+    book = _PA_TANAKH_TITLES[name]
+    if book in _PA_TANAKH_PARTED:
+        part = _PA_TANAKH_PART_RE.match(text, end, close)
+        if part is not None:
+            book = ('I ' if part['part'] in ('א', 'ראשון') else 'II ') + book
+            end, doubtful = part.end(), bool(part['mark'] and not part['dash'])
+    gap = re.compile(r"[ ]*[,:.]?[ ]*").match(text, end, close)
+    if gap.end() == end and not (doubtful and end > match.end()):
+        return None
+    if _PA_TANAKH_PLACE_RE.match(text, gap.end(), close) is None:
+        return None
+    return gap.end(), book, name, doubtful
+
+
+def _pa_tanakh_place(bracket, at, book):
+    """(end, chapter, verse, last verse, mark) of the address printed at ``at``, or None.
+
+    ``end`` closes after the chapter when what follows it is no verse.
+    """
+    text, close = bracket.text, bracket.close
+    match = _PA_TANAKH_PLACE_RE.match(text, at, close)
+    if match is None:
+        return None
+    chapter, pe = _pa_tanakh_chapter(match['c'], book)
+    if chapter is None:
+        return None
+    alone = match.end('c'), chapter, None, None, None
+    if match['v'] is None:
+        return alone
+    known = book if book not in _PA_TANAKH_PARTED else 'I ' + book
+
+    def exists(verse):
+        return bracket.ref(f'{known} {chapter}:{verse}') is not None
+    mark = 'word' if match['vword'] else match['mark'].strip() or ' '
+    verse = _pa_tanakh_verse(match['v'], pe, exists)
+    if mark != 'word' and _pa_tanakh_name(text, match.start('v'), close) is not None:
+        return alone  # "(ש"א ג, מ"ב ד)": the next book, not verse 42
+    if verse is None:
+        if _pa_tanakh_number(match['v']) is None or re.fullmatch(r'ע"[אב]', match['v']):
+            return alone
+        # No such verse: a link to the chapter would hide the misprint. "(תהלים קיג-קיח)" is a
+        # run of chapters.
+        return match.end('v'), chapter, _pa_tanakh_number(match['v']) if mark == '-' else 0, None, mark
+    last = _pa_tanakh_verse(match['to'], pe, exists) if match['to'] else None
+    if match['to'] and last is None:
+        return match.end('v'), chapter, verse, None, mark
+    return match.end(), chapter, verse, last, mark
+
+
+def _pa_tanakh(bracket, pos, prev):
+    text, close = bracket.text, bracket.close
+    if prev is not None and prev[0] == 'tanakh' and prev[2] is None:
+        yield from _pa_tanakh_after_name(bracket, pos, prev)
+        return
+    name = _pa_tanakh_name(text, pos, close)
+    if name is None:
+        portion = _pa_tanakh_portion_reading(bracket, pos)
+        if portion is not None:
+            yield portion
+            return
+        if prev is not None and prev[0] == 'tanakh':
+            yield from _pa_tanakh_continued(bracket, pos, prev)
+        return
+    at, book, spelling, doubtful = name
+    if spelling in ("שמו'", "שמ'") and re.compile(
+            rf"[אב]'?[ ,]+{_PA_TANAKH_NUM}[ ,:]+{_PA_TANAKH_NUM}").match(text, at, close):
+        return  # "(שמו' ב' ח' י"ד)": II Samuel 8:14 or Exodus 2:8,14
+    if book == 'Obadiah':
+        verse = _PA_TANAKH_VERSES_RE.match(text, at, close)
+        number = verse and _pa_tanakh_number(verse['v'])
+        if number and (verse['vword'] or number > 1):  # its one chapter is not always printed
+            yield verse.end('v'), ('tanakh', book, 1, number, ',', spelling), lambda: _pa_tanakh_ref(
+                bracket, pos, verse.end('v'), book, 1, number, None, spelling)
+            return
+    place = _pa_tanakh_place(bracket, at, book)
+    if place is None:
+        return
+    yield from _pa_tanakh_reading(bracket, pos, book, place, spelling, doubtful=doubtful)
+
+
+def _pa_tanakh_after_name(bracket, pos, prev):
+    """The bracket's first address where the book is named before it: "בישעיה (א, ב)"."""
+    book, spelling, doubtful = prev[1], prev[5], False
+    if book in _PA_TANAKH_PARTED:  # "במלכים (א' ז' נ')"
+        part = _PA_TANAKH_PART_RE.match(bracket.text, pos, bracket.close)
+        rest = part and _pa_tanakh_place(bracket, _pa_tanakh_skip(bracket.text, part.end()), 'I ' + book)
+        if rest and rest[2] is not None:
+            book = ('I ' if part['part'] in ('א', 'ראשון') else 'II ') + book
+            pos = _pa_tanakh_skip(bracket.text, part.end())
+    place = _pa_tanakh_place(bracket, pos, book)
+    if place is not None:
+        yield from _pa_tanakh_reading(bracket, pos, book, place, spelling, doubtful=doubtful)
+
+
+def _pa_tanakh_skip(text, at):
+    while at < len(text) and text[at] == ' ':
+        at += 1
+    return at
+
+
+@functools.lru_cache(maxsize=1)
+def _pa_tanakh_portions():
+    """{spelling: (book, first (chapter, verse), last (chapter, verse))} of the weekly portions.
+
+    Not the portions named like their book, nor "שופטים", also a book.
+    """
+    from sefaria.model import Ref, Term, library
+
+    portions = {}
+    for book in sorted(_TORAH_BOOKS):
+        structs = getattr(library.get_index(book), "alt_structs", None) or {}
+        for node in structs.get("Parasha", {}).get("nodes", []):
+            term = Term().load({"name": node.get("sharedTitle")}) if node.get("sharedTitle") else None
+            whole = Ref(node["wholeRef"])
+            for title in term.get_titles("he") if term else ():
+                name = _plain_quotes(title)
+                if name not in _PA_TANAKH_TITLES:
+                    portions[name] = (book, tuple(whole.sections), tuple(whole.toSections))
+    return portions
+
+
+@functools.lru_cache(maxsize=2)
+def _pa_tanakh_portion_re(names):
+    names = '|'.join(re.escape(name).replace(r'\ ', '[ ]+') for name in sorted(names, key=len, reverse=True))
+    return re.compile(rf"(?:ו?[בד]?(?:פרשת|פר'|פ'|סדר)[ ]+)?(?P<name>{names})[ ]*[,:]?[ ]+")
+
+
+def _pa_tanakh_portion_reading(bracket, pos):
+    """"(וישב ל"ז ב')": a verse by its portion.
+
+    Works on the Torah are paged by portion too ("בתורת כהנים (אחרי ט ג)", "בזהר (צו ל"ד
+    ע"ב)"): the portion must hold the verse, and Scripture must be named or quoted there.
+    """
+    try:
+        portions = _pa_tanakh_portions()
+    except ImportError:  # unit tests that run without Sefaria's library
+        return None
+    name = portions and _pa_tanakh_portion_re(tuple(portions)).match(bracket.text, pos, bracket.close)
+    if not name:
+        return None
+    book, first, last_verse = portions[' '.join(name['name'].split())]
+    place = _pa_tanakh_place(bracket, name.end(), book)
+    if place is None or place[2] is None or place[4] == '-' or not first <= place[1:3] <= last_verse:
+        return None
+    reading = next(iter(_pa_tanakh_reading(bracket, pos, book, place, 'portion')), None)
+    return reading if reading is not None and reading[2]() is not None else None
+
+
+def _pa_tanakh_reading(bracket, pos, book, place, spelling, *, doubtful=False):
+    end, chapter, verse, last, mark = place
+    text, close = bracket.text, bracket.close
+    # "(ויקרא כג פרק א)": the first chapter of a commentary on Leviticus 23.
+    unproven = '?' if verse == 0 or verse is None and (
+        doubtful or re.compile('[ ]+' + _PA_TANAKH_CHAPTER_WORD).match(text, end, close)) else None
+    if mark == '-' and last is None and verse > chapter:
+        # "(דברים יז-יא)" is 17:11, for no list descends; "(ישעיה מ-מח)" is a run of chapters
+        # where chapter 40 has no verse 48; "(בראשית א-ג)" may be either.
+        whole = verse <= _PA_TANAKH_BOOKS[book][0]
+        yield end, ('tanakh', book, chapter, verse, '?', spelling), lambda: _pa_tanakh_dashed_ref(
+            bracket, pos, end, book, chapter, verse, spelling, whole)
+        return
+    if last is not None:
+        after = _PA_TANAKH_NEXT_MARK_RE.match(text, end, close)
+        following = after and _pa_tanakh_number(after['v'])
+        if last <= verse or following and following <= last or following and mark in (':', '.'):
+            unproven = '?'  # "(ישעיה נב, יג - נג, יב)": from one chapter to the next
+    elif book.partition(' ')[0] in ('I', 'II') and chapter < 3 and mark != 'word' and text[:pos].rstrip(' ').endswith(';') and (
+            _PA_TANAKH_NEXT_MARK_RE.match(text, end, close)):
+        unproven = '?'  # "[דה"א, י"א, כ"ג; א', כ', ו']": the book's part again
+    elif last is None and mark in (',', ' ') and chapter == {'I': 1, 'II': 2}.get(book.partition(' ')[0]):
+        after = _PA_TANAKH_NEXT_MARK_RE.match(text, end, close)
+        if after and (_pa_tanakh_number(after['v']) or verse) < verse:
+            unproven = '?'  # "(דבהי"א א, כא, טז)": I Chronicles 21:16
+    if mark == ' ' and last is None:
+        # "(ישעיה נח ז י)" is 58:7,10, but "(תהלים ט ז ח)" is 16:8: a numeral split in two.
+        numbers = _pa_tanakh_spaced(text, end, close)
+        if numbers and (chapter == 9 and verse in (6, 7) or any(
+                a >= b for a, b in zip([verse, *numbers], numbers))):
+            unproven = '?'
+    yield end, ('tanakh', book, chapter, last or verse, unproven or mark, spelling), lambda: None if unproven else (
+        _pa_tanakh_ref(bracket, pos, end, book, chapter, verse, last, spelling))
+
+
+_PA_TANAKH_NEXT_MARK_RE = re.compile(rf"[ ]*[,:.][ ]*(?P<v>{_PA_TANAKH_NUM})")
+
+
+def _pa_tanakh_spaced(text, at, close):
+    """The numerals that follow with nothing but spaces between them."""
+    numbers = []
+    while len(numbers) < 12:
+        match = _PA_TANAKH_NEXT_RE.match(text, at, close)
+        value = match and _pa_tanakh_number(match['v'])
+        if not value:
+            break
+        numbers.append(value)
+        at = match.end()
+    return numbers
+
+
+def _pa_tanakh_continued(bracket, pos, prev):
+    """An address that takes its book, or its book and chapter, from the one before it."""
+    text, close = bracket.text, bracket.close
+    _, book, chapter, before, mark, spelling = prev
+    ibid = _PA_TANAKH_IBID_RE.match(text, pos, close)
+    at = ibid.end() if ibid else pos
+    joined = _PA_TANAKH_AND_RE.match(text, at, close)
+    if joined and not _is_canonical_numeral(re.sub(r"[^א-ת]", "", joined['whole'])):
+        at += 1  # "(דברים כב ב וג)"
+    lead = text[bracket.open + 1:pos].rstrip(' ')[-1:]
+    lead = lead if lead in (',', ';', '.', ':') else ' '
+    verses = _PA_TANAKH_VERSES_RE.match(text, at, close)
+    if verses is None or lead != ';' and re.fullmatch(r'ע"[אב]', verses['v']):
+        return  # "(תהלים לז ע"א)": some book's page
+    if not ibid and verses['v'] == 'ע"ז' and _pa_tanakh_place(bracket, at, book):
+        return  # "(תהלים קיב, א; ע"ז יט)": the tractate
+
+    def exists(verse):
+        return bracket.ref(f'{book} {chapter}:{verse}') is not None
+
+    def verse_reading():
+        number = _pa_tanakh_verse(verses['v'], None, exists)
+        last = _pa_tanakh_verse(verses['to'], None, exists) if verses['to'] else None
+        if number is None:
+            return
+        end = verses.end() if last else verses.end('v')
+        sure = mark != '?' and number > (before or 0) or bool(verses['vword'] or ibid)
+        sure = sure and (not last or last > number)
+        yield end, ('tanakh', book, chapter, last or number, mark if sure else '?', spelling), lambda: (
+            _pa_tanakh_ref(bracket, pos, end, book, chapter, number, last, spelling) if sure else None)
+    if verses['vword'] and not verses['vword'].startswith("פ'") or ibid and ibid['again']:
+        yield from verse_reading()
+        return
+    place = _pa_tanakh_place(bracket, at, book)
+    if place is None:
+        return
+    end, new_chapter, verse, last, new_mark = place
+    if text.startswith('פ', at) and re.compile(_PA_TANAKH_CHAPTER_WORD).match(text, at, close):
+        if lead == ';' or verse is not None and lead != ' ':
+            yield from _pa_tanakh_reading(bracket, pos, book, place, spelling)
+        else:  # "(ויקרא כג פרק א)": a chapter of the commentary on Leviticus 23
+            yield end, ('tanakh', book, new_chapter, verse, '?', spelling), lambda: None
+        return
+    if ibid:
+        if book.startswith(('I ', 'II ')) and new_mark != ':' and re.match(r"[אב]'?(?![א-ת\"'])", text[at:close]):
+            # "(מלכים א יח ושם ב א)": I Kings 2:1 or II Kings 1.
+            yield end, ('tanakh', book, new_chapter, verse, '?', spelling), lambda: None
+            return
+        number = _pa_tanakh_number(text[at:_PA_TANAKH_PLACE_RE.match(text, at, close).end('c')])
+        if new_mark == ' ' and number and verse and (before or 0) <= number < verse and exists(verse):
+            # "(ויקרא כ"ו כ"ג כ"ה, ושם כ"ז כ"ח)": two more verses, or chapter 27.
+            yield end, ('tanakh', book, new_chapter, verse, '?', spelling), lambda: None
+            return
+        # "שם ג, ד" is a chapter and a verse; "שם ד" may be either.
+        yield from _pa_tanakh_reading(bracket, pos, book, place, spelling, doubtful=True)
+        return
+    if verse is not None and mark != '?' and (
+            lead == ';' or new_mark in (':', 'word') or lead != ' ' and new_mark == mark != lead):
+        # "(ויקרא טז יד, כה ל)", "(דברים ד, כו. ל, יט)": parted as the first address was. Where
+        # both numerals may also go on with its verses ("(ישעיה א ב, ג ד)") it stays unread.
+        number = _pa_tanakh_number(text[at:_PA_TANAKH_PLACE_RE.match(text, at, close).end('c')])
+        both = (lead == ',' and new_mark == ' ' and before and number and before < number < verse
+                and exists(number) and exists(verse))
+        if both:
+            yield end, ('tanakh', book, new_chapter, verse, '?', spelling), lambda: None
+        else:
+            yield from _pa_tanakh_reading(bracket, pos, book, place, spelling)
+        return
+    if before is None or lead == ';':
+        # "(תהלים פ"ט, צ)", "(ויקרא יט, ב; ה)": a chapter or a verse.
+        yield end, ('tanakh', book, chapter, before, '?', spelling), lambda: None
+        return
+    yield from verse_reading()
+
+
+_PA_TANAKH_NAMED_RE = re.compile(r"(?:ו?[שדכ]?[בדלמ]|ו?ש)?" + _PA_TANAKH_NAME)
+# Words before a bracket that say a verse is cited, whoever quotes it.
+_PA_TANAKH_SCRIPTURE_RE = re.compile(
+    r"ו?[בדהכלמש]{0,3}(?:פסוקים|פסוקי|פסוק|קראי|קרא|כתיב|כתי'|כתוב|כתובים|נאמר|נא')"
+    r"|ו?ש?(?:עה\"פ|עה\"כ|ת\"ל|הה\"ד|כד\"א|שנ'|שנא'|לומר|אומר|אומרו|הפ')"
+    r"|זש\"ה|ו?ש?כה\"א|ו?כמד\"א|המד\"א|מאה\"כ|מאמה\"כ|דהע\"ה|דכתו'")
+_PA_TANAKH_NEUTRAL_RE = re.compile(
+    r"שם|על|בחומש|עה\"ת|עהת\"ו|להלן|למעלה|לעיל|לקמן|ז\"ל|זצ\"ל|זצוק\"ל|זללה\"ה|זי\"ע|ע\"ה|נ\"ע|הק'|הקדוש|הנ\"ל")
+# "וכן יאמר (דבר' יא ל)", of the writer being explained as often as of Scripture.
+_PA_TANAKH_SAYS_RE = re.compile(r"ו?(?:יאמר|אמר|אמרו|אמרם)")
+# "כמש"כ (במד' כה א ב) ויחל העם", "לאמרו הש"י [תהלים צח] בחצוצרות": Scripture's words when
+# they are quoted, else a writer's.
+_PA_TANAKH_AS_WRITTEN_RE = re.compile(r"ו?(?:כ?מש\"כ|כ?מ\"ש|עפימ\"ש|ז\"ש|ז\"פ|השי\"ת|הש\"י|הקב\"ה)")
+
+
+_PA_TANAKH_BOOK_WORD_RE = re.compile(r"ו?ש?[בדלמ]?(?:ספר|ס')")
+_PA_TANAKH_OF_SCRIPTURE = frozenset({'תורה', 'התורה', 'הישר', 'הברית', 'מלחמות', 'משנה', 'תולדות', 'כריתות'})
+
+
+_PA_TANAKH_TWO_WORD_NAMES = frozenset(
+    name.lstrip('ובד') for name in (*_PA_TANAKH_TITLES, 'תרי עשר', 'משנה תורה', 'עשרת הדברות') if ' ' in name)
+
+
+# Works and writers of two words laid out by the verses of the Torah.
+_PA_TANAKH_TWO_WORD_WORK_RE = re.compile(
+    r"ו?[שדכ]?[בהלמד]?(?:(?:רבינו|רבנו|ר') בחיי|בעל הטורים|שוחר טוב|עץ חיים|אור החיים|לקח טוב|שכל טוב|אבן עזרא"
+    r"|העמק דבר|הכתב והקבלה|פענח רזא|צרור המור|כלי יקר|צפנת פענח|מגלה עמוקות|מנחת שי|תורה תמימה)")
+
+
+def _pa_tanakh_work_word(word):
+    """"במדרש", "בזוה"ק", "בילקוט", "תרגום": a work that is itself laid out by the verses."""
+    return any(stem in _BP_WORK_OWNERS for stem in _phrase_unprefixed(word, _PHRASE_GENRE_PREFIXES)) or any(
+        regex.fullmatch(word) for genre, regex in _PA_GENRE_RES if genre in ('midrash', 'zohar'))
+
+
+def _pa_tanakh_owner(bracket):
+    """Whoever stands right before the bracket and owns the address, or None."""
+    words = bracket.lead_words
+    for i in range(len(words) - 1, max(-1, len(words) - 6), -1):
+        if words[i] in _BP_POSITION_WORDS or _PA_TANAKH_NEUTRAL_RE.fullmatch(words[i]) or _PORTION_MARKER_RE.fullmatch(words[i]) or (
+                i and _PORTION_MARKER_RE.fullmatch(words[i - 1])):
+            continue  # "כתב ה"ר אברהם א"ע בפרשת וארא [שמות ו']", "הרמב"ן ריש פר' מצורע (ויקרא יד. ד)"
+        if _PA_TANAKH_SCRIPTURE_RE.fullmatch(words[i]) or _PA_TANAKH_NAMED_RE.fullmatch(words[i]):
+            return None  # "כתיב (...)", "בש"א (ב, ג)"
+        back = len(words) - 1 - i
+        if _pa_tanakh_work_word(words[i]) or _PA_TANAKH_TWO_WORD_WORK_RE.fullmatch(' '.join(words[max(0, i - 1):i + 1])):
+            return back, words[i]
+        owner = _pa_owner(bracket)
+        if owner is not None and owner[0] <= back:
+            return owner
+        break
+    for i in range(len(words) - 2, max(-1, len(words) - 6), -1):
+        if _PA_TANAKH_SCRIPTURE_RE.fullmatch(words[i]) or _PA_TANAKH_SCRIPTURE_RE.fullmatch(words[-1]):
+            return None
+        if _PA_TANAKH_BOOK_WORD_RE.fullmatch(words[i]):
+            # "וראה עוד בספר רינת יצחק (במדבר ה. כא)": the place in that book. Not "בספר עזרא (נחמיה ג)".
+            if _PA_TANAKH_NAMED_RE.fullmatch(words[i + 1]) or words[i + 1] in _PA_TANAKH_OF_SCRIPTURE:
+                return None
+            return len(words) - 1 - i, words[i]
+    if len(words) > 1 and ' '.join(words[-2:]).lstrip('ובד') not in _PA_TANAKH_TWO_WORD_NAMES and (
+            clause_names_a_work(bracket.linker, words[-2:])):
+        return 0, words[-1]  # "מדברי בעל הטורים (במדבר יא. כב)", "בהעמק דבר [במדבר ה, י]"
+    return None
+
+
+def _pa_tanakh_support(index, ref, before, after):
+    """The longest quotation beside the bracket that is in the cited text, in words."""
+    text = ' ' + ' '.join(_skeleton_word(word) for word in _tanakh_ref_words(ref.normal())) + ' '
+    return (_skeleton_runs(index, text, before, from_end=True)[1],
+            _skeleton_runs(index, text, after[:_AFTER_RUN_WORDS], from_end=False)[1])
+
+
+def _pa_tanakh_listed_numbers(bracket, book):
+    """Every numeral of a bracket that lists places of ``book`` alone, or None."""
+    text, close = bracket.text, bracket.close
+    lead = _PA_ITEM_LEAD_RE.match(text, bracket.open + 1, close)
+    name = _pa_tanakh_name(text, lead.end() if lead else bracket.open + 1, close)
+    if name is None or name[1] != book:
+        return None
+    tokens = re.findall(r"[א-ת\"']+", text[name[0]:close])
+    numbers = [_pa_tanakh_number(token) or token[:1] == 'ו' and _pa_tanakh_number(token[1:]) for token in tokens]
+    return frozenset(numbers) if len(tokens) <= 8 and all(numbers) else None
+
+
+def _pa_tanakh_on_topic(index, ref, before, after):
+    """Whether a word beside the bracket is a rare one of the cited text.
+
+    "וכן קראו לנביא גבי יהוא (מ"ב ט) קראוהו המשוגע" speaks of II Kings 9.
+    """
+    cited = {_skeleton_word(word) for word in _tanakh_ref_words(ref.normal())}
+    cited |= {word[1:] for word in cited if word[:1] in _QUOTED_PREFIXES and len(word) > 3}
+    limit = 60 if len(ref.sections) > 1 else 12
+    return any(len(word) > 2 and form in cited and 0 < index.count(form) <= limit
+               for word in map(_skeleton_word, (*before, *after[:_AFTER_RUN_WORDS]))
+               for form in ({word, word[1:]} if word[:1] in _QUOTED_PREFIXES and len(word) > 3 else {word}))
+
+
+# "כבר בארנו", "בארתי זאת", "כבר התבאר": the writer's own commentary.
+_PA_TANAKH_MY_WORDS_RE = re.compile(r"ו?ש?(?:בי?ארנו|בי?ארתי|התבאר|נתבאר|מבואר|פי?רשתי|פי?רשנו|כתבתי|כתבנו)")
+_PA_TANAKH_COLON_RE = re.compile(r"(?:<[^>]*>|[ ])*:")
+
+
+def _pa_tanakh_in_talmud(words):
+    """Whether the words before a bracket end in a tractate or a chapter's name."""
+    if any(_PHRASE_LOCATOR_RE.fullmatch(word) or word in ('בבלי', 'בבבלי', 'ירושלמי', 'בירושלמי') for word in words[-4:]):
+        return True
+    try:
+        tractates = _dh_tractate_aliases()[0]
+    except ImportError:  # unit tests that run without Sefaria's library
+        return False
+    return any(stem in tractates for stem in _phrase_unprefixed(words[-1], _PHRASE_GENRE_PREFIXES)) if words else False
+
+
+def _pa_tanakh_ref(bracket, pos, end, book, chapter, verse, last, spelling, proof=0):
+    """The Ref of a printed address, or None where the words around the bracket speak against it."""
+    try:
+        index = _tanakh_skeleton_index()
+    except ImportError:  # unit tests that run without Sefaria's library
+        return None
+    if index is None:
+        return None
+    place = f'{chapter}' + (f':{verse}' if verse else '') + (f'-{last}' if last else '')
+    content, open_at, shut_at = bracket.content, bracket.raw_open, bracket.raw_close + 1
+    before, after, lead = _adjoining_words(content, open_at, shut_at)
+    if not _PA_TANAKH_COLON_RE.match(content, shut_at):  # "(שופטים ו, יא יב): ויבא מלאך" quotes after it
+        after = _sentence_words(content, open_at, shut_at, after)
+    scripture = bool(bracket.lead_words) and bool(_PA_TANAKH_SCRIPTURE_RE.fullmatch(bracket.lead_words[-1]))
+    if book in _PA_TANAKH_PARTED:
+        # "(מלכים ח, ב)" does not say which: only the quoted words can.
+        found = [ref for ref in (bracket.ref(f'{part} {book} {place}') for part in ('I', 'II'))
+                 if ref is not None and max(_pa_tanakh_support(index, ref, before, after)) >= 3]
+        if len(found) != 1:
+            return None
+        ref = found[0]
+    else:
+        ref = bracket.ref(f'{book} {place}')
+        if ref is None:
+            return None
+    left, right = _pa_tanakh_support(index, ref, before, after)
+    if max(left, right) < proof:
+        return None
+    if verse is None and re.search(r"סי(?:מן|')|מזמור", bracket.text[pos:end]) and (
+            max(left, right) < 2 or any(map(_PA_TANAKH_MY_WORDS_RE.fullmatch, bracket.lead_words[-2:]))):
+        return None  # "במדרש שוחר טוב [תהלים סימן צ"ב]", Malbim's own "דבר אל בני ישראל: כבר בארנו (ויקרא סימן ז)"
+    if spelling == 'portion' and not scripture and max(left, right) < 2:
+        return None
+    if spelling == 'שופטים' and (16, 18) <= (chapter, verse or 18) <= (21, 9) and max(left, right) < 2 and (
+            not _pa_tanakh_on_topic(index, ref, before, after)):
+        return None  # "(שופטים יז, ח)": Judges, or Deuteronomy 17:8 in the portion of that name
+    if (spelling in ('מ"א', 'מ"ב') or verse is None and spelling in ('ש"א', 'ש"ב')) and not (
+            scripture or max(left, right) >= 2 or _pa_tanakh_on_topic(index, ref, before, after)):
+        return None  # Magen Avraham, Mishnah Berurah or a mishnah's number
+    if spelling in ('מ"א', 'מ"ב') and max(left, right) < 3 and _pa_tanakh_in_talmud(bracket.lead_words):
+        return None  # "ובמנחות (מ"א ב') אר"פ טפח", "בפ' לולב הגזול (מ"ב א')": a page
+    def contradicted(printed):
+        return _quote_contradicts(
+            printed, before, after, after_ends=_ends_at_next_citation(content, shut_at, after),
+            before_closed=_closed_by_ellipsis(lead), quoted_word=_quoted_word_before(content, open_at))
+    alone = _PA_TAIL_RE.match(bracket.text, end, bracket.close).end() == bracket.close and not re.search(
+        r'[א-ת]', _PA_ITEM_LEAD_RE.sub('', bracket.text[bracket.open + 1:pos]))
+    if alone and contradicted(ref):
+        return None  # a misprinted numeral
+    if verse is not None and (last or not alone) and max(left, right) < 2:
+        chapters = _pa_tanakh_listed_numbers(bracket, book)
+        if chapters and contradicted(bracket.ref(f'{book} {chapter}:{verse}') or ref) and not any(
+                max(_pa_tanakh_support(index, listed, before, after)) >= 2
+                for listed in (bracket.ref(f'{book} {number}') for number in chapters) if listed is not None):
+            return None  # "רגלים ממהרות לרוץ לרעה (משלי ז טז יז יח)" is 6:16-18
+    if max(left, right) < 2 and bracket.lead_words and _PA_TANAKH_SAYS_RE.fullmatch(bracket.lead_words[-1]):
+        return None
+    if left < 2:
+        owner = _pa_tanakh_owner(bracket)
+        if owner is not None and not (right >= 2 and _PA_TANAKH_AS_WRITTEN_RE.fullmatch(owner[1])):
+            return _pa_owned_ref(bracket, owner, ref)
+    return ref
+
+
+def _pa_tanakh_dashed_ref(bracket, pos, end, book, chapter, second, spelling, whole):
+    """"(X א-ג)": verse 1:3, or chapters 1 to 3."""
+    if book in _PA_TANAKH_PARTED:
+        return None
+    verse = bracket.ref(f'{book} {chapter}:{second}')
+    if verse is None:
+        return bracket.ref(f'{book} {chapter}-{second}') if whole else None
+    return _pa_tanakh_ref(bracket, pos, end, book, chapter, second, None, spelling, 2 if whole else 0)
+
+
+# -- A book of Tanakh named right before the bracket ("בישעיה (א, ב)", "במשלי [כה, יד]") --
+_PA_TANAKH_BEFORE_RES = tuple(re.compile(
+    rf"(?<![א-ת\"'])(?P<prefix>{prefix}){_PA_TANAKH_NAME}(?:[ ]*-?[ ]*(?P<part>[אב])'?)?[ ,:]*$")
+    for prefix in ('', r"(?!ו?[דש]?משפטים)(?:ו?[בדמש]{0,2}(?:ספר|ס')[ ]+|ו?[שדכ]?[בדמ]|ו?ש)"))
+# "דבראשית (מ"ב ב') ד"ה ההוא נהורא": a page of the Zohar or a place in the writer's own book; but
+# "מלכים (ב' י"ח ל"ב), ד"ה (ב' ל"א ה')" is Chronicles.
+_PA_TANAKH_HEADWORD_RE = re.compile(r"""[ )\].,:]*ו?ב?ד"ה(?![ ]*[(\[])""")
+# Words after which an unprefixed book's name is a place: "עיין ישעיה (ב, ג)".
+_PA_TANAKH_PLACE_LEADS = frozenset({
+    'עיין', "עי'", "ע'", 'ראה', "ר'", 'כמבואר', 'מבואר', 'כמפורש', 'מפורש', 'כדאיתא', 'הנביא', 'בנביא',
+    'ספר', 'בספר', 'סוף', 'בסוף', 'ריש', 'בריש', 'תחלת', 'תחילת', 'בתחלת', 'בתחילת', 'שם', 'גם', 'וגם', 'וכן'})
+
+
+def _pa_tanakh_named_before(content, text, at, open_at):
+    """(start, book, spelling, whether a quotation must prove it) of the book named right before
+    ``open_at``, or None. The book must be the clause's own subject: not "רד"ק ישעיה (ב, ג)"."""
+    window = text[max(0, open_at - 40):open_at]
+    match = next(filter(None, (regex.search(window) for regex in _PA_TANAKH_BEFORE_RES)), None)
+    if match is None:
+        return None
+    start = max(0, open_at - 40) + match.start()
+    spelling = ' '.join(match['name'].split())
+    book = _PA_TANAKH_TITLES[spelling]
+    if match['part']:
+        if book not in _PA_TANAKH_PARTED:
+            return None
+        book = ('I ' if match['part'] == 'א' else 'II ') + book
+    words, boundary = _paren_daf_clause(content, at[start])
+    scripture = False
+    for i in range(len(words) - 1, max(-1, len(words) - 5), -1):
+        word = words[i]
+        if _PA_TANAKH_SCRIPTURE_RE.fullmatch(word):
+            scripture = True
+            break
+        if _PA_TANAKH_NEUTRAL_RE.fullmatch(word) or _PA_TANAKH_AS_WRITTEN_RE.fullmatch(word):
+            continue
+        if (_paren_daf_owned_word(word) or _paren_daf_author_title(words, i) or _pa_tanakh_work_word(word)):
+            return None
+    last = words[-1] if words else None
+    placed = scripture or (boundary != 'comma' if last is None else
+                           last in _PA_TANAKH_PLACE_LEADS or last.lstrip('ו') in _PA_TANAKH_PLACE_LEADS)
+    # "בפ' שמות (ב, ג)": a portion's place in any work on the Torah.
+    portion = last is not None and _PORTION_MARKER_RE.fullmatch(last) or last in ("פ'", "בפ'", "ובפ'")
+    return start, book, spelling, bool(portion or not match['prefix'] and not placed)
+
+
+def tanakh_name_before_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None):
+    """(start, end, Ref) of each address whose book stands right before its bracket.
+
+    The bracket must hold nothing but chapters and verses. ``taken``: spans that have
+    their link or were refused one. Nothing here enters the "שם" history.
+    """
+    if ref_factory is None or not _PA_PREFILTER_RE.search(content):
+        return []
+    text, at = _pa_view(content)
+    result = []
+    for open_at, close_at in _pa_brackets(text):
+        if _PA_TANAKH_PLACE_RE.match(text, _pa_tanakh_skip(text, open_at + 1), close_at) is None:
+            continue
+        named = _pa_tanakh_named_before(content, text, at, open_at)
+        if named is None or _PA_TANAKH_HEADWORD_RE.match(text, close_at + 1):
+            continue
+        start, book, spelling, unproven = named
+        bracket = _PrintedBracket(text, open_at, close_at, content, at[open_at], at[close_at], ref_factory,
+                                  linker, source_title, source_ref)
+        items = _pa_items(bracket, (_pa_tanakh,), ('tanakh', book, None, None, None, spelling))
+        for number, (item_start, item_end, resolves) in enumerate(items):
+            raw_start = at[item_start] if number else at[start]
+            raw_end = at[close_at] + 1 if len(items) == 1 else at[item_end - 1] + 1
+            if any(left < raw_end and raw_start < right for left, right in taken):
+                continue
+            ref = resolves[0]()
+            if ref is None or ref.index.title in _PA_TANAKH_BOOKS and (
+                    unproven or ':' not in ref.normal()) and not _pa_tanakh_quoted(bracket, ref):
+                continue  # "בתהלים (קיט)" may hold a note's number
+            result.append((raw_start, raw_end, ref))
+    return result
+
+
+def _pa_tanakh_quoted(bracket, ref):
+    before, after, _ = _adjoining_words(bracket.content, bracket.raw_open, bracket.raw_close + 1)
+    after = _sentence_words(bracket.content, bracket.raw_open, bracket.raw_close + 1, after)
+    return max(_pa_tanakh_support(_tanakh_skeleton_index(), ref, before, after)) >= 2
+
+
+# Headings that place a line in its own book, and name no other work.
+_PA_TANAKH_PLACE_HEADING_RE = re.compile(
+    r"(?:פסוק|פסוקים|פרק|סימן|סי'|משנה|הלכה|פסקה|חלק|שער|דף|פרשה|פרשת|אות|פירוש|מאמר|דרוש|מצוה|שאלה|תשובה"
+    r"|נביאים|כתובים|הקדמה|פתיחה|הערות|מתני')(?![א-ת\"']).*|תורה(?: -.*)?")
+
+
+def _pa_tanakh_under_heading(label, ref, content, start, end, ref_factory):
+    """What a printed address links to under a recurring heading, or None.
+
+    Aspaklaria closes an extract with its place in the work the heading names: "... יהיה.
+    (שמ"א יד יז)" under "<h4>רד"ק</h4>" is Radak there (see labeled_commentary_ref), and
+    "... בדין. (משפטים טו)", "... אלהים. (בראשית ח ב)" under "<h4>מדרש רבה</h4>" are the midrash's
+    own sections, no verses.
+    """
+    if label is None or ref.index.title not in _PA_TANAKH_BOOKS:
+        return ref
+    open_at, close_end = _citation_bounds(content, start, end)
+    labeled = labeled_commentary_ref(label, ref, content, open_at, close_end, ref_factory)
+    if labeled is not None:
+        return labeled or None
+    before = _HTML_TAG_RE.sub('', content[:open_at]).rstrip()
+    closes = before.endswith(('.', ':', '…')) and not re.search(r'[א-ת]', _HTML_TAG_RE.sub('', content[close_end:]))
+    label = _plain_quotes(label)
+    if not closes or _PA_TANAKH_PLACE_HEADING_RE.fullmatch(label) or _pa_tanakh_number(label):
+        return ref
+    return None
 # == end PA family: tanakh ==
 
 # == PA family: mishnah, yerushalmi, tosefta ==
@@ -18156,13 +18863,17 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
 # the address before it in the same bracket (whoever read it), for "(ברכות ה ע"א, ו.)".
 # ``key`` is a hashable whose first item is the family's name; ``resolve()`` gives the
 # Ref, or None to abstain on this address only.
-_PA_FAMILIES = (_pa_bavli, _pa_mishnah)
+_PA_FAMILIES = (_pa_bavli, _pa_mishnah, _pa_tanakh)
 
 
-def _pa_items(bracket):
-    """[(start, end, resolves)] of the bracket's addresses, or [] unless all of it parses."""
+def _pa_items(bracket, families=None, prev=None):
+    """[(start, end, resolves)] of the bracket's addresses, or [] unless all of it parses.
+
+    ``prev``: the key the first address continues, when its book is named before the bracket.
+    """
+    families = _PA_FAMILIES if families is None else families
     text, pos, close = bracket.text, bracket.open + 1, bracket.close
-    items, prev, spaced = [], None, False
+    items, spaced = [], False
     while True:
         while pos < close and text[pos] == ' ':
             pos += 1
@@ -18170,18 +18881,26 @@ def _pa_items(bracket):
             lead = _PA_ITEM_LEAD_RE.match(text, pos, close)
             if lead is None:
                 break
+            if prev is not None and lead.group().rstrip(' :,') in ('כ"ה', "ע'") and any(
+                    True for family in families for _ in family(bracket, pos, prev)):
+                break  # "(ישעיה י, ו; כ"ה, ד)", "במשלי [כ"ה, י"ד]": chapter 25, not "וכן הוא"
             pos = lead.end()
             while pos < close and text[pos] == ' ':
                 pos += 1
-        readings = [reading for family in _PA_FAMILIES for reading in family(bracket, pos, prev)
+        readings = [reading for family in families for reading in family(bracket, pos, prev)
                     if not spaced or reading[1][0] == prev[0] and reading[1][1] != prev[1]]
         # Longest first; an address ends where the bracket's grammar can go on.
         best = None
         for end in sorted({r[0] for r in readings if pos < r[0] <= close}, reverse=True):
             rest = _PA_TAIL_RE.match(text, end, close)
-            if (rest.end() == close or _PA_JOIN_RE.match(text, end, close)
-                    or text[end] == ' ' and any(r[0] == end and r[1][0] in _PA_SPACED_LISTS for r in readings)):
-                best = end
+            join, bare = _PA_JOIN_RE.match(text, end, close), False
+            if join is None:
+                kinds = {r[1][0] for r in readings if r[0] == end}
+                bare = not kinds & _PA_SPACE_LISTS
+                if kinds & (_PA_SPACE_LISTS | _PA_SPACED_LISTS):
+                    join = _PA_SPACE_JOIN_RE.match(text, end, close)
+            if rest.end() == close or join:
+                best, best_join, best_bare = end, join, bare
                 break
         if best is None:
             return []
@@ -18192,11 +18911,10 @@ def _pa_items(bracket):
         prev = chosen[0][1] if len({r[1] for r in chosen}) == 1 else None
         if _PA_TAIL_RE.match(text, best, close).end() == close:
             return items
-        join = _PA_JOIN_RE.match(text, best, close)
-        spaced = join is None
+        spaced = best_bare
         if spaced and prev is None:
             return []
-        pos = best if spaced else join.end()
+        pos = best_join.end()
 
 
 def printed_address_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None,
