@@ -16317,8 +16317,7 @@ def _pa_mishnah_governor(bracket):
     owner = _pa_owner(bracket)
     if (_PA_MISHNAH_RAMBAM_RE.search(' '.join(words))
             or any(_PA_MISHNAH_HILKHOT_RE.fullmatch(word) for word in words[-3:])
-            # "במל"מ ה' ביכורים (פ"ב ה"ט)"; before a bracket, "עובדי ה' (אבות ב, ד)", it is the Name.
-            or words and words[-1].endswith("ה'") and bracket.text[bracket.open] not in _PA_OPEN):
+            or words and words[-1].endswith("ה'")):  # "במל"מ ה' ביכורים (פ"ב ה"ט)"
         return 'rambam', None
     if _PA_MISHNAH_COMMENTARY_RE.search(' '.join(words)):
         return None, owner or (0, words[-1])
@@ -16343,7 +16342,7 @@ def _pa_mishnah_governor(bracket):
                 or i and re.match("ו?(?:ל|במשנ)", word) and (
                     not _PA_MISHNAH_SEE_RE.fullmatch(words[i - 1])
                     and _paren_daf_owned_word(words[i - 1])  # "בש"ק לירושלמי", "רש"ש במשניות"
-                    or words[i - 1] in ('ליקוטים', 'בליקוטים', 'גדול'))  # "אור גדול במשניות"
+                    or words[i - 1] in ('ליקוטים', 'בליקוטים', 'גדול', 'סדר'))  # "אור גדול במשניות"
                 or word.endswith('משנת') and i + 1 < len(words) and words[i + 1] != 'חסידים'  # Avot
                 and not _PA_MISHNAH_LOCATION_RE.fullmatch(words[i + 1])):  # "משנת רב יוסף"
             return None, owner or (back, words[i])
@@ -16552,13 +16551,14 @@ def _pa_mishnah(bracket, pos, prev):
 
 _PA_MISHNAH_NAMED_RE = re.compile(
     r"(?<![א-ת\"'])(?P<lead>(?:(?:ו?[שדכ]?[בדלמה]?(?:מסכת|מס'|סוף|ריש|שלהי|שילהי)|ו?[שדכ]?ב?מ')[ ]+)*)"
-    r"(?P<prefix>ו?[שדכ]?[בדלמה]?)" + _PA_MISHNAH_NAME + r"[ ]*$")
+    r"(?P<prefix>ו?[שדכ]?[בדלמ]?)" + _PA_MISHNAH_NAME + r"[ ]*$")
 
 
 def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None,
                             rejected=()):
     """(start, end, Ref) of each "<tractate> (<chapter and unit>)": "כדתנן בבכורים (פ"א מ"ד)",
-    "בירושלמי דביצה (פ"ב הל' ד')", "בתוספתא דב"ק (פ"ט ה"ה)".
+    "בירושלמי דביצה (פ"ב הל' ד')", "בתוספתא דב"ק (פ"ט ה"ה)". A name with an article is
+    no tractate: "משנת השבת (פרק ו)" is a book.
 
     The chapter must be printed as one ("פ"א", "פרק א"). The arguments are
     printed_address_citations'; the work is chosen by the same rules.

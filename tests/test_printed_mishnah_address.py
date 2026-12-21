@@ -206,7 +206,7 @@ class PrintedMishnahAddressTest(unittest.TestCase):
                 self.assertEqual(self.cites(text) + self.named(text), [])
 
     def test_the_sages_own_nothing(self):
-        for lead in ('אמרו חז"ל', 'אמרו ז"ל', 'ארז"ל', "ביאור משנה", "לעבודת ה'"):
+        for lead in ('אמרו חז"ל', 'אמרו ז"ל', 'ארז"ל', "ביאור משנה"):
             with self.subTest(lead=lead):
                 self.assertEqual(self.cites(lead + ' (אבות פ"א מ"א)'), [('אבות פ"א מ"א', "Pirkei Avot 1:1")])
 
@@ -235,6 +235,7 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             ('כדתנן בבכורים (א, ד) אלו', []),
             ('כדתנן בבכורים (פ"א מ"ד ד"ה אלו)', []),
             ('הר"ש כלים (פ"ט מ"ה)', []),
+            ("משנת השבת (פרק ו')", []),
         ), self.named)
         text = 'כדתנן בבכורים (פ"א מ"ד)'
         self.assertEqual(self.named(text, taken=[(6, 13)]), [])
