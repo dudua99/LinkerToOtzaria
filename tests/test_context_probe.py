@@ -262,8 +262,12 @@ class LineEntityFlagsTest(unittest.TestCase):
 
     def test_ineligible_planned_line_has_no_entity_and_eligible_gap_fails(self):
         delta = _delta(_with_line(OLD, 1, "מחבר חדש"))
-        new = _with_line(OLD, 1, "<h2>x</h2>")
+        new = _with_line(OLD, 1, "<img src=x>")
         self.assertFalse(self.flags(new, delta, _Bundle({}))[1])
+        # A heading has no entity, yet it ends the "שם" history: it is flagged so a
+        # probe never reuses lines across an added, dropped or moved one.
+        new = _with_line(OLD, 1, "<h2>x</h2>")
+        self.assertTrue(self.flags(new, delta, _Bundle({}))[1])
         new = _with_line(OLD, 1, "מחבר חדש")
         with self.assertRaises(RuntimeError):
             self.flags(new, delta, _Bundle({}))

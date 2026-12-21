@@ -168,6 +168,12 @@ def is_ner_eligible_line(content: str) -> bool:
     return len(_HEBREW_RE.findall(visible)) >= 2
 
 
+def heading_line_indices(lines) -> list[int]:
+    """The sorted indices of a book's <hN> rows, which transport_batches never sends."""
+    return sorted(line_index for line_index, content, _ in lines
+                  if is_heading_line(content) or _BP_HEADING_LINE_RE.match(content or ""))
+
+
 def transport_batches(lines, selected_indices=None):
     """Yield deterministic, content-bounded NER/resolver batches.
 
@@ -1962,7 +1968,7 @@ class IbidContext:
     exposes the contract rather than silently making output batch-size dependent.
     """
 
-    IBID_STATE_SCHEMA = 5
+    IBID_STATE_SCHEMA = 6
 
     def __init__(self):
         self.initialized = False
@@ -1976,6 +1982,12 @@ class IbidContext:
         # The verse when that preceding citation is one Sefaria itself did not
         # resolve (a recovered Tanakh citation): Sefaria's own "שם" never saw it.
         self.recovered_citation = None
+        # process_batch's guards over a dropped bare portion word and a restored "שם"
+        # history (see there): line-crossing state, so it crosses batches as well.
+        self.lemma_dropped = False
+        self.portion_context = None  # (portion Ref, word, lemma words, line)
+        self.history_restored = False  # (line, end)
+        self.history_stopped = False
 
     def state(self, book_key, batch_start: int, batch, shard_sha256: str) -> dict:
         """The whole cross-batch state, as normalized ref strings.
@@ -2010,6 +2022,14 @@ class IbidContext:
             "recovered_citation": (
                 None if self.recovered_citation is None else self.recovered_citation.normal()
             ),
+            "lemma_dropped": bool(self.lemma_dropped),
+            "portion_context": None if self.portion_context is None else {
+                "ref": self.portion_context[0].normal(), "word": self.portion_context[1],
+                "lemma_words": list(self.portion_context[2]), "line": int(self.portion_context[3]),
+            },
+            "history_restored": (None if self.history_restored is False
+                                 else [int(self.history_restored[0]), int(self.history_restored[1])]),
+            "history_stopped": bool(self.history_stopped),
         }
 
     def restore_state(self, state, ref_factory, book_key, batch_start, batch, shard_sha256) -> None:
@@ -2061,10 +2081,39 @@ class IbidContext:
                         tuple(ref_factory(r) for r in previous["refs"]),
                         None if previous["trusted_ref"] is None else ref_factory(previous["trusted_ref"]))
         recovered = None if recovered is None else ref_factory(recovered)
+        lemma_dropped = state.get("lemma_dropped")
+        history_stopped = state.get("history_stopped")
+        if type(lemma_dropped) is not bool or type(history_stopped) is not bool:
+            raise RuntimeError("malformed portion lemma state")
+        if "portion_context" not in state or "history_restored" not in state:
+            raise RuntimeError("missing portion lemma state")
+        portion = state["portion_context"]
+        if portion is not None:
+            if (not isinstance(portion, dict)
+                    or set(portion) != {"ref", "word", "lemma_words", "line"}
+                    or not isinstance(portion["ref"], str) or not isinstance(portion["word"], str)
+                    or not isinstance(portion["lemma_words"], list)
+                    or not all(isinstance(w, str) for w in portion["lemma_words"])
+                    or type(portion["line"]) is not int or portion["line"] < 0):
+                raise RuntimeError("malformed portion context state")
+            portion = (ref_factory(portion["ref"]), portion["word"], tuple(portion["lemma_words"]),
+                       portion["line"])
+        restored = state["history_restored"]
+        if restored is None:
+            restored = False
+        elif (not isinstance(restored, list) or len(restored) != 2
+              or not all(type(v) is int and v >= 0 for v in restored)):
+            raise RuntimeError("malformed restored history state")
+        else:
+            restored = (restored[0], restored[1])
         self.resolved_refs = resolved
         self.last_emitted_ref = emitted
         self.previous_citation = previous
         self.recovered_citation = recovered
+        self.lemma_dropped = lemma_dropped
+        self.portion_context = portion
+        self.history_restored = restored
+        self.history_stopped = history_stopped
         self.initialized = True
 
     @staticmethod
@@ -2462,12 +2511,13 @@ def process_book(
     ibid_context = IbidContext() if requires_book_context(lines) else None
     positions = talmud_positions(bk, lines, context_ref_factory)
     labels = recurring_heading_labels(lines)
+    headings = heading_line_indices(lines)
     for batch_start, batch in transport_batches(lines):
         heartbeat()
         batch_records, batch_words = process_batch(
             linker, bk, batch, skipped_log, batch_start=batch_start, precomputed=precomputed,
             context_ref_factory=context_ref_factory, ibid_context=ibid_context,
-            talmud_positions=positions, heading_labels=labels,
+            talmud_positions=positions, heading_labels=labels, heading_lines=headings,
         )
         records.extend(batch_records)
         words += batch_words
@@ -2507,7 +2557,7 @@ def _with_commentary_dh_retry(citations, content):
 def process_batch(
     linker, bk, batch, skipped_log, *, batch_start=0, precomputed=None,
     context_ref_factory=None, metrics=None, ibid_context=None, talmud_positions=None,
-    heading_labels=None,
+    heading_labels=None, heading_lines=None,
 ):
     """Link one transport batch, optionally continuing a book's ibid history.
 
@@ -2515,6 +2565,10 @@ def process_batch(
     context Sefaria cannot parse, for relative-citation recovery only.
     ``heading_labels`` (from :func:`recurring_heading_labels`) names the work a
     line quotes, for recovered Tanakh citations and bare portion labels only.
+    ``heading_lines`` (from :func:`heading_line_indices`, over the whole book) are
+    the <hN> rows: transport batches never carry them, yet no "שם" reaches back
+    across one. Production callers must pass it; without it only the headings
+    inside ``batch`` are seen (direct calls in tests).
     """
     started = time.perf_counter()
     cpu_started = time.process_time()
@@ -2595,18 +2649,27 @@ def process_batch(
     quote_rebase = None
     # A line opened with a bare portion word we dropped ("מקץ - ..."), and no citation
     # has been emitted since: a bare "(שם)" now means that lemma's verse.
-    lemma_dropped = False
-    # (portion ref, word, lemma words) of the last bare portion word dropped, until a
-    # citation is emitted or a heading starts a new source: a following "(שם ...)" may
+    # These four, like the history above, continue across transport batches through
+    # ibid_context (and its checkpoint), so a book's links never depend on where its
+    # batches happen to be cut.
+    lemma_dropped = getattr(ibid_context, "lemma_dropped", False)
+    # (portion ref, word, lemma words, line) of the last bare portion word dropped, until
+    # a citation is emitted or a heading starts a new source: a following "(שם ...)" may
     # still continue its book (see portion_ibid_ref).
-    portion_context = None
+    portion_context = getattr(ibid_context, "portion_context", None)
     # (line, end) of a dropped non-citation over which the "שם" history was restored,
-    # while nothing has been emitted since: a printed address no citation placed ends it.
-    history_restored = False
-    heading_line = None  # the last <hN> line: a "שם" never reaches back across it
+    # while nothing has been emitted since: a printed address no citation placed ends it,
+    # on that line or on any line after it (history_stopped).
+    history_restored = getattr(ibid_context, "history_restored", False)
+    history_stopped = getattr(ibid_context, "history_stopped", False)
+    headings = sorted(set(heading_lines or ()).union(
+        li for li, content, _ in batch if _BP_HEADING_LINE_RE.match(content or "")))
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
-        if _BP_HEADING_LINE_RE.match(content or ""):
-            heading_line, portion_context = line_index, None
+        # The last <hN> line at or before this one: a "שם" never reaches back across it.
+        at = bisect.bisect_right(headings, line_index) - 1
+        heading_line = headings[at] if at >= 0 else None
+        if portion_context is not None and heading_line is not None and heading_line > portion_context[3]:
+            portion_context = None
         # Digest the exact content the offsets index, so the build can drop this line's
         # links if the source book changed before Phase-2 applies them (cross-cycle drift).
         src_hash = content_hash(content)
@@ -2619,6 +2682,9 @@ def process_batch(
         # SAME content string in UTF-16 units. They diverge only past a non-BMP char
         # (each adds one extra UTF-16 unit) — convert exactly, on the rare lines only.
         has_non_bmp = any(ord(c) > 0xFFFF for c in content)
+        # code point -> UTF-16 offset, built once per line (never a prefix rescan per record)
+        u16_at = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in content),
+                                           initial=0)) if has_non_bmp else None
         marker_end = leading_hebrew_numeral_marker_end(content)
         relative_source = context_object if bk.source_name == "Sefaria" else None
         base_source = bool(_bavli_tractate_itself(getattr(relative_source, 'index', None)))
@@ -2651,7 +2717,7 @@ def process_batch(
                             # right after it, narrows that record to the segment (display only).
                             new_end = dh_retry[2]
                             if has_non_bmp:
-                                new_end += sum(1 for c in content[:new_end] if ord(c) > 0xFFFF)
+                                new_end = u16_at[new_end]
                             records[at] = dataclasses.replace(
                                 prior, target_ref=dh_retry[0].normal(), end=max(prior.end, new_end))
                             continue
@@ -2666,7 +2732,7 @@ def process_batch(
                             if re.fullmatch(r'[\s)\],]*', _QUOTE_HTML_TAG_RE.sub('', content[emitted_end:tail])):
                                 new_end = dh_retry[2]
                                 if has_non_bmp:
-                                    new_end += sum(1 for c in content[:new_end] if ord(c) > 0xFFFF)
+                                    new_end = u16_at[new_end]
                             records[at] = dataclasses.replace(
                                 prior, target_ref=dh_retry[0].normal(), end=max(prior.end, new_end))
                             continue
@@ -2691,13 +2757,14 @@ def process_batch(
                 relative = has_raw_part_type(rr, "RELATIVE") and not avodah_zarah_misread_relative(
                     rr, content, heading_labels.get(line_index) if heading_labels else None)
                 if (history_restored is not False and dh_retry is None and has_raw_part_type(rr, "IBID")
-                        and _BP_UNPLACED_DAF_RE.search(_fp_plain(
+                        and (history_stopped or _BP_UNPLACED_DAF_RE.search(_fp_plain(
                             content[history_restored[1]:rr.raw_entity.span.range[0]]
-                            if history_restored[0] == line_index else content[:rr.raw_entity.span.range[0]]))):
+                            if history_restored[0] == line_index else content[:rr.raw_entity.span.range[0]])))):
                     # ספר התשב"ץ 972: "(כ"ב ע"ב) ... (תניא) [תנן] התם (ק"ד ע"ב) ... (שם ק"ה ע"ב)":
                     # the restored history reaches no further than a printed address no
                     # citation placed; this "שם" is that unknown tractate, not Ketubot.
                     last_ref, previous, recovered_citation, history_restored = None, None, None, False
+                    history_stopped = False
                 ref = None if failed else _pick_ref(rr, last_ref)
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
@@ -2707,7 +2774,7 @@ def process_batch(
                 history_before = (last_ref, previous, recovered_citation)
                 portion_continued = None
                 if portion_context is not None and dh_retry is None and not failed:
-                    portion_continued = portion_ibid_ref(rr, *portion_context)
+                    portion_continued = portion_ibid_ref(rr, *portion_context[:3])
                     if portion_continued is not None:
                         ref = portion_continued
                 if (portion_continued is None and lemma_dropped and dh_retry is None
@@ -3069,7 +3136,16 @@ def process_batch(
                         # Not a citation: transparent to the "שם" history, so the next
                         # "(שם ...)" keeps the citation before it.
                         last_ref, previous, recovered_citation = history_before
+                        opened_at = rr.raw_entity.span.range[0]
+                        if history_restored is not False and (history_stopped or _BP_UNPLACED_DAF_RE.search(_fp_plain(
+                                content[history_restored[1]:opened_at] if history_restored[0] == line_index
+                                else content[:opened_at]))):
+                            # "(לך) [לי] ... (ק"ד ע"ב) ... (לך) [לי] ... (שם שם יג)": an address no
+                            # citation placed already ended the restored history; a second
+                            # non-citation must not bring it back.
+                            last_ref, previous, recovered_citation = None, None, None
                         history_restored = (line_index, end) if last_ref is not None or previous is not None else False
+                        history_stopped = False
                         if bare_word:
                             if (previous is not None and heading_line is not None
                                     and previous[0] < heading_line):
@@ -3081,7 +3157,7 @@ def process_batch(
                             # "נח) (שם)": a numbered paragraph names no portion to continue.
                             numeral = re.fullmatch(r"[א-ת]+", bare) is not None and _is_canonical_numeral(bare)
                             portion_context = None if numeral else (
-                                ref, bare, bare_lemma_words(content, end) if lemma_at_start else ())
+                                ref, bare, bare_lemma_words(content, end) if lemma_at_start else (), line_index)
                             if lemma_at_start:
                                 lemma_dropped = True
                         continue
@@ -3207,7 +3283,7 @@ def process_batch(
                 if (lemma_dropped and portion_continued is None and portion_context is not None
                         and portion_context[2] and has_raw_part_type(rr, "IBID")
                         and not has_raw_part_type(rr, "NAMED")
-                        and not lemma_ibid_agrees(rr, ref, *portion_context[1:])):
+                        and not lemma_ibid_agrees(rr, ref, *portion_context[1:3])):
                     # "וירא ה' - ... (שם שם ה)": the same chapter is the lemma's, not the
                     # older citation's ("(בראשית יא ד)") the restored history continues.
                     # Only a "שם" is continued from that history: a citation that names its
@@ -3323,8 +3399,8 @@ def process_batch(
                 record_context = context_ref if relative_direction is not None else None
                 code_point_end = end  # the retry pass compares DH offsets in code points
                 if has_non_bmp:
-                    start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
-                    end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
+                    start = u16_at[start]
+                    end = u16_at[end]
                 records.append(LinkRecord(
                     book_key=bk, line_index=line_index,
                     start=start, end=end, target_ref=target_ref,
@@ -3335,7 +3411,7 @@ def process_batch(
                 emitted.setdefault(id(rr), (len(records) - 1, code_point_end))
                 lemma_dropped = False
                 portion_context = None
-                history_restored = False
+                history_restored = history_stopped = False
                 if passed_rebase is not None:
                     quote_rebase = passed_rebase
                 # A display upgrade preserves the resolver's proven base
@@ -3348,12 +3424,18 @@ def process_batch(
                 skipped_log(f"{bk.source_name}\t{bk.canonical_he_title}\t{line_index}\tcit\t{type(ce).__name__}: {ce}")
                 raise RuntimeError(
                     f"citation on line {line_index} failed: {type(ce).__name__}: {ce}") from ce
+        if history_restored is not False and not history_stopped:
+            # A printed address no citation placed, after the restore point on this
+            # line or anywhere on a later line (even one the NER found nothing on),
+            # ends the restored history for every "שם" after it, as on its own line.
+            history_stopped = bool(_BP_UNPLACED_DAF_RE.search(_fp_plain(
+                content[history_restored[1]:] if history_restored[0] == line_index else content)))
         # "ובסוכה (דף ה' ע"א)" linked to Yoma 5a from Sefaria's history: the printed
         # tractate governs its bracket (printed_tractate_decision). Display only; the
         # records' "שם" history is left as it was.
         if len(records) > line_first_record:
             def u16(at):
-                return at + sum(1 for c in content[:at] if ord(c) > 0xFFFF) if has_non_bmp else at
+                return u16_at[at] if u16_at is not None else at
             sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
                                           source_title=bk.canonical_he_title, source_ref=relative_source)
             kept = records[:line_first_record]
@@ -3366,8 +3448,12 @@ def process_batch(
                     continue
                 stop = min([u16(other[0]) for other in sites if other[0] >= site[1]]
                            + [r.start for r in line_records if r.start >= u16(site[1])] + [u16(len(content))])
-                # quote_after_citation reads code points: map the stop back (rarely differs)
-                stop_cp = next((cp for cp in range(site[1], len(content) + 1) if u16(cp) >= stop), len(content))
+                # quote_after_citation reads code points: map the stop back (rarely differs) to
+                # the first code point from the site's end whose UTF-16 offset reaches it.
+                if u16_at is None:
+                    stop_cp = min(max(stop, site[1]), len(content))
+                else:
+                    stop_cp = min(bisect.bisect_left(u16_at, stop, site[1]), len(content))
                 decision = printed_tractate_decision(content, site, record.target_ref, context_ref_factory, stop_cp)
                 if decision == 'keep':
                     kept.append(record)
@@ -3388,8 +3474,8 @@ def process_batch(
         if opening is not None:
             ref, start, end = opening
             if has_non_bmp:
-                start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
-                end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
+                start = u16_at[start]
+                end = u16_at[end]
             if not any(r.line_index == line_index and r.start < end and start < r.end for r in records) and (
                     not heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
                                                  context_ref_factory, _bracket_lead(content, start))):
@@ -3403,8 +3489,8 @@ def process_batch(
         for start, end, ref in fused_daf_citations(
                 content, [rr.raw_entity.span.range for rr in doc.resolved_refs], context_ref_factory):
             if has_non_bmp:
-                start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
-                end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
+                start = u16_at[start]
+                end = u16_at[end]
             if any(record.start < end and start < record.end for record in records[line_first_record:]):
                 continue
             if heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
@@ -3425,8 +3511,8 @@ def process_batch(
                                         context_ref_factory, _bracket_lead(content, start)):
                 continue
             if has_non_bmp:
-                start += sum(1 for c in content[:start] if ord(c) > 0xFFFF)
-                end += sum(1 for c in content[:end] if ord(c) > 0xFFFF)
+                start = u16_at[start]
+                end = u16_at[end]
             if any(record.start < end and start < record.end for record in records[line_first_record:]):
                 continue
             records.append(LinkRecord(
@@ -3436,6 +3522,10 @@ def process_batch(
         ibid_context.last_emitted_ref = last_ref
         ibid_context.previous_citation = previous
         ibid_context.recovered_citation = recovered_citation
+        ibid_context.lemma_dropped = lemma_dropped
+        ibid_context.portion_context = portion_context
+        ibid_context.history_restored = history_restored
+        ibid_context.history_stopped = history_stopped
     if metrics is not None:
         finished = time.perf_counter()
         metrics.update({
@@ -3665,6 +3755,7 @@ def process_book_checkpointed(
     # From the whole book: a batch may start mid-daf, below its heading.
     positions = talmud_positions(bk, lines, context_ref_factory)
     labels = recurring_heading_labels(lines)
+    headings = heading_line_indices(lines)
     for i, batch in transport_batches(lines, ner_indices):
         total_words += sum(len(content.split()) for _, content, _ in batch)
         heartbeat()
@@ -3748,6 +3839,7 @@ def process_book_checkpointed(
                 linker, bk, batch, skipped_log, batch_start=i, precomputed=precomputed,
                 context_ref_factory=context_ref_factory, metrics=metrics,
                 ibid_context=ibid_context, talmud_positions=positions, heading_labels=labels,
+                heading_lines=headings,
             )
             write_started = time.perf_counter()
             refuse_to_commit_after_memory_trouble()
@@ -13430,7 +13522,7 @@ def printed_daf_members(text, names=frozenset()):
             member({4}, left, right, ambiguous=True)  # "ד' ב'": daf 4b, or "דף ב'"
             continue
         if (re.fullmatch(r"ו(?:[אב]'?|[סר]?ע\"[אב])", token) and last is not None
-                and last['side'] not in (None, token[-1].rstrip("'")[-1]) and not last.get('sealed')):
+                and last['side'] not in (None, token.rstrip("'")[-1]) and not last.get('sealed')):
             last['both'] = True  # "מז א וב", "ע"א וע"ב": both amudim of the daf
             numerals += 1
             continue
