@@ -28,6 +28,8 @@ TEXTS = {
     'Tosefta Sotah (Lieberman) 2': 'היה מגלגל עליה',
 }
 
+TRACTATE_NAMES = lb._tractate_names  # the tests below stand NAMES in for it
+
 
 class Ref:
     def __init__(self, text):
@@ -432,6 +434,24 @@ class OwnTractateTest(OtherWorkCase):
             self.assertEqual(self.read('בענין כלים [כ"ז ע"א] המניח את הכד ברשות', 'כ"ז ע"א', 'Kiddushin 27a'),
                              'Bava Kamma 27a')
             self.assertIs(self.read('כדאמרינן בשבת [כ"ז ע"א] הכד ברשות', 'כ"ז ע"א', 'Kiddushin 27a'), False)
+
+    def test_a_title_without_a_gemara_has_no_pages(self):
+        model = NS(Ref=Ref, library=None)
+        with mock.patch.dict('sys.modules', {'sefaria': NS(model=model), 'sefaria.model': model}):
+            lb._tractate_page_words.cache_clear()
+            self.addCleanup(lb._tractate_page_words.cache_clear)
+            for title in ('Avot', 'Mishnah Kelim'):  # no such title; a title without dapim
+                self.assertEqual(lb._tractate_page_words(title), ({}, {}))
+
+    def test_an_abbreviated_word_is_no_tractate(self):
+        books = [NS(title='Mishnah Eruvin', nodes=NS(all_node_titles=lambda _lang: ['משנה עירובין']))]
+        model = NS(library=NS(get_indexes_in_category=lambda *_args, **_kw: books))
+        with mock.patch.dict('sys.modules', {'sefaria': NS(model=model), 'sefaria.model': model}), \
+                mock.patch.object(lb, '_dh_tractate_aliases',
+                                  lambda: ({"עי'": 'Eruvin', "עירו'": 'Eruvin', 'ב"ק': 'Bava Kamma'}, '')):
+            TRACTATE_NAMES.cache_clear()
+            self.addCleanup(TRACTATE_NAMES.cache_clear)
+            self.assertEqual(TRACTATE_NAMES(), {'עירובין': 'Eruvin', "עירו'": 'Eruvin', 'ב"ק': 'Bava Kamma'})
 
     def test_a_commentary_page(self):
         for text, anchor, target, expected in (

@@ -11737,7 +11737,9 @@ def _tractate_names() -> dict:
                 owners[name[len("משנה "):]].add(index.title[len("Mishnah "):])
     for alias, title in _dh_tractate_aliases()[0].items():
         owners[alias].add(title)
-    return {name: next(iter(titles)) for name, titles in owners.items() if len(titles) == 1 and len(name) > 1}
+    # "עי'" (see), "כר'", "שב'" are ordinary words before they are Eruvin, Keritot and Shabbat.
+    return {name: next(iter(titles)) for name, titles in owners.items()
+            if len(titles) == 1 and len(name) > 1 and not re.fullmatch(r"[א-ת]{1,2}'", name)}
 
 
 _CHAPTER_END_RE = re.compile(
@@ -12065,7 +12067,15 @@ def _tractate_page_words(tractate: str) -> tuple:
     except ModuleNotFoundError:
         return {}, collections.Counter()  # unit tests without the library
     pages, held = {}, collections.Counter()
-    for section, segments in enumerate(Ref(tractate).text("he").text, 1):
+    try:
+        whole = Ref(tractate)
+    except Exception as error:
+        if not _is_catalog_miss(error):
+            raise
+        return pages, held
+    if not _bavli_tractate_itself(whole.index):
+        return pages, held  # "Kelim", "Avot": a book on one has no page of its own
+    for section, segments in enumerate(whole.text("he").text, 1):
         text = " ".join(segments) if isinstance(segments, (list, tuple)) else str(segments)
         words = [_page_word(word) for word in hebrew_quote_words(text)]
         if words:

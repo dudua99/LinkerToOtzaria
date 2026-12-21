@@ -283,7 +283,8 @@ All counts are of the last full run (2,831,110 records).
   (Mishnah Berurah), `ח"א` without `כלל` (Chayyei Adam), `פרק ד' מיתות`,
   `בראשית כ"ט בו`.
 - `chapter_of_named_tractate`: `מפרק בתרא | דיבמות` was read in the tractate cited
-  before (1,516 of 1,955 such records were in the wrong tractate).
+  before (1,516 of 1,955 such records were in the wrong tractate). The number of a
+  chapter never becomes a page of a book paged by daf (`הר"ן פ"ב דכתובות`).
 - `untitled_verse_ref`, `untitled_tosefta_ref`: a lone `(פסוק יב)` or `בתוספתא פ"ב`
   takes its book from the ibid history. The words beside it decide; without
   them the target stands only when it is the source's own chapter or tractate,
@@ -302,6 +303,10 @@ All counts are of the last full run (2,831,110 records).
   and 97 commentary pages move to the book's tractate, 755 and 198 are dropped. It never
   acts when the resolved tractate is named within 200 letters. `התוס' צ"ב` (needs
   explaining), `תוס' י"ט` (Yom Tov), `רש"י מ"ד`, `מ"ט` are no pages, in any book.
+  A third tractate named beside the page counts only when it has a Gemara
+  (`בענין כלים [כ"ז ע"א]`).
+- The tractate names these rules read leave out two-letter abbreviations: `לעי' [ח' ע"א]`
+  is "see above", not Eruvin.
 - `ibid_side_misread`: `[שם ע"ב]` read as daf, chapter or siman 72 (50 records).
 
 ### Marked portions (`marked_portion_ref`)
