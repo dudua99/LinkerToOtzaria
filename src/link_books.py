@@ -22043,7 +22043,7 @@ def printed_address_citations(content, taken, ref_factory, *, linker=None, sourc
 # is the writer's (_pa_owner), and only his own text on that page is linked (_pa_owned_ref).
 _WRITER_DAF_BRACKET_RE = re.compile(
     rf'(?P<open>[(\[])[ \t]*(?P<page>דף[ \t]*|ד[\'׳][ \t]*)?(?P<num>{_PAREN_DAF_NUMERAL})(?![א-ת{_FUSED_DAF_QUOTE}])'
-    rf'(?P<amud>{_PAREN_DAF_AMUD})?[ \t]*\.?(?P<caption>[ \t]*,?[ \t]*ו?[בס]{{0,2}}(?:תו?|ר)?ד(?:["״”]|[\'׳]{{2}})ה[ \t][^()\[\]]{{2,120}}|[ \t]*)'
+    rf'(?P<amud>{_PAREN_DAF_AMUD})?[ \t]*\.?(?P<caption>[ \t]*,?[ \t]*[בס]{{0,2}}(?:תו?|ר)?ד(?:["״”]|[\'׳]{{2}})ה[ \t][^()\[\]]{{2,120}}|[ \t]*)'
     rf'(?P<close>[)\]])')
 
 
@@ -22153,6 +22153,8 @@ def _writer_daf_ref(bracket, title, daf, side):
         owner, proven = owner._replace(clear=True), True
     if owner is None or not getattr(owner, 'clear', False) or proven and not _pa_caption(bracket, owner)[0]:
         return None
+    if owner.kind == 'caption' and owner.word.startswith('ו'):
+        return None  # "ועי' בכורות (י"ח:) ובתד"ה אקנויי", "(ס"ג ב' ותד"ה אסור)": the Gemara, and Tosafot on it
     if not proven and owner.kind != 'caption' and owner != _pa_owner_after(bracket, False):
         # "הקשו התוס' מחולין (ק"ב)" argue from the Gemara, "כתבו התוס' דבחולין (קט"ו) יליף" tell what it says,
         # and "פירש רש"י. ובמס' כריתות (כב, א) אוקימנא" goes on to it: there only a heading after the page
