@@ -13567,6 +13567,14 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False,
     unknown acronym, a second tractate): only a quotation from the daf accepts it.
     """
     clause, boundary = _paren_daf_clause(content, start)
+    if clause and not prefix.lstrip('ו').startswith('מ') and re.fullmatch("ו?ש?[במל](?:דבריהם|דבריו|לשונם|לשונו|ד')", clause[-1]):
+        # "התוס' מספקא להו כמבואר בד' בחולין (דף ל"ט)": in their words there; "ראיה לדבריהם מר"ה (כח)".
+        return None
+    if boundary == 'open':
+        outer = re.search(r'([^\s()\[\]<>]+)(?:\s|<[^<>]*>)*[(\[][^()\[\]]{0,120}$', content[max(0, start - 200):start])
+        name = _plain_quotes(outer[1]) if outer else ''
+        if name and (_dh_family(name) or _PHRASE_WRITER_RE.match(name)):
+            return None  # "עיין מאירי (פ"א דביצה [דף ו' ע"א]) גבי ..."
     own = alias_map[title]
     others = alias_map['']
     # "בפירקא קמא דסנהדרין", "בפרק בת' דביצה": the Aramaic and shortened spellings.
