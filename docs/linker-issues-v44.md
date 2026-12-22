@@ -202,6 +202,28 @@ result or emits nothing instead of guessing.
   numeral (vetoed by three quoted content words the daf lacks). The daf
   then passes every ordinary Bavli guard.
 
+### Review fixes (PR #31)
+- Book-wide state now crosses batch seams: the portion context (with the
+  line it was set on), the dropped-lemma flag and the restored-history
+  guard (where it was restored, and whether an unplaced daf address has
+  since stopped it) are carried in `IbidContext` and its checkpoint
+  sidecar (`IBID_STATE_SCHEMA` 6, validated field by field on restore).
+  The output no longer depends on where a batch ends.
+- Headings come from the whole book (`heading_line_indices`, passed as
+  `heading_lines`): headings are not NER-eligible, so a batch never held
+  them and the "a heading closes the portion context" guard never fired.
+- A re-restored history is checked against the text since the last
+  restore, in the same line or in later lines.
+- Incremental relink: a line that is a heading or holds an unplaced daf
+  address is flagged as moving the ibid context, and adding or removing
+  one forces the book's context probe to fail (full book), as an added
+  citation already did.
+- `printed_daf_members` read the last character of the last character
+  (`token[-1]...[-1]`), not of the token.
+- UTF-16 offsets in lines with characters outside the BMP are read from
+  one prefix table, not re-counted per span (a 16K-character line: 2.8 s
+  to 0.07 s).
+
 ## Validation
 
 - Unit and `process_batch` tests for every rule (see the test files
@@ -213,12 +235,12 @@ result or emits nothing instead of guessing.
   re-run on every changed book and was identical to the published output
   (noise floor 0).
 
-Final engine (`engine_src=5ac2c19caabca2dd`) against the published
+Final engine (`engine_src=c63ab4440bfeab47`) against the published
 release, whole library (8,372 books, 0 failed):
 
 | change | links |
 |---|---|
-| added | 83,371 |
+| added | 83,365 |
 | removed | 7,073 |
 | re-targeted (same span) | 437 |
 | re-spanned (added / removed) | 1,252 / 973 |
@@ -231,7 +253,8 @@ Blind QA, in two rounds:
    one-letter `סק"X` notes listed under "Not fixed". On those same 1,422
    books the final engine differs from that candidate by 47 changes: 45
    added links and one re-span. Nothing is removed.
-2. The final engine, on the remaining 6,950 books: 230 stratified cards.
+2. The pre-review engine (`engine_src=5ac2c19caabca2dd`), on the
+   remaining 6,950 books: 230 stratified cards.
 
 | kind | verdicts |
 |---|---|
@@ -247,110 +270,20 @@ adjoining words do not quote the note), and neither in 3 (an author's
 slip to a neighbouring note). The undecided case therefore keeps the
 printed N.
 
-## Open items, second round (`tests/test_dashed_verse_and_cut_words.py`, `tests/test_other_work_addresses.py`)
-
-All counts are of the last full run (2,831,110 records).
-
-### A dash between chapter and verse
-- `dashed_chapter_verse`: `(דברים כג-יט)`, which cannot be a range of chapters
-  (descending, equal, or past the book's last chapter), is chapter and verse.
-  About 1,050 of the 1,606 `<book> X-Y` were unlinked for this reason. After a
-  citation of the same chapter the resolver read the pair as verses X-Y of that
-  chapter (`(ויקרא כה-מא)` gave 25:25-41); the pair wins there too.
-- `dashed_verse_misread`: an ascending pair (`(בראשית ט-כא)`) stays a range
-  unless the quotation beside it is verse Y of chapter X. Without a quotation
-  (132) or with a stronger one elsewhere (83) nothing changes.
-- Never after a midrash (`מד' תהילים כא-יט`).
-
-### Numbers and words the NER cut
-- `cut_number_citation`: `(דברים ט"ו כ|"א)` was verse 20; the whole printed word
-  is the number. Letters that are no number (`ביבמות ד|"משולחן גבוה`) are dropped.
-- `whole_word_end`: an anchor covers the word it ends in (niqqud, `אעפ|"י`).
-- In all records no anchor is empty, beyond the line, inside a tag or in the middle
-  of a surrogate pair. Offsets that look beyond the visible text count the
-  bodies of `line_note` (lines snapshot, schema 7). 90,651 spans cross an unclosed inline tag
-  (`<b>`, `<small>`); the tag pair closes outside the anchor, which is harmless.
-
-### List marks (`bare_letter_misread`, `listed_number_ref`)
-- `(ברכות כא) (ב) השיב`: the second item of a list, not side b.
-
-### An address of another work (`other_work_ref`)
-- `responsa_code_misread`: `חת"ס (יו"ד סי' פ"א)`, `בחלק חו"מ סי' ד'`: a responsum, not
-  that siman of the Shulchan Arukh or the Tur. The untitled simanim that go on
-  from it on the line are dropped with it. Commentators who follow the code's
-  simanim keep their link.
-- `abbreviation_work_misread`: `בפ"ה מ"ב` (II Kings), `מ"ב, ע"א` and `תשו' מ"ב`
-  (Mishnah Berurah), `ח"א` without `כלל` (Chayyei Adam), `פרק ד' מיתות`,
-  `בראשית כ"ט בו`.
-- `chapter_of_named_tractate`: `מפרק בתרא | דיבמות` was read in the tractate cited
-  before (1,516 of 1,955 such records were in the wrong tractate). The number of a
-  chapter never becomes a page of a book paged by daf (`הר"ן פ"ב דכתובות`).
-- `untitled_verse_ref`, `untitled_tosefta_ref`: a lone `(פסוק יב)` or `בתוספתא פ"ב`
-  takes its book from the ibid history. The words beside it decide; without
-  them the target stands only when it is the source's own chapter or tractate,
-  or one cited or named just before.
-  Two words that no other verse N of these books has are enough for the resolved verse
-  (71 of 72 such records were right; the wrong one leaned on `היום הזה`, now excluded).
-- `midrash_on_book_ref` (`מד' תהלים פ"קו`), `yerushalmi_list_ref`.
-- `page_four_misread`: `(שבת ד' ע"א)` is page 4a or daf 71 (`ד'` for `דף`); 1,384
-  records had 71 or 72. The words around it are weighed against both pages: about 820 move
-  to page 4, 280 that nothing decides are dropped, the rest stay.
-- `prose_tractate_ref`: `בחולין בגיד הנשה [צ"ד א']` took its tractate from the citation
-  before. The words decide between the two tractates; 308 records move to the tractate the
-  sentence names, 97 are dropped (`ולא (לא)` among them).
-- `own_tractate_page`: a book on one tractate writes `כדאמרינן [ל"ד ע"ב]` and `רש"י מח:`
-  for its own pages, and the resolver gave them to an older citation's tractate. 920 dafs
-  and 97 commentary pages move to the book's tractate, 755 and 198 are dropped. It never
-  acts when the resolved tractate is named within 200 letters. `התוס' צ"ב` (needs
-  explaining), `תוס' י"ט` (Yom Tov), `רש"י מ"ד`, `מ"ט` are no pages, in any book.
-  A third tractate named beside the page counts only when it has a Gemara
-  (`בענין כלים [כ"ז ע"א]`).
-- The tractate names these rules read leave out two-letter abbreviations: `לעי' [ח' ע"א]`
-  is "see above", not Eruvin (`סנ'` alone has no other meaning and stays).
-- Before a daf that these rules leave undecided is dropped, `quote_sibling_ref` may still
-  prove another tractate by the quotation (`מפרק כל הבשר (ק"ו ע"א) דאמרינן ...` is Chullin,
-  read first in the tractate cited before). A tractate these rules did choose is not replaced
-  by it again.
-- `ibid_side_misread`: `[שם ע"ב]` read as daf, chapter or siman 72 (50 records).
-
-### Marked portions (`marked_portion_ref`)
-- Sefaria knows only `פרשת X`; `פ' X`, `פר' X`, `סדר X` always failed, and the NER
-  cuts `אחרי | מות`. About half are sections of another work (Sifrei, Zohar,
-  sermons), so the portion is linked only beside three words of its own.
-- `כי תצא אש` and `אחרי מות משה` are other verses, not portions.
-
-### "שם" after a printed address (`printed_ibid_citations`, `tests/test_printed_ibid.py`)
-- The line's citations are read once more in printed order, after every pass: each complete
-  address, whoever read it, is the *place* the next `שם` goes on from. The place, with what
-  is known against it, is kept in `IbidContext.printed_place` (state schema 7), so batch cuts
-  and checkpoints change nothing. The resolver's own history is not touched.
-- An existing `שם` link after an address the resolver never saw is read again from that
-  address, or dropped (`(שמואל א כח, יא) ... (שם י"ט)` was Psalms 19). After an address the
-  resolver did see, its `שם` links stay as they are.
-- A bracket that opens with `שם` and has no link is read by the printed-address families as if
-  the place stood in the same bracket: `(שם ו ע"ב)`, `(שם שם ב)`, `(שם פסוק ג)`, `(שם פ"ב מ"ג)`,
-  `[שם]`. `(שם ה)` after a verse is a chapter or a verse: the one that exists, or that the
-  quoted words are in. A bare `(שם)` after a verse is that verse, or the verse of its chapter
-  quoted there; with no quotation it is left alone.
-- What needs a proof (the quoted words, or a chapter of that tractate named before the
-  bracket): a writer or another work named on the way, a place that is a commentator's, a
-  bracket of several books, `דכתיב (שם)` after a page and `אמרו חז"ל (שם)` after a verse, a
-  bracket closing an extract that quotes a verse of its own, `[שם]` opening a gloss, and
-  an address after a citation that was not placed (`(שם)` alone there is that citation, and
-  stays unlinked). A heading ends the chain. A footnote has a
-  chain of its own.
-- `line_baseline.moves_ibid_context` flags every line with a bracket: such a line may move the
-  place even where the NER found nothing.
-
-### "לעיל", "לקמן" before a page (`relative_page_citations`, `tests/test_printed_ibid.py`)
-- `התוס' לקמן (דף ל"ח ע"א)` in a book on one tractate, at a line whose own page is known, when
-  the page is on the side the word names. A writer right before the word owns the page. A
-  writer, a book or another tractate named earlier in the sentence needs the quotation.
-  `בפירקין דלעיל (...)` keeps its own rules, `כמ"ש לקמן (...)` is the writer's own note, and a
-  book named `X על מסכת Y` stays unplaced (`talmud_positions`).
+The review fixes, re-run on the whole library (8,372 books, 0 failed),
+change 6 links against the pre-review engine, all removed, all in one
+book (`אספקלריה אותיות א - מ`), all a `שם` read through a portion or
+history set before an author heading. Each was checked against the
+text: 4 were wrong links that the pre-review engine had added (3
+Mishneh Torah, Berakhot 8 read as Deuteronomy 8 through `עקב`; a Zohar
+passage read as Numbers 22:2 through `בלק`); 2 were borderline (a
+commentary's verse, and the start of a portion, each reached across
+another author's heading and portion citation). Nothing is added or
+re-targeted.
 
 ## Not fixed (open)
 
+- A hyphen between chapter and verse, two-word parasha names: see `linker-recall-v45.md`.
 - Verse quotations in the Talmud without an address (needs a QUOTATION
   module).
 - #7617 (`<a data-ref>` links) is fixed in SeforimLibrary, not here.
@@ -367,16 +300,3 @@ All counts are of the last full run (2,831,110 records).
   to 8a:9, not 8a:12). A rule that dropped after-words ending in
   `כדאיתא <citation>` was tried and rejected: in a blind sample, 55 of
   the 60 narrowings it would have undone were right.
-- An ascending `<book> X-Y` without a quotation, and a marked portion name without
-  words of the portion beside it: nothing proves the reading.
-- `הרב"י בספרו יו"ד סי' N` is the code itself, `פלוני בספרו` another book: `בספרו` proves
-  neither (95 records with `בתשובה`, of which only `בתשובה`, `בתשובתו` are dropped).
-- `סי' N` against 100 + N: of all records whose target is not the printed number,
-  294 differ from it by exactly 100. 44 were read, and none is a misreading.
-  `סקי"ג` that may be 13 or 113 is decided by no text beside it.
-- Wrong links seen in the sample whose cause cannot be decided safely:
-  a `ס"ק N` after another commentator read as the Mishnah Berurah (`דור המלקטים`);
-  `מ"ב סימן N` in books that preceded the Mishnah Berurah (`הרי בשמים`, `כף החיים`);
-  `ח"א כלל N` of `בית האוצר`; `בנדה ג' שם` read as the Mishnah; sections of the Mekhilta or the
-  Sifra read as portions (`אספקלריה`, about 60); bold folio headings
-  (`<b>סא.</b>`, about 25); and addresses misprinted in the book itself.
