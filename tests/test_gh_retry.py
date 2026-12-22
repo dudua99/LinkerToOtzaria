@@ -175,6 +175,14 @@ class ReleaseInputsTest(Sandbox):
         self.assertNotEqual(self.bash(*self.routes["workflow"]).returncode, 0)
         self.assertLess(self.calls("digest"), 200)
 
+    def test_a_missing_handoff_also_waits_for_the_parents_upload(self):
+        self.inject(("digest", "absent"), ("digest", "absent"))
+        result = self.bash(*self.routes["workflow"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "inputs/lines_snapshot.db").read_bytes(), self.database)
+        self.assertEqual(self.calls("lines_snapshot.db.zst"), 1)
+        self.assertEqual(self.sleeps(), ["sleep 30", "sleep 30"])
+
 
 @unittest.skipUnless(shutil.which("zstd"), "the inputs are zstd archives")
 class ArtifactStoreTest(Sandbox):
