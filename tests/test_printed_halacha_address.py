@@ -1,0 +1,247 @@
+"""Brackets that hold an address in Mishneh Torah, the Tur, the Shulchan Arukh or a writer on them."""
+import re
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_recovery_evidence import NS, lb
+
+TEXTS = {
+    "Mishneh Torah, Marriage 15:6": "ולא ישא אדם עקרה וזקנה ואיילונית וקטנה שאינה ראויה לילד",
+    "Mishneh Torah, Marriage 15:7": "לא ישא אדם אשה ודעתו לגרשה ולא תהיה יושבת תחתיו ומשמשתו",
+    "Chayyei Adam 67:5": "המשתחוה לקבלת התורה ביום השבועות יאמר הלל שלם בציבור",
+    "Chayyei Adam, Shabbat and Festivals 67:5": "המנורה שהדליקו בו נר שבת נעשה בסיס לנרות ואסור לטלטל המנורה",
+    "Minchat Chinukh 251:10": "אפילו בתולש בידו שער פיאות הראש יהא חייב והביא ראיה מתוספתא",
+}
+SIMANIM = {"Orach": 697, "Yoreh": 403, "Even": 178, "Choshen": 427}
+
+
+class Ref:
+    """An address of a work laid out by two numbers; the first is bounded by the section of the code."""
+
+    def __init__(self, name):
+        found = re.fullmatch(r"(\D+?) (\d+)(?::(\d+))?(?:-(\d+))?", name)
+        if found is None:
+            raise ValueError(name)
+        title = found[1]
+        self.name = name
+        self.index = NS(title=title, categories=[], dependence=None, base_text_titles=[])
+        self.sections = [int(n) for n in found.groups()[1:3] if n]
+        self.toSections = self.sections[:-1] + [int(found[4] or self.sections[-1])]
+        part = next((last for word, last in SIMANIM.items() if f"{word} " in title), 0)
+        if "Mishneh Torah" in title:
+            part, second = 31, 40
+        else:
+            second = 70 if title.startswith("Shulchan Arukh,") else 160
+        if self.sections[0] > (part or 700) or self.sections[1:] and self.toSections[1] > second:
+            raise ValueError(name)
+
+    def normal(self):
+        return self.name
+
+    def is_empty(self):
+        return False
+
+    def contains(self, other):
+        return other.name == self.name or other.name.startswith(self.name + ":")
+
+    def all_segment_refs(self):
+        return [self]
+
+    def starting_ref(self):
+        return self
+
+    ending_ref = starting_ref
+
+    def is_range(self):
+        return self.sections != self.toSections
+
+
+def target(ref):
+    held = [(name, lb.hebrew_quote_words(text)) for name, text in TEXTS.items()
+            if name == ref.name or name.startswith(ref.name + ":")]
+    return lb._QuoteTarget(held) if held else None
+
+
+class PrintedHalachaAddressTest(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(lb, "_PA_FAMILIES", (lb._pa_halacha,)).start()
+        mock.patch.object(lb, "_qe_target", side_effect=target).start()
+        mock.patch.object(lb, "clause_names_a_work", return_value=False).start()
+        for name in ("_pa_tractate_names", "_pa_scripture_words"):
+            mock.patch.object(lb, name, return_value=frozenset()).start()
+        mock.patch.object(lb, "_pa_commentaries", return_value=({}, frozenset(), frozenset())).start()
+
+    def cites(self, text, **kwargs):
+        return [(text[s:e], ref.normal()) for s, e, ref in lb.printed_address_citations(text, [], Ref, **kwargs)]
+
+    def check(self, cases, **kwargs):
+        for text, *expected in cases:
+            with self.subTest(text):
+                self.assertEqual([target for _, target in self.cites(text, **kwargs)], expected)
+
+    def test_mishneh_torah(self):
+        self.check([
+            ('וכן פסק הרמב"ם (פ"א מה\' חגיגה) דהוא מן התורה', "Mishneh Torah, Festival Offering 1"),
+            ('וכן פסק הרמב"ם (פי"ד מהל\' מלוה ה"י) דסובר', "Mishneh Torah, Creditor and Debtor 14:10"),
+            ('דעת הרמב"ם ז"ל [הל\' שבת פ"ב ה"ג] דפקוח נפש', "Mishneh Torah, Sabbath 2:3"),
+            ('ועיין (רמב"ם הלכות תשובה פ"ג ה"ב) דכל אחד', "Mishneh Torah, Repentance 3:2"),
+            ('ועיין (רמב"ם הלכות תשובה ג, ד) דכל אחד', "Mishneh Torah, Repentance 3:4"),
+            ('והרמב"ם (פי"א ממכירה הט"ו) כתב', "Mishneh Torah, Sales 11:15"),
+            ('והרמב"ם (מכירה פי"א הט"ו) כתב', "Mishneh Torah, Sales 11:15"),
+            ('פסק הרמב"ם (פרק ג\' מהלכות תשובה הלכה א\', ב\') שאין', "Mishneh Torah, Repentance 3:1",
+             "Mishneh Torah, Repentance 3:2"),
+            ('פסק הרמב"ם (פ"א מה\' אישות ה"ד ופט"ו מה\' מכירה ה"ה) דכל', "Mishneh Torah, Marriage 1:4",
+             "Mishneh Torah, Sales 15:5"),
+            ('כתב הרמב"ם (הל\' יו"ט פ"ו הי"ד-ט"ו) אבל היום', "Mishneh Torah, Rest on a Holiday 6:14-15"),
+        ])
+
+    def test_bare_hilkhot_need_rambam(self):
+        self.check([
+            ('כמבואר בסוגיא (פי"א ממכירה הט"ו) ע"ש',),
+            ('כתב הרמב"ם בפיהמ"ש (פ"ג מ"א) דטעם חזקת',),  # a mishnah, not "ממאכלות אסורות"
+            ('בפרק שני ממסכת זו (הל\' ת"ת פ"א ה"ד) איתא',),  # also in the Shulchan Arukh HaRav
+        ])
+
+    def test_writers_on_rambam(self):
+        self.check([
+            ('יעוי\' בכס"מ (פ"ה מהלכות מעילה ה"ו), ומשמע', "Kessef Mishneh on Mishneh Torah, Trespass 5:6"),
+            ('ועי\' במל"מ (פ"ו מה\' מתנות עניים) שהאריך', "Mishneh LaMelech on Mishneh Torah, Gifts to the Poor 6"),
+            ('ונעלם ממנו לשון ה"ה (פ"ה מה\' יו"ט ה"ו) שכתב', "Maggid Mishneh on Mishneh Torah, Rest on a Holiday 5:6"),
+            ('ותמה על הרמב"ם (פ"ט מה\' תרומות ה"ב) דבת כהן', "Mishneh Torah, Heave Offerings 9:2"),
+            # Not in the library, or not his own words there: nothing.
+            ('ובחי\' ר"ח הלוי (פ"י מהל\' שבת ה"ב) כתב',),
+            ('ועיין במרכבת המשנה (פ"ח מהלכות שבת הל"ד) ע"ש',),
+            ('פרי האדמה (הל\' מגילה פ"ב הי"ד) - לענין פורים',),
+            ('וכ"מ (פ"ב מהל\' שבת ה"ג) דמותר',),
+            ('ועיין בהגהות על הרמב"ם (פ"ב מהל\' שבת ה"ג) ע"ש',),
+        ])
+
+    def test_a_quotation_moves_the_halakhah(self):
+        self.check([('וכתב הרמב"ם (פט"ו מהל\' אישות ה"ו) לא ישא אדם אשה ודעתו לגרשה ולא תהיה יושבת תחתיו',
+                     "Mishneh Torah, Marriage 15:7")])
+
+    def test_the_codes(self):
+        self.check([
+            ('מבואר (שו"ע או"ח סי\' ש"ח סעיף ב) דכלי', "Shulchan Arukh, Orach Chayim 308:2"),
+            ('וכן פסק הרמ"א (יו"ד קכ"ז ס"ד) דנאמן', "Shulchan Arukh, Yoreh De'ah 127:4"),
+            ('כתב המחבר (חו"מ סימן כ"ה סי"ב בהגה) דאם', "Shulchan Arukh, Choshen Mishpat 25:12"),
+            ('ועיין (טוש"ע יו"ד סי\' א\' ס"ט) דאשה', "Shulchan Arukh, Yoreh De'ah 1:9"),
+            ('כתב הטור (או"ח סי\' ער"ב ס"ג) דמקדשין', "Tur, Orach Chayim 272"),
+            ('וכן הוא בטור ושו"ע (אה"ע סי\' ש"ן) דכל',),  # no such siman
+            ('כמבואר בש"ע אה"ע (סי\' ה\' סעי\' י"ב) דאסור', "Shulchan Arukh, Even HaEzer 5:12"),
+            ('הביאו הב"י (או"ח סי\' של"ג ד"ה כתב) ולא', "Beit Yosef, Orach Chayim 333"),
+            ('ועי\' ב"ח (א"ח סי\' תל"א) שכתב', "Bach, Orach Chayim 431"),
+            ('כתב הטור (חו"מ סי\' ש"ן) בשם', "Tur, Choshen Mishpat 350"),
+            ('פסק הרמ"א (או"ח סי\' תע"ג ס"ג וס"ה, סי\' תע"ו ס"ב) דאין', "Shulchan Arukh, Orach Chayim 473:3",
+             "Shulchan Arukh, Orach Chayim 473:5", "Shulchan Arukh, Orach Chayim 476:2"),
+        ])
+
+    def test_a_section_and_siman_alone_name_no_work(self):
+        self.check([
+            ('ולא מצינו בזה שום חילוק בין איש לאשה (או"ח סי\' ש"ח) דכולם',),
+            ('בשו"ת חכם צבי (או"ח סי\' ש"ח ס"ב) כתב',),
+            ('בירור הלכה (יו"ד סי\' קצ"ה סעי\' ה\').',),
+            ('ולאותו עדות אינו נפסל כלל לפני ההכרזה דקיי"ל (חו"מ סי\' ל"ד ס"ב) דצריך',
+             "Shulchan Arukh, Choshen Mishpat 34:2"),
+            ('כתב הט"ז (סי\' ב\' ס"ק א\') דאם',),  # four sections
+            ('כתב הט"ז (יו"ד סי\' שם ס"ק א\') דאם',),  # "there", not 340
+            ('כתב הט"ז (יו"ד ס"ט) דאם',),
+        ])
+
+    def test_the_commentators(self):
+        self.check([
+            ('כתב הש"ך (יו"ד סי\' ק"ב ס"ק ח\') דבכלים', "Siftei Kohen on Shulchan Arukh, Yoreh De'ah 102:8"),
+            ('ש"ך (יו"ד קכז סקי"ד)', "Siftei Kohen on Shulchan Arukh, Yoreh De'ah 127:14"),
+            ('ועיין (מג"א סי\' ש"ח ס"ק ה) דמוקצה', "Magen Avraham 308:5"),
+            ('ועיין (ט"ז יו"ד סי\' פ"ז סק"א) דחלב', "Turei Zahav on Shulchan Arukh, Yoreh De'ah 87:1"),
+            ('ובמשנ"ב <small>(תצח, עז)</small> כתב', "Mishnah Berurah 498:77"),
+            ('וכן בנתיבות (חו"מ סי\' שס"ג ס"ק ג\') כתב',
+             "Netivot HaMishpat, Beurim on Shulchan Arukh, Choshen Mishpat 363:3"),
+            ('כמבואר (או"ח סי\' ש"ח במג"א סק"ה) דמותר', "Magen Avraham 308:5"),
+            ('עיין (מג"א סי\' ש"ח ס"ק ה, ובמ"ב ס"ק י) דמותר', "Magen Avraham 308:5", "Mishnah Berurah 308:10"),
+            ('כתב הש"ך ביו"ד (סי\' רנ"ח ס"ק י"ד) דהקדש', "Siftei Kohen on Shulchan Arukh, Yoreh De'ah 258:14"),
+            # The code's se'if is not his note, and his note is not the code's se'if.
+            ('כתב הב"ש (אה"ע סי\' ד\' סעיף ב) דכהן', "Beit Shmuel 4"),
+            ('כתב השו"ע (חו"מ סי\' מ"ו ס"ק ל"ז) דעד',),
+            ('קושיית הט"ז ז"ל (ש"ע או"ח סי\' א\' סק"ג) דכל', "Turei Zahav on Shulchan Arukh, Orach Chayim 1:3"),
+        ])
+
+    def test_whose_words(self):
+        self.check([
+            ('הט"ז והש"ך (יו"ד סי\' פ"ז ס"ק ה) כתבו',),
+            ('הט"ז והש"ך (יו"ד סי\' פ"ז) כתבו', "Siftei Kohen on Shulchan Arukh, Yoreh De'ah 87"),
+            ('ובאור דוד על מג"א (סי\' א\' ס"ק א\') כתב',),
+            ('וכתב המג"א בשם הב"י (או"ח סי\' רמ"ח) דמותר',),
+            ('והקשה על הט"ז (או"ח סי\' תפ"א ס"ק ב) דלמה', "Turei Zahav on Shulchan Arukh, Orach Chayim 481:2"),
+            ('במחצית השקל (מג"א סי\' ב\' ס"ק ג) כתב',),
+            ('במשובב נתיבות (סי\' ל"ח ס"ק ב) כתב',),
+            ('הדב"ח (יו"ד סי\' ל\') כתב',),  # Divrei Chaim
+            ('שו"ת הב"ח (יו"ד סי\' ל\') כתב',),
+            ('כדאיתא סימן ט"ז (או"ח סי\' ל\') דכתב',),
+        ])
+
+    def test_kings_is_no_mishnah_berurah(self):
+        self.check([('כדכתיב (מ"ב ה, ב) וארם יצאו',), ('שנאמר (מ"א יז, א) ויאמר',),
+                    ('כתב (מ"ב רמ"ב, ה) דכבוד', "Mishnah Berurah 242:5")])
+
+    def test_books_of_numbered_rules(self):
+        self.check([
+            ('כתב החינוך (מצוה תצ"ז) דנוהג', "Sefer HaChinukh 497"),
+            ('ועי\' (ספר החינוך מצוה ק"פ) דנוהג', "Sefer HaChinukh 180"),
+            ('חכ"א (כלל נ"ח סעי\' א\') - לענין', "Chokhmat Adam 58:1"),
+            ('קיצור שו"ע (סי\' ק"מ סעי\' ג\') - לענין', "Kitzur Shulchan Arukh 140:3"),
+            ('בשו"ת חת"ס (או"ח סי\' ק"פ) דייק', "Responsa Chatam Sofer, Orach Chayim 180"),
+            ('נוב"ת (יו"ד סי\' נ"ו) - אם היה', "Noda BiYehudah II, Yoreh Deah 56"),
+            ('בנוב"י (יו"ד סי\' נ"ו) כתב',),  # of its two series, which?
+        ])
+
+    def test_numberings_a_quotation_must_settle(self):
+        self.check([
+            ('ח"א (כלל ס"ז סעי\' ה\') - "המנורה שהדליקו בו נר שבת נעשה בסיס לנרות"',
+             "Chayyei Adam, Shabbat and Festivals 67:5"),
+            ('ח"א (כלל ס"ז סעי\' ה\') - לענין',),
+            ('ח"א (כלל ק"ל סעי\' ה\') - לענין', "Chayyei Adam, Shabbat and Festivals 130:5"),
+            ('במנחת חינוך (מצוה רנ"א אות י\') אפילו בתולש בידו שער פיאות הראש יהא חייב והביא ראיה מתוספתא', "Minchat Chinukh 251:10"),
+            ('במנחת חינוך (מצוה רנ"א אות י\') האריך', "Minchat Chinukh 251"),
+        ])
+
+    def test_the_section_of_a_source_commentary(self):
+        source = NS(index=NS(title="Pitchei Teshuva on Shulchan Arukh, Yoreh De'ah", base_text_titles=None))
+        self.check([('ועיין בט"ז (סי\' קי"ח ס"ק ג) דכתב', "Turei Zahav on Shulchan Arukh, Yoreh De'ah 118:3"),
+                    ('ועיין בשו"ת חת"ס (סי\' קי"ח) דכתב',)], source_ref=source)
+
+    def test_other_print_and_what_blocks(self):
+        expected = "Siftei Kohen on Shulchan Arukh, Yoreh De'ah 102:8"
+        self.check([
+            ('כתב הש״ך (יו״ד סי׳ ק״ב ס״ק ח׳) דבכלים', expected),
+            ('כתב הש\'\'ך [יו\'\'ד סי\' ק\'\'ב ס\'\'ק ח] דבכלים', expected),
+            ('כתב ה<b>ש"ך</b> (יו"ד  סי\'  ק"ב <small>ס"ק ח</small>.) דבכלים', expected),
+            ('כתב הש"ך (יו"ד סי\' ק"ב ס"ק ח ע"ש) דבכלים', expected),
+            ('כתב הש"ך (יו"ד סי\' ק"ב ס"ק ח דלא כמנהג) דבכלים',),
+            ('כתב הש"ך (יו"ד סי\' ק"ב, ואולי ח) דבכלים',),
+            ('כתב הש"ך (יו"ד סי\' תתק"ב ס"ק ח) דבכלים',),
+            ('כתב הש"ך (יו"ד סי\' ) דבכלים',), ('כתב הש"ך (", \') דבכלים',), ('הש"ך (יו"ד סי\' ק"ב',),
+        ])
+
+    def test_the_span_is_the_address(self):
+        text = 'כתב הש"ך (עיין יו"ד סי\' ק"ב <b>ס"ק ח</b>, ע"ש) דבכלים'
+        self.assertEqual([found for found, _ in self.cites(text)], ['יו"ד סי\' ק"ב <b>ס"ק ח'])
+
+    def test_through_process_batch(self):
+        text = '\U0001F600 כתב הש"ך (יו"ד סי\' ק"ב ס"ק ח) וברמב"ם (פ"א מה\' חגיגה) דכל'
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=[])])
+        units = text.encode("utf-16-le")
+        records = lb.process_batch(linker, lb.BookKey("DictaToOtzaria", "x"), [(5, text, None)], lambda *_: None,
+                                   context_ref_factory=Ref)[0]
+        self.assertEqual([(units[2 * r.start:2 * r.end].decode("utf-16-le"), r.target_ref) for r in records], [
+            ('יו"ד סי\' ק"ב ס"ק ח', "Siftei Kohen on Shulchan Arukh, Yoreh De'ah 102:8"),
+            ('פ"א מה\' חגיגה', "Mishneh Torah, Festival Offering 1")])
+
+
+if __name__ == "__main__":
+    unittest.main()
