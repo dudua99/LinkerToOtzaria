@@ -223,7 +223,11 @@ class IncrementalProbeTest(unittest.TestCase):
         # An address read from the text, "שם" too, is what the next "שם" goes on from.
         for text in ("ועוד בזה (שם שם יג)", "כדאיתא [ברכות ה ע\"א]"):
             self.assertTrue(lbl.moves_ibid_context(text), text)
-        self.assertFalse(lbl.moves_ibid_context("ועוד בזה שם שם יג"))
+        # So is a page printed onto its "ד" (fused_daf_citations), with no bracket at all.
+        for text in ('וכן מבואר בסוטה דל"ג ע"ב דבר', 'עי\' פסחים דקי״א ע״ב', 'בסוטה <b>דל"ג</b>', 'בסוטה <b>ד</b>ל"ג'):
+            self.assertTrue(lbl.moves_ibid_context(text), text)
+        for text in ("ועוד בזה שם שם יג", "ועוד דבר דוד דאמר"):
+            self.assertFalse(lbl.moves_ibid_context(text), text)
 
 
 class BothAmudimTest(unittest.TestCase):

@@ -599,6 +599,9 @@ def placed_by_daf_headings(book: BookKey) -> bool:
 
 _CONTEXT_HEADING_RE = re.compile(r"^[\s\ufeff]*<h[1-6](?:\s|>)", re.IGNORECASE)
 _CONTEXT_BRACKET_RE = re.compile(r"[(\[]")
+# "בסוטה דל"ג ע"ב": a page printed onto its "ד", which is read without a bracket or the NER.
+_CONTEXT_FUSED_PAGE_RE = re.compile(r"""[\s>]ד[א-ת]{0,3}(?:["״”'׳’]|&)""")
+_CONTEXT_UNSEEN_RE = re.compile(r"<[^>]*>|[\u0591-\u05c7]")
 
 
 def moves_ibid_context(content: str) -> bool:
@@ -606,13 +609,16 @@ def moves_ibid_context(content: str) -> bool:
 
     A heading ends the history (no "שם" reaches back across it), and any bracket may
     hold an address read from the text, which the next "שם" goes on from, or one nothing
-    placed, which ends it (link_books.printed_ibid_citations). A context probe may reuse
+    placed, which ends it (link_books.printed_ibid_citations); so may a page printed onto
+    its "ד" (link_books.fused_daf_citations). A context probe may reuse
     an unchanged line only if no such line was added, dropped or moved, so these lines
     are flagged with the entity lines. A superset is safe: it only sends more books
-    through a whole-book pass. A line with neither moves nothing, whatever it says.
+    through a whole-book pass. A line with none of them moves nothing, whatever it says.
     """
     content = content or ""
-    return bool(_CONTEXT_HEADING_RE.match(content) or _CONTEXT_BRACKET_RE.search(content))
+    return bool(_CONTEXT_HEADING_RE.match(content) or _CONTEXT_BRACKET_RE.search(content)
+                or _CONTEXT_FUSED_PAGE_RE.search(content)
+                or _CONTEXT_FUSED_PAGE_RE.search(" " + _CONTEXT_UNSEEN_RE.sub("", content)))
 
 
 def requires_book_context(current_rows: list[tuple[int, str, str]]) -> bool:

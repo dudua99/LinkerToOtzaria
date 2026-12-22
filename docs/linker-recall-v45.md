@@ -144,7 +144,8 @@ All counts are of the last full run (2,831,110 records).
   stays unlinked). A heading ends the chain. A footnote has a
   chain of its own.
 - `line_baseline.moves_ibid_context` flags every line with a bracket: such a line may move the
-  place even where the NER found nothing.
+  place even where the NER found nothing. So does a line with a page printed onto its `ד`
+  (`בסוטה דל"ג ע"ב`), which `fused_daf_citations` reads without a bracket.
 
 ### "לעיל", "לקמן" before a page (`relative_page_citations`, `tests/test_printed_ibid.py`)
 - `התוס' לקמן (דף ל"ח ע"א)` in a book on one tractate, at a line whose own page is known, when

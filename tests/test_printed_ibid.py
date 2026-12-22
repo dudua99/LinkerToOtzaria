@@ -272,6 +272,24 @@ class OlderCitationTest(Fixture):
             found = lb.printed_ibid_citations(text, [mark], place, ref_factory, line_index=1)[0]
             self.assertEqual([ref for _, ref in found], changed)
 
+    def test_the_word_before_the_bracket_is_read_again_too(self):
+        lines = ['אמרו (שבת לא ע"א) דבר', 'ואמרו (סוטה ז.) ועוד שם (ח.) דבר ועוד (שם ט.) דבר']
+        found = self.book(lines, [self.NAMED, (1, 'שם (ח.', [('IBID', 'שם'), ('NUMBERED', 'ח.')], ['Shabbat 8a'])])
+        self.assertNotIn('Shabbat 8a', [target for _, _, target in found])
+        self.assertNotIn('Shabbat 9a', [target for _, _, target in found])
+
+    def test_an_anchor_over_two_brackets_changes_once(self):
+        lines = ['אמרו (שבת לא ע"א) דבר', 'ואמרו (סוטה ז.) ועוד שם (ח.) (ט.) דבר']
+        found = self.book(lines, [self.NAMED, (1, 'שם (ח.) (ט.', [('IBID', 'שם'), ('NUMBERED', 'ח.')], ['Shabbat 8a'])])
+        self.assertNotIn('Shabbat 8a', [target for _, _, target in found])
+
+    def test_a_side_read_as_page_72_is_read_again(self):
+        line = 'אמרו (שבת לא ע"א) דבר, ועוד (שם ע"ב) דבר ועוד (שם לג.) דבר'
+        side = (0, 'שם ע"ב', [('IBID', 'שם'), ('NUMBERED', 'ע"ב')], ['Shabbat 72'])
+        for ner in ([self.NAMED], [self.NAMED, side]):
+            self.assertEqual(sorted(target for _, _, target in self.book([line], ner)),
+                             ['Shabbat 31a', 'Shabbat 31b', 'Shabbat 33a'])
+
     def test_after_an_address_the_resolver_saw_nothing_moves(self):
         ibid = [('IBID', 'שם'), ('NUMBERED', 'ח.')]
         self.assertEqual(self.links('ואמרו דבר', 'שם ח.', ibid, 'Shabbat 8a'), [(1, 'שם ח.', 'Shabbat 8a')])

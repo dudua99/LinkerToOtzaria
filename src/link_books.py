@@ -2842,6 +2842,7 @@ def process_batch(
         line_first_record = len(records)
         bases = {}  # (start, end, target) of a record -> (citation, its base address, whether it links a commentary there)
         no_citations = set()  # id of a "citation" that proved to be none
+        misread_sides = set()  # id of a "(שם ע"ב)" read as page 72: the bracket is read again below
         citations = list(recoverable_citations(linker, doc.resolved_refs, content, relative_source,
                                                context_ref_factory))
         citation_starts = sorted(rr.raw_entity.span.range[0] for rr in citations)
@@ -2989,6 +2990,8 @@ def process_batch(
                             quote_after_citation(content, end, next((at for at in citation_starts if at >= end), None)),
                             rr, ref, context_ref_factory) or False
                     work_replaced = other is not False and other is not None
+                    if other is False and ibid_side_misread(ref, content, start, end):
+                        misread_sides.add(id(rr))
                     if other is False:
                         if ref.normal().startswith(("Shulchan Arukh, ", "Tur, ")):
                             foreign_code = (line_index, re.sub(r" \d.*", "", ref.normal()))
@@ -3728,7 +3731,8 @@ def process_batch(
         # model resolved and a rule above rejected whole stays rejected, unless the model
         # only guessed a place that does not exist: "(אבות ד כח)", "(רפ"ד דחלה)" as 3:284.
         rejected = [rr.raw_entity.span.range for rr in doc.resolved_refs
-                    if id(rr) not in emitted and not getattr(rr, "resolution_failed", False)
+                    if id(rr) not in emitted and id(rr) not in misread_sides
+                    and not getattr(rr, "resolution_failed", False)
                     and not getattr(rr, "is_ambiguous", False)
                     and (getattr(rr, "ref", None) is None or target_has_text(rr.ref))]
         resolved_spans = [rr.raw_entity.span.range for rr in doc.resolved_refs
@@ -3805,7 +3809,7 @@ def process_batch(
         linked = [mark for _, mark in marks]
         for rr in citations:
             start, end = rr.raw_entity.span.range
-            if id(rr) not in emitted and id(rr) not in no_citations and not any(
+            if id(rr) not in emitted and id(rr) not in no_citations and id(rr) not in misread_sides and not any(
                     mark.start < end and start < mark.end for mark in linked):
                 marks.append((None, _PrintedMark(start, end, None, False, False, False)))
         changed, added, printed_place = printed_ibid_citations(
@@ -3815,7 +3819,12 @@ def process_batch(
         for old, ref in changed:
             record = next(record for record, mark in marks if mark is old)
             at = next(at for at in range(line_first_record, len(records)) if records[at] is record)
-            if ref is None:
+            if ref is not None:
+                start = record.start if u16_at is None else bisect.bisect_left(u16_at, record.start)
+                end = record.end if u16_at is None else bisect.bisect_left(u16_at, record.end)
+                ref = _pa_tanakh_under_heading(label, ref, content, start, end, context_ref_factory)
+            if ref is None or cites_own_location(ref, relative_source) or heading_work_contradicts(
+                    label, ref, context_ref_factory, _bracket_lead(content, start)):
                 del records[at]
             else:
                 records[at] = dataclasses.replace(record, target_ref=ref.normal(), relative_direction=None, context_ref=None)
@@ -21351,7 +21360,7 @@ def zohar_page_ref(ref, content, start, end, ref_factory, *, linker=None, source
     Sefaria's reader of the page division counts wrongly after a run of skipped pages ("ח"ג
     רכ"ג ע"ב" opened 225a). Only an anchor that is a whole address is judged.
     """
-    text, at = _pa_view(content)
+    text, at = _pa_line_view(content)
     first, last = bisect.bisect_left(at, start), bisect.bisect_left(at, end)
     while first < last and text[first] in ' ([':
         first += 1
@@ -22905,7 +22914,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         place = None
     text, at = _pa_line_view(content)
     marks = sorted(marks, key=lambda mark: (mark.start, mark.end))
-    events, held = [], set()
+    events, held, read_again = [], set(), set()
     starts, longest = [mark.start for mark in marks], max((mark.end - mark.start for mark in marks), default=0)
     for open_at, close_at in _pa_brackets(text) if has_brackets else ():
         near = marks[bisect.bisect_left(starts, at[open_at] - longest):bisect.bisect_right(starts, at[close_at])]
@@ -22950,7 +22959,12 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         bracket = _PrintedBracket(text, open_at, close_at, content, raw_open, shut - 1, ref_factory, linker,
                                   source_title, source_ref, tagged)
         if linked:
-            again = linked[0].ibid and unseen and linked[0].start >= raw_open
+            # "שם (ח.)", with the word before the bracket, goes on from the place like "(שם ח.)".
+            again = linked[0].ibid and unseen and id(linked[0]) not in read_again and (
+                linked[0].start >= raw_open
+                or _PI_SHAM_RE.match(_pa_view(content[linked[0].start:raw_open])[0].lstrip()) is not None)
+            if again:
+                read_again.add(id(linked[0]))  # an anchor may touch two brackets
             first = reviewed(linked[0], bracket) if again else linked[0]
             last = first if len(linked) == 1 else linked[-1]
             several = len(linked) > 1 or _pi_more_places(text, at, open_at, close_at, linked)
