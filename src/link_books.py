@@ -20915,7 +20915,7 @@ def _pa_halacha_rambam_ref(bracket, printed, hilkhot, chapter, law, last, bare, 
     ref = _pa_halacha_ref(bracket, title, chapter, law, last)
     if ref is None or title != base or last or not single:
         return ref
-    return _pa_mishnah_checked(bracket, _pa_mishnah_quotes(bracket), ref, whole)[0]
+    return _pa_mishnah_checked(bracket.ref_factory, _pa_mishnah_quotes(bracket), ref, whole)[0]
 
 
 def _pa_halacha_doubtful_name(bracket):
