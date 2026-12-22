@@ -16,6 +16,7 @@ HELPER = ROOT / "ci/gh_retry.sh"
 
 # Serves assets from $ASSETS. Each line of $FAILURES is "asset<TAB>message" and is used
 # up by one request, after half of the asset was already written, like a cut connection.
+# "digest<TAB>absent": the release exists, but its asset is still being uploaded.
 FAKE_GH = r'''#!/usr/bin/env python3
 import hashlib, json, os, sys
 from pathlib import Path
@@ -38,6 +39,8 @@ if args[:2] == ["release", "download"]:
     target = Path(args[args.index("-D") + 1])
     for name in [args[i + 1] for i, value in enumerate(args) if value == "-p"]:
         note(name)
+        if name == "lines_snapshot.db.zst" and "\tabsent" in Path(os.environ["FAILURES"]).read_text():
+            sys.exit("no assets match the file pattern")
         out = target / name
         if out.exists() and "--clobber" not in args:
             sys.exit(f"{out} already exists (use `--clobber` to overwrite existing files)")
@@ -62,6 +65,7 @@ elif args[0] == "api" and "--paginate" in args:
 else:
     note("digest")
     message = failure("digest")
+    if message == "absent": sys.exit(0)
     if message: sys.exit(message)
     print(descriptor("lines_snapshot.db.zst")["digest"])
 '''
@@ -152,6 +156,24 @@ class ReleaseInputsTest(Sandbox):
                 self.assertNotEqual(self.bash(*command).returncode, 0)
                 self.assertEqual(self.calls("lines_snapshot.db.zst") - before, 1)
         self.assertEqual(self.sleeps(), [])
+
+    def test_a_rejected_handoff_waits_for_the_release_the_parent_is_still_uploading(self):
+        # SeforimLibrary dispatches this run as soon as the handoff is written, and uploads
+        # the same bytes meanwhile: a handoff that went bad must not fail the build.
+        handoff = self.root / "handoff"
+        bad = handoff / "snapshots" / self.env["SNAPSHOT_SHA256"] / "lines_snapshot.db.zst"
+        bad.parent.mkdir(parents=True)
+        bad.write_bytes(b"rotten")
+        self.env["LINKER_HANDOFF_DIR"] = str(handoff)
+        self.inject(("digest", "absent"), ("digest", "HTTP 502: Bad Gateway"), ("digest", "absent"))
+        result = self.bash(*self.routes["workflow"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "inputs/lines_snapshot.db").read_bytes(), self.database)
+        self.assertEqual(self.calls("lines_snapshot.db.zst"), 1)
+        # An upload that never comes ends the wait, and the run.
+        self.inject(*[("digest", "absent")] * 500)
+        self.assertNotEqual(self.bash(*self.routes["workflow"]).returncode, 0)
+        self.assertLess(self.calls("digest"), 200)
 
 
 @unittest.skipUnless(shutil.which("zstd"), "the inputs are zstd archives")
