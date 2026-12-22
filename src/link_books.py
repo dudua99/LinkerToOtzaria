@@ -68,6 +68,10 @@ NER_MAX_WAIT_SEC = int(os.environ.get("LINKER_NER_MAX_WAIT_SEC", "1800"))
 # RAM allows (e.g. 3e9 on a 22GB box with 2 workers) and keep the tight default for CI.
 RSS_CAP = float(os.environ.get("LINKER_RSS_CAP_BYTES", 1.8e9))
 GC_EVERY_BATCHES = max(1, int(os.environ.get("LINKER_GC_EVERY_BATCHES", "20")))
+# Near the cap a collection is worth its 2-3 seconds only once memory has grown by this
+# share of the cap since the last one: a full relink spent a third of its worker time on
+# 39,570 collections, after nearly every batch, that freed next to nothing.
+GC_GROWTH_SHARE = 0.02
 HEARTBEAT_SECONDS = max(5, int(os.environ.get("LINKER_HEARTBEAT_SECONDS", "30")))
 CLAIM_STALE_SEC = 900    # compatibility argument; the kernel lock is liveness authority
 RESCAN_WAIT_SEC = max(1, int(os.environ.get("LINKER_RESCAN_SECONDS", "60")))
@@ -986,6 +990,33 @@ def run_pool(worker_count, run_dir, master_label, child_setup, child_body, *,
     unclean = sorted(label for label, seen in codes.items() if seen and seen[-1] != 0)
     log(f"pool: exit codes {codes}" + (f"; unclean labels {unclean}" if unclean else ""))
     return 1 if unclean else 0
+
+
+_MEMORY_AFTER_GC = None  # this process's memory after its last full collection, or lower since
+
+
+def collection_due(current_rss: int, cap: float, batches: int) -> bool:
+    """Whether to run a full collection after this batch.
+
+    Every GC_EVERY_BATCHES batches of a book; near the cap (80%), when memory grew since the
+    last collection; and always above the cap, so that a recycle is judged on collected memory.
+    """
+    global _MEMORY_AFTER_GC
+    if _MEMORY_AFTER_GC is not None:
+        _MEMORY_AFTER_GC = min(_MEMORY_AFTER_GC, current_rss)
+    if batches % GC_EVERY_BATCHES == 0 or current_rss > cap:
+        return True
+    return current_rss >= cap * 0.8 and (
+        _MEMORY_AFTER_GC is None or current_rss - _MEMORY_AFTER_GC >= cap * GC_GROWTH_SHARE)
+
+
+def collect_garbage() -> tuple[int, int]:
+    """(objects collected, memory after it) of a full collection."""
+    global _MEMORY_AFTER_GC
+    import gc
+    collected = gc.collect()
+    _MEMORY_AFTER_GC = worker_memory_bytes()
+    return collected, _MEMORY_AFTER_GC
 
 
 def recycle_needed(current_rss: int, cap: float, processed: int) -> bool:
@@ -4778,15 +4809,13 @@ def process_book_checkpointed(
         # Drop batch-local resolved documents before measuring current RSS.  The
         # long-lived Sefaria caches remain; those are precisely what exec recycles.
         del records
-        import gc
         current_rss = worker_memory_bytes()
         gc_started = time.perf_counter()
         collected = 0
         gc_ran = False
-        if batches_this_life % GC_EVERY_BATCHES == 0 or current_rss >= cap * 0.8:
-            collected = gc.collect()
+        if collection_due(current_rss, cap, batches_this_life):
+            collected, current_rss = collect_garbage()
             gc_ran = True
-            current_rss = worker_memory_bytes()
         gc_done = time.perf_counter()
         if metric_log is not None:
             metric_log({
@@ -4802,8 +4831,7 @@ def process_book_checkpointed(
                 and not gc_ran):
             # Cyclic batch garbage is not book growth: collect once and judge again
             # before sending the book to the serialized heavy phase.
-            gc.collect()
-            current_rss = worker_memory_bytes()
+            _, current_rss = collect_garbage()
             growth = current_rss - memory_at_start
         if defer_when_heavy and HEAVY_BOOK_GROWTH_BYTES > 0 and growth > HEAVY_BOOK_GROWTH_BYTES:
             # The shard just written stays; the book resumes in the heavy phase under
