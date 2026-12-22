@@ -290,6 +290,51 @@ class OlderCitationTest(Fixture):
             self.assertEqual(sorted(target for _, _, target in self.book([line], ner)),
                              ['Shabbat 31a', 'Shabbat 31b', 'Shabbat 33a'])
 
+    def many(self, text, *ibids):
+        """The targets of the second line, whose "שם" links the resolver took from Shabbat."""
+        lines = ['אמרו (שבת לא ע"א) דבר', text]
+        ner = [self.NAMED] + [(1, anchor, [('IBID', 'שם'), ('NUMBERED', anchor.split()[-1])], [target]) for anchor, target in ibids]
+        found = [(at, target) for line, at, target in self.book(lines, ner) if line]
+        return [target for _, target in sorted(found, key=lambda link: text.index(link[0]))]
+
+    def test_every_link_of_a_bracket_is_read_again(self):
+        for text, expected in (
+                ('ואמרו (סוטה ז.) ועוד (שם ח., שם ט.) דבר ועוד (שם י.) דבר', ['Sotah 7a', 'Sotah 8a', 'Sotah 9a', 'Sotah 10a']),
+                ('ואמרו (סוטה ז.) ועוד (עיין שם ח., ושם ט.) דבר ועוד (שם י.) דבר', ['Sotah 7a', 'Sotah 8a', 'Sotah 9a', 'Sotah 10a']),
+                ('ואמרו (סוטה ז.) ועוד (שם ח.) (שם ט.) דבר ועוד (שם י.) דבר', ['Sotah 7a', 'Sotah 8a', 'Sotah 9a', 'Sotah 10a'])):
+            anchors = [(f'שם {page}', f'Shabbat {number}a') for page, number in (('ח.', 8), ('ט.', 9))]
+            for ibids in (anchors, anchors[:1], [*anchors, ('שם י.', 'Shabbat 10a')]):
+                with self.subTest(text=text, ibids=len(ibids)):
+                    found = self.many(text, *ibids)
+                    self.assertFalse([target for target in found if target.startswith('Shabbat')], found)
+                    if len(ibids) > 1:
+                        self.assertEqual(found, expected)
+
+    def test_a_link_under_doubt_is_judged_as_a_new_one(self):
+        """What keeps a "שם" without a link also ends the link the resolver made from an older citation."""
+        for between in ('(כ"ב ע"ב)', '(הלכות תשובה פ"ג)', 'וכתב הרמב"ם דבר אחר,', 'ובמסכת ברכות דף ז ע"א'):
+            text = f'ואמרו (סוטה ז.) ואחר כך {between} ולכן נראה לומר (שם ח.) דבר'
+            self.quoted = {}
+            with self.subTest(between=between):
+                self.assertEqual(self.many(text), ['Sotah 7a'])
+                self.assertEqual(self.many(text, ('שם ח.', 'Shabbat 8a')), ['Sotah 7a'])
+                self.quoted = {'Sotah 8a': 2}
+                self.assertEqual(self.many(text, ('שם ח.', 'Shabbat 8a')), ['Sotah 7a', 'Sotah 8a'])
+                self.quoted = {'Shabbat 8a': 2}
+                self.assertEqual(self.many(text, ('שם ח.', 'Shabbat 8a')), ['Sotah 7a', 'Shabbat 8a'])
+
+    def test_a_link_that_agrees_with_the_place_stays_under_doubt(self):
+        for text in ('ואחר כך (כ"ב ע"ב) ועוד (שם ח.) דבר', 'וכתב הרמב"ם דבר ועוד (שם ח.) דבר'):
+            with self.subTest(text=text):
+                self.assertEqual(self.many(text, ('שם ח.', 'Shabbat 8a')), ['Shabbat 8a'])
+
+    def test_the_doubt_reaches_a_link_on_a_later_line(self):
+        ibid = [(3, 'שם ח.', [('IBID', 'שם'), ('NUMBERED', 'ח.')], ['Shabbat 8a'])]
+        lines = ['אמרו (שבת לא ע"א) דבר', 'ואמרו (סוטה ז.) דבר', 'ובמסכת ברכות דף ז ע"א אמרו', 'ועוד (שם ח.) דבר']
+        self.assertEqual([target for _, _, target in self.book(lines, [self.NAMED, *ibid])], ['Shabbat 31a', 'Sotah 7a'])
+        lines[2] = 'סתם שורה'
+        self.assertEqual([target for _, _, target in self.book(lines, [self.NAMED, *ibid])], ['Shabbat 31a', 'Sotah 7a', 'Sotah 8a'])
+
     def test_after_an_address_the_resolver_saw_nothing_moves(self):
         ibid = [('IBID', 'שם'), ('NUMBERED', 'ח.')]
         self.assertEqual(self.links('ואמרו דבר', 'שם ח.', ibid, 'Shabbat 8a'), [(1, 'שם ח.', 'Shabbat 8a')])
@@ -332,6 +377,7 @@ class StateTest(Fixture):
         ['אמרו (שבת לא ע"א, לג ע"ב).', 'ועוד (שם)', 'ועוד (שם לד.)', 'ועוד (שם)'],
         ['אמרו (שבת לא ע"א).', '<h2>פרק</h2>', 'ועוד (שם לג ע"ב)'],
         ['כדכתיב (ישעיה יז, ה) והיה כאסף', 'וכתיב (שם פסוק ו) ונשאר', 'וכתיב (שם שם ז) ביום'],
+        ['אמרו (סוטה ז.) דבר', 'ובמסכת ברכות דף ז ע"א אמרו', 'סתם', 'ועוד (שם ח.) דבר', 'ועוד (שבת לא ע"א) ועוד (שם לב.)'],
     )
 
     def test_every_batch_cut_gives_the_same_links(self):
@@ -378,12 +424,20 @@ class StateTest(Fixture):
         with self.assertRaises(RuntimeError):
             lb.IbidContext().restore_state(missing, ref_factory, BOOK, 0, rows, 'd' * 64)
 
-    def test_lines_without_a_bracket_or_a_citation_change_nothing(self):
+    def test_a_line_the_gate_lets_pass_changes_nothing(self):
+        """A line without a bracket or a citation moves the place only by naming another work, and then
+        line_baseline.moves_ibid_context sends the whole book."""
         import line_baseline
-        lines = ['אמרו (שבת לא ע"א).', 'ועוד (שם לג ע"ב)']
-        for between in ('סתם שורה', 'כתב הרמב"ם בהלכות דעות'):
-            self.assertFalse(line_baseline.moves_ibid_context(between))
-            self.assertEqual(self.targets(lines[0], between, lines[1]), self.targets(*lines))
+        lines = ['אמרו (סוטה ז.) דבר', 'ועוד (שם ח.) דבר']
+        for between, moves in (('סתם שורה', False), ('ועוד יש לומר בזה דבר אחר', False), ('כתב הרמב"ם בהלכות דעות', True),
+                               ('ובמסכת ברכות דף ז ע"א אמרו', True), ("וכן <b>ברש''י</b> דבר", True)):
+            with self.subTest(between=between):
+                self.assertEqual(line_baseline.moves_ibid_context(between), moves)
+                self.assertEqual(self.targets(lines[0], between, lines[1]), ['Sotah 7a'] if moves else ['Sotah 7a', 'Sotah 8a'])
+                # The same words say the same on the line of the "שם" itself.
+                self.assertEqual(self.targets(lines[0], f'{between} {lines[1]}'), self.targets(lines[0], between, lines[1]))
+        self.quoted = {'Sotah 8a': 2}
+        self.assertEqual(self.targets(lines[0], 'ובמסכת ברכות דף ז ע"א אמרו', lines[1]), ['Sotah 7a', 'Sotah 8a'])
 
 
 if __name__ == '__main__':

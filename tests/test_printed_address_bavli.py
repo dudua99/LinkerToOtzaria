@@ -61,6 +61,13 @@ class PrintedPageTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.targets(text, **more), expected.split('; ') if expected else [])
 
+    def test_a_dalet_and_a_bet(self):
+        """"(שבת ד' ב')" is 4b or "דף ב'": decided as beside a bracket (daf_four_b_ref)."""
+        text = "אמרו (שבת ד' ב') דבר"
+        self.assertEqual(self.targets(text), [])
+        self.assertEqual(self.targets(text, title='תורה תמימה על התורה'), ['Shabbat 4b'])
+        self.assertEqual(self.targets(text + " ועוד (סוטה ח' א')"), ['Shabbat 4b', 'Sotah 8a'])
+
     def test_page_forms(self):
         self.assertLinks((
             ('אמרו חז"ל (שבת לא ע"א) דבר', 'Shabbat 31a'), ('אמרו (שבת ל"א ע״ב)', 'Shabbat 31b'),

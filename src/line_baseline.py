@@ -645,7 +645,9 @@ def moves_ibid_context(content: str) -> bool:
     "<work>:" line that the book's tagged headings make one, and any bracket may
     hold an address read from the text, which the next "שם" goes on from, or one nothing
     placed, which ends it (link_books.printed_ibid_citations); so may a page printed onto
-    its "ד" (link_books.fused_daf_citations). A context probe may reuse
+    its "ד" (link_books.fused_daf_citations), and a line that names a writer, a work or a
+    book of the Talmud or Scripture, after which a "שם" may be there
+    (link_books.names_another_work). A context probe may reuse
     an unchanged line only if no such line was added, dropped or moved, so these lines
     are flagged with the entity lines. A superset is safe: it only sends more books
     through a whole-book pass. A line with none of them moves nothing, whatever it says.
@@ -654,7 +656,13 @@ def moves_ibid_context(content: str) -> bool:
     return bool(_CONTEXT_HEADING_RE.match(content) or _plain_section_work(content) is not None
                 or _CONTEXT_BRACKET_RE.search(content)
                 or _CONTEXT_FUSED_PAGE_RE.search(content)
-                or _CONTEXT_FUSED_PAGE_RE.search(" " + _CONTEXT_UNSEEN_RE.sub("", content)))
+                or _CONTEXT_FUSED_PAGE_RE.search(" " + _CONTEXT_UNSEEN_RE.sub("", content))
+                or _names_another_work(content))
+
+
+def _names_another_work(content: str) -> bool:
+    from link_books import names_another_work  # it imports this module
+    return names_another_work(content)
 
 
 def requires_book_context(current_rows: list[tuple[int, str, str]]) -> bool:
