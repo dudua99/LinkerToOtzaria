@@ -57,7 +57,7 @@ class ReusePublisherTest(unittest.TestCase):
         # Match Linux tar when this transport fixture runs on a macOS workstation.
         self.env = dict(os.environ, COPYFILE_DISABLE="1", PATH=str(binary) + os.pathsep + os.environ["PATH"],
                         RUN_DIR=str(self.run), RUNNER_TEMP=str(self.root / "temp"),
-                        GITHUB_RUN_ID="12", GITHUB_RUN_ATTEMPT="2", GITHUB_SHA="d" * 40,
+                        GITHUB_RUN_ID="12", GITHUB_RUN_ATTEMPT="2", HANDOFF_ATTEMPT="2", GITHUB_SHA="d" * 40,
                         GITHUB_REPOSITORY="test/repo",
                         GITHUB_OUTPUT=str(self.root / "output"), REUSE="true",
                         REMOTE_RELEASE_FIXTURE=str(self.root / "remote-release.json"),

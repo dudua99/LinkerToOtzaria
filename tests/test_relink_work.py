@@ -447,12 +447,15 @@ class ReleaseCarriesTheWorkObjectTest(unittest.TestCase):
         # ci/validate_relink_manifest.py holds relink_manifest.json to — otherwise two
         # files on one release could name two different runs.
         coordinates = '--run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"'
-        # 3 work validators + the publisher's two manifest validators (full and reuse).
-        self.assertEqual(self.workflow.count(coordinates), 5)
+        # The publisher may run in a later attempt than the job whose handoff it ships.
+        handoff = '--run-id "$GITHUB_RUN_ID" --run-attempt "$HANDOFF_ATTEMPT"'
+        # Two producers; the publisher's work validator + its two manifest validators.
+        self.assertEqual(self.workflow.count(coordinates), 2)
+        self.assertEqual(self.workflow.count(handoff), 3)
         for call in ("python3 ci/validate_relink_work.py relink_work.json \\\n"
                      "            " + coordinates,
                      "python3 ci/validate_relink_work.py handoff/relink_work.json \\\n"
-                     "            " + coordinates):
+                     "            " + handoff):
             self.assertIn(call, self.workflow)
         self.assertIn("ci/validate_relink_manifest.py handoff/relink_manifest.json",
                       self.workflow)
@@ -524,7 +527,7 @@ class ReleaseCarriesTheWorkObjectTest(unittest.TestCase):
         # that is silently missing the pool's own accounting.
         self.assertIn(
             'python3 ci/validate_relink_work.py handoff/relink_work.json \\\n'
-            '            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \\\n'
+            '            --run-id "$GITHUB_RUN_ID" --run-attempt "$HANDOFF_ATTEMPT" \\\n'
             "            --require-pool-accounting",
             self.workflow,
         )
