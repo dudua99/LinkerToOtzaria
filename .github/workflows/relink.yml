@@ -1063,6 +1063,29 @@ jobs:
                 exit 0
               fi
             fi
+            # 0 changed books: the driver reads no raw NER, so do not run its producer.
+            # 75 = the plan is no longer exactly empty and nothing was touched: replan and
+            # take the full path below. A recovery or an existing bundle keeps that path.
+            EMPTY_BUNDLE="$LINKER_LOCAL_CHECKPOINT_CACHE_ROOT/raw-ner/$RELINK_REQUEST_ID"
+            if [ "$TARGET" = local ] && [ ! -e "$EMPTY_BUNDLE" ] &&
+               [ -z "$NER_CHECKPOINT_SOURCE_ENGINE_FINGERPRINT" ] && [ -z "$LOCAL_CHECKPOINT_SOURCE_RUN_ID" ] &&
+               [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["changed"]))' "$PLAN")" -eq 0 ]; then
+              EMPTY_ARGS=("${ARGS[@]}" --ner-bundle-dir "$EMPTY_BUNDLE" --verified-plan "$PLAN" --relink-request-id "$RELINK_REQUEST_ID")
+              [ -z "$ADOPT_FINGERPRINT" ] || EMPTY_ARGS+=(--adopt-fingerprint "$ADOPT_FINGERPRINT")
+              rc_empty=0
+              perf_phase cpu start
+              "$SEF_PROJECT/.venv/bin/python" ci/relink_empty_delta.py "${EMPTY_ARGS[@]}" || rc_empty=$?
+              [ "$rc_empty" -eq 0 ] || [ "$rc_empty" -eq 75 ] || exit "$rc_empty"
+              if [ "$rc_empty" -eq 0 ]; then
+                perf_phase cpu end
+                exit 0
+              fi
+              perf_phase cpu end "failed:$rc_empty"
+              echo "::warning::the empty relink plan no longer matches its inputs; replanning and running the full path"
+              perf_phase plan start
+              "$SEF_PROJECT/.venv/bin/python" src/incremental.py "${PLAN_ARGS[@]}"
+              perf_phase plan end
+            fi
             if [ "$TARGET" = local ] && [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["changed"]))' "$PLAN")" -gt 0 ]; then
               perf_phase model_startup start
               LINKER_STACK_ROLE=full bash ci/setup_stack.sh 9>&-
