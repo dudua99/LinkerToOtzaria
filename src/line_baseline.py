@@ -113,14 +113,20 @@ def _heading_text(text: str) -> str:
             .replace("\u05f3", "'").replace("\u05f4", '"').strip())
 
 
-def recurring_heading_labels(lines) -> dict:
-    """{line index: heading} for each line whose nearest heading above recurs three times or more in the book.
+def _plain_section_work(content: str) -> str | None:
+    """The work a short plain "<work>:" line names (one of _PLAIN_SECTION_WORKS), else None."""
+    plain = _heading_text(content or "") if len(content or "") < 40 else ""
+    if plain.endswith(":") and plain[:-1].strip() in _PLAIN_SECTION_WORKS:
+        return plain[:-1].strip()
+    return None
 
-    A heading anywhere in the book can make or unmake every label, so the planner
-    folds each line's label into its fingerprint: the line is then re-resolved
-    whenever its label changes, as a clean run of the whole book would see it.
-    A plain "<work>:" line (one of _PLAIN_SECTION_WORKS) is a heading too, when that
-    work's tagged heading recurs in the book.
+
+def _source_headings(lines) -> tuple[Counter, list[tuple[int, str | None, bool]]]:
+    """The book's one reading of its source headings, for labels and history boundaries alike.
+
+    Returns the tagged headings' counts and, per line, ``(line index, heading, plain)``:
+    the heading a tagged line or a recognized plain "<work>:" line opens (``plain`` for
+    the latter), or None for every other line.
     """
     lines = list(lines)
     counts = Counter()
@@ -128,20 +134,48 @@ def recurring_heading_labels(lines) -> dict:
         match = _HEADING_TEXT_RE.fullmatch(content or "")
         if match:
             counts[_heading_text(match.group(2))] += 1
-    under = {}
-    heading = None
+    rows = []
     for line_index, content, _context_ref in lines:
         match = _HEADING_TEXT_RE.fullmatch(content or "")
         if match:
-            heading = _heading_text(match.group(2))
+            rows.append((line_index, _heading_text(match.group(2)), False))
             continue
-        plain = _heading_text(content or "") if len(content or "") < 40 else ""
-        if plain.endswith(":") and plain[:-1].strip() in _PLAIN_SECTION_WORKS and counts[plain[:-1].strip()] >= 3:
-            heading = plain[:-1].strip()
+        work = _plain_section_work(content)
+        if work is not None and counts[work] >= 3:
+            rows.append((line_index, work, True))
+            continue
+        rows.append((line_index, None, False))
+    return counts, rows
+
+
+def recurring_heading_labels(lines) -> dict:
+    """{line index: heading} for each line whose nearest heading above recurs three times or more in the book.
+
+    A heading anywhere in the book can make or unmake every label, so the planner
+    folds each line's label into its fingerprint: the line is then re-resolved
+    whenever its label changes, as a clean run of the whole book would see it.
+    A plain "<work>:" line (one of _PLAIN_SECTION_WORKS) is a heading too, when that
+    work's tagged heading recurs in the book (plain_section_heading_lines).
+    """
+    counts, rows = _source_headings(lines)
+    under = {}
+    heading = None
+    for line_index, opened, _plain in rows:
+        if opened is not None:
+            heading = opened
             continue
         if heading:
             under[line_index] = heading
     return {line_index: heading for line_index, heading in under.items() if counts[heading] >= 3}
+
+
+def plain_section_heading_lines(lines) -> list[int]:
+    """The plain "<work>:" lines recurring_heading_labels reads as headings.
+
+    They open a new source exactly as a tagged heading does, so no "שם" reaches back
+    across them either (link_books.heading_line_indices).
+    """
+    return [line_index for line_index, opened, plain in _source_headings(lines)[1] if plain]
 
 
 def line_fingerprints(rows) -> list[tuple[int, str]]:
@@ -607,7 +641,8 @@ _CONTEXT_UNSEEN_RE = re.compile(r"<[^>]*>|[\u0591-\u05c7]")
 def moves_ibid_context(content: str) -> bool:
     """Whether a line without any NER entity can still change a later "שם".
 
-    A heading ends the history (no "שם" reaches back across it), and any bracket may
+    A heading ends the history (no "שם" reaches back across it), as does a plain
+    "<work>:" line that the book's tagged headings make one, and any bracket may
     hold an address read from the text, which the next "שם" goes on from, or one nothing
     placed, which ends it (link_books.printed_ibid_citations); so may a page printed onto
     its "ד" (link_books.fused_daf_citations). A context probe may reuse
@@ -616,7 +651,8 @@ def moves_ibid_context(content: str) -> bool:
     through a whole-book pass. A line with none of them moves nothing, whatever it says.
     """
     content = content or ""
-    return bool(_CONTEXT_HEADING_RE.match(content) or _CONTEXT_BRACKET_RE.search(content)
+    return bool(_CONTEXT_HEADING_RE.match(content) or _plain_section_work(content) is not None
+                or _CONTEXT_BRACKET_RE.search(content)
                 or _CONTEXT_FUSED_PAGE_RE.search(content)
                 or _CONTEXT_FUSED_PAGE_RE.search(" " + _CONTEXT_UNSEEN_RE.sub("", content)))
 
