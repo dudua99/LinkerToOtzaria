@@ -55,7 +55,10 @@ result or emits nothing instead of guessing.
   the reading the editor rejects, never a citation.
 - When a portion word is dropped, the ibid history it replaced is
   restored (`history_before`), stopping at a heading `<hN>` and at a bare
-  daf address that was never placed (`_BP_UNPLACED_DAF_RE`).
+  daf address that was never placed (`_BP_UNPLACED_DAF_RE`). A history
+  that began before the last heading is never restored past it, whether
+  the portion word or emendation came before the heading or after it
+  (`_history_crosses_heading`).
 - `portion_ibid_ref`: a `(שם …)` after a dropped portion word continues
   the book of that portion. Sefaria's reading is kept only when it is one
   verse inside the portion and the address prints its chapter or the
@@ -75,10 +78,13 @@ result or emits nothing instead of guessing.
   (`_sa_unnamed_heading_note`) only the Taz or Shakh of the source's own
   siman, only when the reference opens the note and the quotation after
   it proves exactly one of them (the other holding no run of its words).
-  A two-letter note with a 100+X twin (`סקי"ג`) is 100+X only when the
-  words next to the citation prove it; it is dropped when they hold a run
-  of 100+X and none of X; otherwise the printed X stands (`עש"ך סקי"ב` in
-  Netivot on 46 is 46:12).
+  A two-letter note with a 100+X twin (`סקי"ג`) is 100+X when the words
+  next to the citation prove it, when they hold a run of 100+X and none of
+  X (the resolver's own reading of the letters: `סקל"ד` in Avnei HaEfod is
+  Shakh CM 66:134), or when the writer names the authorities the note
+  brings (`מדברי בעה"ת והרמב"ן שהובאו בש"ך חו"מ סי' ס"ו סקי"ג`: 66:113
+  cites both, 66:13 neither; `_sa_brought_authorities`); otherwise the
+  printed X stands (`עש"ך סקי"ב` in Netivot on 46 is 46:12).
 - `sa_comment_opening_note`: a comment that opens with its note's bracket
   alone, untagged by the model.
 - `hundred_note_misread`: a one-letter `סק"X` that the resolver read as
@@ -214,6 +220,10 @@ result or emits nothing instead of guessing.
   them and the "a heading closes the portion context" guard never fired.
 - A re-restored history is checked against the text since the last
   restore, in the same line or in later lines.
+- Second review: the heading stop covers every restored history, not only
+  a portion word after the heading: a portion word dropped before the
+  heading, and an emendation `(לך) [לי]` after it, no longer let a `שם`
+  under the heading reach the citation before it.
 - Incremental relink: a line that is a heading or holds an unplaced daf
   address is flagged as moving the ibid context, and adding or removing
   one forces the book's context probe to fail (full book), as an added
@@ -235,14 +245,16 @@ result or emits nothing instead of guessing.
   re-run on every changed book and was identical to the published output
   (noise floor 0).
 
-Final engine (`engine_src=c63ab4440bfeab47`) against the published
-release, whole library (8,372 books, 0 failed):
+Final engine (`engine_src=f0e6917f90707476`) against the published
+release, whole library (8,372 books): the first review's engine
+(`c63ab4440bfeab47`) run on every book (0 failed), plus the second
+review's changes, measured below on every book they can reach.
 
 | change | links |
 |---|---|
 | added | 83,365 |
-| removed | 7,073 |
-| re-targeted (same span) | 437 |
+| removed | 7,072 |
+| re-targeted (same span) | 436 |
 | re-spanned (added / removed) | 1,252 / 973 |
 
 Blind QA, in two rounds:
@@ -263,12 +275,16 @@ Blind QA, in two rounds:
 | re-targeted (30) | 26 improved, 2 follow a misprint, 1 same quality, 1 regressed (below) |
 | re-spanned (30) | 30 improved |
 
-Every Shakh/Pitchei Teshuvah note in the library re-read from 100 + N to
-N (32 links) was judged against both notes' text: N is cited in 28, 100 +
-N in one (`סקי"ג` in a responsum of the Maharsham, Shakh CM 66:113, whose
-adjoining words do not quote the note), and neither in 3 (an author's
-slip to a neighbouring note). The undecided case therefore keeps the
-printed N.
+Every se'if-katan note in the library re-read from 100 + N to N (95
+links: Shakh 82, Beur HaGra 6, Sma 6, Pitchei Teshuvah 1) was judged
+against both notes' text: N is cited in 82, neither in 12 (an author's
+slip to a neighbouring note), and 100 + N in one: `סקי"ג` in a responsum
+of the Maharsham, Shakh CM 66:113, whose adjoining words do not quote the
+note but name the two authorities it brings (`מדברי בעה"ת והרמב"ן
+שהובאו`), which now choose it. The undecided case keeps the printed N.
+One correct 100 + N link was dropped (`סקל"ד` in Avnei HaEfod, Shakh CM
+66:134, whose words hold a run of 134 and none of 34); such a note now
+keeps the resolver's 100 + N.
 
 The review fixes, re-run on the whole library (8,372 books, 0 failed),
 change 6 links against the pre-review engine, all removed, all in one
@@ -280,6 +296,20 @@ passage read as Numbers 22:2 through `בלק`); 2 were borderline (a
 commentary's verse, and the start of a portion, each reached across
 another author's heading and portion citation). Nothing is added or
 re-targeted.
+
+The second review's fixes were measured on every book they can change:
+- The heading stop, on the 40 books where a `שם` link follows a heading
+  that its preceding link is before, with an emendation or a portion word
+  between them (163 such links; the whole of each book was re-linked on
+  an isolated runner, 0 failed): no link changes. The library's cases
+  were already closed by the portion-word stop; the fix closes the
+  remaining paths (a portion word before the heading, an emendation after
+  it) for books and edits to come.
+- The 13/113 choice, by calling `sa_commentator_note_ref` with Sefaria's
+  real refs on every Taz/Shakh two-letter note in the library (8,436),
+  with the previous and the final code: 2 change, both to the published
+  and correct note (the Maharsham's 66:113 and Avnei HaEfod's 66:134).
+  The two books re-linked in full show the same 2 changes and no other.
 
 ## Not fixed (open)
 
