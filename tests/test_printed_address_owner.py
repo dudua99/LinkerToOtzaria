@@ -107,6 +107,10 @@ class OwnerTest(OwnerCase):
             with self.subTest(text=text):
                 self.assertEqual(self.owner(text).names, ('ריטב"א',))
 
+    def test_a_note_that_ends_with_a_name_is_no_name(self):
+        self.assertEqual(self.owner('[ע"ע בסמוך בשם השנות אליהו]. ותוס\' (|שבת ז.)')[4], True)
+        self.assertIsNone(self.owner('ודינו [עיין בקרן אורה] דמותר (|שבת ז.)'))
+
     def test_a_footnote_starts_its_own_lead(self):
         text = 'כתב הריטב"א<sup class="footnote-marker">3</sup><i class="footnote">כדאמרינן (|ברכות דף נד.)</i> דמותר'
         self.assertIsNone(self.owner(text))

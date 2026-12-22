@@ -16841,7 +16841,8 @@ def _pa_lead_items(text):
             inner = [word for _, word in tokens[at + 1:pos]]
             if at >= 0 and tokens[at] == ('mark', opener) and inner:
                 pos = at
-                if value == ']' and _pa_name_at([(word, '') for word in reversed(inner)], 0):
+                whole = value == ']' and _pa_name_at([(word, '') for word in reversed(inner)], 0)
+                if whole and whole[0] == len(inner):  # not "[ע"ע בסמוך בשם השנות אליהו]. ותוס' (...)"
                     items.extend((word, '') for word in reversed(inner))
                     mark = ''
                 elif not (len(inner) == 1 and '"' not in inner[0]
