@@ -94,6 +94,7 @@ class PlaceTest(Case):
                 ("כדאיתא שבת ד' ב' ועוד", "שבת ד' ב'", 'Shabbat 4b'),
                 ("כדאיתא (שבת ד׳ ב׳) ועוד", "שבת ד׳ ב׳", 'Shabbat 4b'),
                 ("כדאיתא בריש שבת (ד' ב') ועוד", "שבת (ד' ב'", 'Shabbat 2'),
+                ("כדאיתא שבת (ד' ב) ועוד", "שבת (ד' ב", 'Shabbat 4b'),
                 ("כדאיתא שבת ד' ב' ע\"א ועוד", "שבת ד' ב'", None),  # daf 2, side 1
                 ("כדאיתא שבת ד' ב' וג' ועוד", "שבת ד' ב'", None),  # pages 2 and 3
                 ("כדאיתא שבת דף ב' ועוד", "שבת דף ב'", None)):
@@ -102,6 +103,7 @@ class PlaceTest(Case):
         self.assertIsNone(read("כדאיתא שבת ד' ג' ועוד", "שבת ד' ג'", 'Shabbat 3'))
         # A line whose other pages print "ד'" for "דף".
         for other, expected in (('ד\' כ"ב ע"ב', 2), ("(ד' כז)", 2), ("(ד' ל')", 2),
+                                ('ד\' ג\' ע"ב', 2), ('(דף עב)', 2), ('(דף ע"ב ע"א)', '4b'),
                                 ("ד' על ד' אמות", '4b'), ("ד' אבות", '4b'), ('כ"ד ב\'', '4b')):
             with self.subTest(other=other):
                 self.assertEqual(read(f"כדאיתא שבת ד' ב' ועיין {other} ועוד", "שבת ד' ב'"), f'Shabbat {expected}')

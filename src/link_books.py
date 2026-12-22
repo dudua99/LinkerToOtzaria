@@ -14184,15 +14184,18 @@ _DAF_FOUR_B_RE = re.compile(r"(?<![א-ת\"'])ד'[ ,]*ב'?[ ]*[)\]]?$")
 _DAF_FOUR_B_GOES_ON_RE = re.compile(r"[ ,]*(?:-|ו?(?:ע\"|ע'|עמוד)|ו?[א-ת]'(?![א-ת]))")
 _DAF_TWO_EDGE_RE = re.compile(r"(?<![א-ת])ו?[שדכ]?ד?[בדמל]?(?:ריש|תחלת|תחילת)(?![א-ת])(?:[ ]+[א-ת\"']+){0,3}[ (\[]*$")
 
-# "ד' כ"ב ע"ב", "(ד' כז)", "(ד' ל')": this writer's "ד'" is the word "דף".
-_DAF_WORD_DALET_RE = re.compile(r"(?<![א-ת\"'])ד' ?(?P<daf>[א-ת]{1,2}\"[א-ת]|[ה-ת]'|[א-ת]{2}(?=[ ]*(?:[)\].:,]|ע\")))(?![א-ת\"'])")
+# "ד' כ"ב ע"ב", "ד' ג' ע"ב", "(ד' כז)", "(ד' ל')": this writer's "ד'" is the word "דף"; "(דף עב)": he names no side.
+_DAF_WORD_DALET_RE = re.compile(
+    r"(?<![א-ת\"'])(?:ד' ?(?P<daf>[א-ת]{1,2}\"[א-ת]|[ה-ת]'|[א-ת]'(?=[ ,]*ע\")|[א-ת]{2}(?=[ ]*(?:[)\].:,]|ע\")))"
+    r"|דף (?P<whole>[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}'?)(?=[ ]*[)\]]))(?![א-ת\"'])")
 
 
 def daf_four_b_ref(ref, content, start, end, stop, ref_factory, *, first=False):
     """The reading of a printed "ד' ב'" that was read as the whole daf 2, or None when it is no such place.
 
     "ביצה (ד' ב')" is daf 4b. The words quoted beside it may prove daf 2; "בריש פסחים (ד' ב')" is the first
-    page unless they prove 4b, and so is "ד' ב'" on a line whose other pages print "ד'" for "דף" ("ד' כ"ב ע"ב").
+    page unless they prove 4b, and so is "ד' ב'" on a line whose other pages print "ד'" for "דף" ("ד' כ"ב ע"ב")
+    or no side ("(דף עב)").
     ``ref``: of a tractate or of a commentary on its pages. ``first``: the lead names the beginning.
     """
     match = re.fullmatch(r"(.+) 2", ref.normal() if ref is not None else '')
@@ -14212,7 +14215,7 @@ def daf_four_b_ref(ref, content, start, end, stop, ref_factory, *, first=False):
         return proven[0]
     lead = _plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', content[max(0, start - 40):start])) + ' ' + text[:printed.start()]
     if first or _DAF_TWO_EDGE_RE.search(lead) or any(
-            _is_canonical_numeral(re.sub('[^א-ת]', '', word['daf']))
+            _is_canonical_numeral(re.sub('[^א-ת]', '', word['daf'] or word['whole']))
             for word in _DAF_WORD_DALET_RE.finditer(_plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', content)))):
         return ref
     return four

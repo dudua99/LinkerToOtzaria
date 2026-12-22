@@ -45,8 +45,8 @@ mishnah (`מ"ד`), where the quotation is the commentary's, or where there are n
 alone is either, and is not linked.
 
 `ביצה (ד' ב')` is daf 4b (`daf_four_b_ref`), also where Sefaria read it as the whole daf 2: of 601 such links in the
-library 479 move. It stays daf 2 when the quotation proves it, after `ריש`, and on a line whose other pages print `ד'`
-for `דף` (`ד' כ"ב ע"ב`).
+library 472 move. It stays daf 2 when the quotation proves it, after `ריש`, and on a line whose other pages print `ד'`
+for `דף` (`ד' כ"ב ע"ב`) or no side (`(דף עב)`).
 
 ### The Tosefta (`tosefta_edition_ref`)
 
