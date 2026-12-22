@@ -17028,10 +17028,11 @@ def _pa_read_lead(items):
             after = at + 1
             while after < len(items) and items[after][0] in _PA_HONORIFICS and not items[after][1]:
                 after += 1
-            # "רש"י בגמ' (...)" is Rashi on that Gemara; "הביאו מהגמ' (...)", "דבגמ' (...)", "דן החזו"א
-            # בגמ' (...)" the Gemara.
+            # "רש"י בגמ' (...)" is Rashi on that Gemara, "אור גדול במשניות (...)" his comment there;
+            # "הביאו מהגמ' (...)", "דבגמ' (...)", "דן החזו"א בגמ' (...)" are the Gemara.
             named = _pa_name_at(items, after) if after < len(items) and not items[after][1] else None
-            if not (place['prefix'] in ('', 'ב') and named and named[3] == 'writer'):
+            if not (place['prefix'] in ('', 'ב') and named and (
+                    named[3] == 'writer' or word not in ("בגמ'", 'בגמרא', 'בש"ס'))):
                 return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), True
         elif _PA_TALMUD_SPEECH_RE.fullmatch(word):
             return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), True

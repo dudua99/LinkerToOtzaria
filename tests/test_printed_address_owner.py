@@ -197,6 +197,7 @@ class SharedNamesTest(OwnerCase):
                 self.assertIsNone(self.owner(f'{lead} (|שבת ז.)'))
         self.assertIsNotNone(self.owner('וכתב הקרן אורה דמותר (|שבת ז.)'))  # no phrase: the clause is his
         self.assertIsNotNone(self.owner('דהנה ההפלאה על (|שבת ז.)'))
+        self.assertIsNotNone(self.owner('ועי\' אור גדול במשניות (|שבת ז.)'))
         # A heading longer than the clause is still its writer's.
         self.assertIsNotNone(self.owner('תוס\' ד"ה וכי תימא בציר הוא כו\' והא בלבד קאמר בקונ\' (|שבת ז.)'))
 
