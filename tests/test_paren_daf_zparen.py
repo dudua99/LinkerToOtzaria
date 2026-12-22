@@ -566,6 +566,20 @@ class PrintedTractateHistoryTest(unittest.TestCase):
         self.assert_book(*self.chain(('ו\' ע"א', '6a'), ('ז\' ע"ב', '7b')),
                          [(0, 'Ketubot 5a'), (1, 'Ketubot 6a'), (2, 'Ketubot 7b')])
 
+    def test_a_record_cut_back_to_its_own_words_is_still_the_resolvers(self):
+        """Another record inside the printed site leaves the corrected one its own span: the pass over "(שם)" knows it."""
+        seen = []
+
+        def ibid(content, marks, place, *_, **__):
+            seen.extend(marks)
+            return [], [], place
+        docs = [[self.daf(self.FIRST, 'ובכתובות', ['Ketubot 50']), self.daf(self.FIRST, 'דף ה\' ע"א', ['Yevamot 5a'])]]
+        with mock.patch.object(lb, 'printed_ibid_citations', side_effect=ibid):
+            self.assertEqual(self.book([self.FIRST], docs), [(0, 'Ketubot 50'), (0, 'Ketubot 5a')])
+        mark = next(mark for mark in seen if mark.ref.normal() == 'Ketubot 5a')
+        self.assertEqual(self.FIRST[mark.start:mark.end], 'דף ה\' ע"א')
+        self.assertTrue(mark.seen)  # read by the resolver, not rebuilt from the text
+
     def test_a_non_citation_between_keeps_the_correction(self):
         # "(לך) [לי]" is transparent to the "שם" history, the correction with it.
         line = self.FIRST + ' ואמר (לך) [לי] בזה'

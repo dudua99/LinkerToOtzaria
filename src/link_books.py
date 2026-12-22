@@ -14176,6 +14176,10 @@ def _paren_daf_quoted(content, start, end, ref, stop) -> bool:
             or quote_evidence(quote_before_citation(content, start), ref, anchored="free").proves)
 
 
+# "(ד' ב')" is daf 2 ("דף ב'") or daf 4b, in Shabbat and in Beitzah alike.
+_PAREN_DAF_TWO_READINGS_RE = re.compile(r"[(\[][ \t]*ד['׳][ \t]*ב['׳]?[ \t]*[)\]]$")
+
+
 def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None):
     """(start, end, Ref) of each proven "<tractate> (<daf>)" or "פרק <name> (<daf>)".
 
@@ -14251,6 +14255,16 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         ref = _fused_daf_ref(title, daf, side, ref_factory)
         if ref is None:
             continue
+        stop = starts[min(bisect.bisect_left(starts, end), len(starts) - 1)]
+        if side is None and _PAREN_DAF_TWO_READINGS_RE.search(address):
+            quoted = [reading for reading in (ref, _fused_daf_ref(title, 4, 'ב', ref_factory))
+                      if reading is not None and _paren_daf_quoted(content, start, end, reading, stop)]
+            if len(quoted) == 1:
+                ref = quoted[0]
+            elif quoted or edge != 'first' and not re.search(
+                    '(?<![א-ת])ו?ד?[בדמ]?ריש(?![א-ת])', ' '.join([*list(clause or ())[-2:], address])):
+                # "בריש פסחים (ד' ב')", "בריש מכילתין (ד' ב)" is its first page
+                continue
         chapters = chapters_of.get(title, ())
         if chapter_index is not None and not (
                 chapter_index < len(chapters) and chapters[chapter_index][0].overlaps(ref)):
@@ -14270,7 +14284,6 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
             ) and not _paren_daf_chapter_with_title(
                     chapter, address, title, chapters, ref):
                 doubt = True
-        stop = starts[min(bisect.bisect_left(starts, end), len(starts) - 1)]
         if doubt and not _paren_daf_quoted(content, start, end, ref, stop):
             continue
         if clause and (clause_names_a_work(linker, clause, title) or _paren_daf_work_named(
@@ -20471,6 +20484,46 @@ def _pa_mishnah_checked(ref_factory, quotes, unit, chapter):
     return _pa_ref(f"{chapter.normal()}:{found.sections[1]}", ref_factory), True
 
 
+# The tractates whose name is also hilkhot of Mishneh Torah (_PA_HALACHA_HILKHOT_OF).
+_PA_RAMBAM_TRACTATES = {
+    'Berakhot': 'ברכות', 'Kilayim': 'כלאים', 'Sheviit': 'שביעית', 'Terumot': 'תרומות', 'Maasrot': 'מעשרות',
+    'Maaser Sheni': 'מעשר שני', 'Bikkurim': 'ביכורים', 'Shabbat': 'שבת', 'Eruvin': 'עירובין', 'Shekalim': 'שקלים',
+    'Sukkah': 'סוכה', 'Taanit': 'תענית', 'Megillah': 'מגילה', 'Chagigah': 'חגיגה', 'Nedarim': 'נדרים', 'Nazir': 'נזיר',
+    'Sotah': 'סוטה', 'Sanhedrin': 'סנהדרין', 'Shevuot': 'שבועות', 'Avodah Zarah': 'עבודה זרה', 'Bekhorot': 'בכורות',
+    'Arakhin': 'ערכין', 'Temurah': 'תמורה', 'Meilah': 'מעילה', 'Kelim': 'כלים', 'Parah': 'פרה', 'Mikvaot': 'מקואות',
+}
+# His commentary on the Mishnah named beside the address, and "פירש הרמב"ם".
+_PA_RAMBAM_ON_MISHNAH_RE = re.compile(
+    r"(?<![א-ת])[ושדכבלמה]{0,3}(?:פי?ה\"?מ(?:\"ש)?|פי?המ\"[שת]|פי\"המ\"?ש?|פי\"מ|(?:פירוש|פי'|פיר'|פירושו|פירושיו)[ ]+"
+    r"(?:ל|ה|של[ ]+ה)?(?:משנ|מתני)|פירושו(?![א-ת]))"
+    r"|(?<![א-ת])ו?ד?(?:[בה]משניות|במשנה(?![א-ת]|[ ]+תורה))")
+_PA_RAMBAM_EXPLAINS_RE = re.compile(
+    r"(?<![א-ת])[ושדכ]{0,3}(?:פירש|פירשו|פירוש|פי'|פיר'|מפרש)[ ]+[הל]?רמב\"ם(?:[ ]+ז\"ל)?[ ]*$")
+
+
+def _pa_rambam_halakhah(bracket, tractate, chapter, unit, last, quotes, commentary):
+    """(ref,) when "הרמב"ם (שבת ח. ד.)" is his code and not his commentary on the Mishnah, else None.
+
+    Beside his bare name, a tractate's name that is also hilkhot's with a chapter and a number is
+    the code: "הרמב"ם (סוטה א. ג.) פסק", "לשון הרמב"ם (ערובין ז. א.)". It is the commentary where
+    that is named, where the words quoted are its own, or where the code holds no such place
+    ("הרמב"ם (אהלות יז א)"). A chapter alone is either: (None,).
+    """
+    hilkhot = _PA_HALACHA_HILKHOT_OF.get(_PA_RAMBAM_TRACTATES.get(tractate))
+    around = bracket.lead_text[-60:] + ' | ' + bracket.text[bracket.close + 1:bracket.close + 25]
+    if hilkhot is None or _PA_RAMBAM_ON_MISHNAH_RE.search(around) or _PA_RAMBAM_EXPLAINS_RE.search(bracket.lead_text):
+        return None
+    title = f'Mishneh Torah, {hilkhot}'
+    whole = _pa_halacha_ref(bracket, title, chapter)
+    if whole is None or unit is None:
+        return whole and (None,)
+    ref = _pa_halacha_ref(bracket, title, chapter, unit, last)
+    if ref is None or _pa_mishnah_proved(quotes, commentary) and not _pa_mishnah_proved(quotes, ref):
+        return None
+    found = ref if last else _pa_mishnah_checked(bracket.ref_factory, quotes, ref, whole)[0]
+    return (ref if found is whole else found,)
+
+
 def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, letter, last, comma, single, daf=None):
     if printed:
         work, owner = printed, None
@@ -20502,7 +20555,12 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         base = ref('mishnah', chapter, unit, last)
         if not owner[1]:
             return base if not last and _pa_mishnah_proved(quotes, base) else None
-        return _pa_owned_ref(bracket, owner, base) if base is not None else None
+        owned = _pa_owned_ref(bracket, owner, base) if base is not None else None
+        if letter != 'מ' and getattr(owner, 'names', None) == ('רמב"ם',):
+            code = _pa_rambam_halakhah(bracket, tractate, chapter, unit, last, quotes, owned)
+            if code is not None:
+                return code[0] if getattr(owner, 'clear', False) else None
+        return owned
     if work == 'tosefta':
         whole = ref('tosefta', chapter)
         if whole is None or unit is None:

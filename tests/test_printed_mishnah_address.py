@@ -163,6 +163,29 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             ('ובירושלמי [פאה פ"א הל"ד]', [('פאה פ"א הל"ד', "Jerusalem Talmud Peah 1:4")]),
         ))
 
+    def test_the_rambams_code_and_his_commentary_on_the_mishnah(self):
+        """"הרמב"ם (שבת ח. ד.)" is his Hilkhot Shabbat, unless his commentary is named."""
+        def owned(bracket, owner, base):
+            return NS(name=f"Rambam on {base.normal()}", normal=lambda: f"Rambam on {base.normal()}", sections=base.sections,
+                      toSections=base.toSections, is_empty=lambda: False)
+        mock.patch.object(lb, "_pa_owned_ref", side_effect=owned).start()
+        mock.patch.dict(LAST, {"Mishneh": 40}).start()
+        code, commentary = "Mishneh Torah, Sabbath 8:4", "Rambam on Mishnah Shabbat 8:4"
+        for text, expected in (
+                ('לשון הרמב"ם (שבת ח. ד.) הזומר', [code]),
+                ('כמה משניות, וכתב הרמב"ם (שבת ח, ד) דחייב', [code]),
+                ('כתב הרמב"ם (שבת פ"ח ד) דחייב', [code]),
+                ('כתב הרמב"ם במשניות (שבת ח, ד) דחייב', [commentary]),
+                ('כתב הרמב"ם במשנה (שבת ח, ד) דחייב', [commentary]),
+                ('כתב הרמב"ם (שבת פ"ח מ"ד) דחייב', [commentary]),
+                ('כתב הרמב"ם בפיה"מ (שבת ח, ד) דחייב', [commentary]),
+                ('כתב הרמב"ם בפירוש המשנה (שבת ח, ד) דחייב', [commentary]),
+                ('פירש הרמב"ם (שבת ח, ד) דחייב', [commentary]),
+                ('כתב הרמב"ם (אהלות ח, ד) דטמא', ["Rambam on Mishnah Oholot 8:4"]),  # no hilkhot of that name
+                ('כתב הרמב"ם (שבת פ"ח) דחייב', [])):  # his code or his commentary
+            with self.subTest(text=text):
+                self.assertEqual([found for _, found in self.cites(text)], expected)
+
     def test_a_commentary_on_the_yerushalmi_cites_it_without_its_name(self):
         text, title = 'וכן הוא (סוטה פ"ח ה"ג) ע"ש', 'נועם ירושלמי על יבמות'
         self.assertEqual(self.cites(text, title), [('סוטה פ"ח ה"ג', "Jerusalem Talmud Sotah 8:3")])

@@ -38,6 +38,15 @@ come from one table (`_WORKS_*`, `_PA_WRITERS`), which also holds the works that
 has and Sefaria does not (`חשוקי חמד`, `קרן אורה`). A name that is also an ordinary phrase
 owns only the address right after it.
 
+`הרמב"ם (שבת ח. ד.)` is Mishneh Torah, Hilkhot Shabbat 8:4 (`_pa_rambam_halakhah`): the bare name with a chapter
+and a number is the code, whenever a tractate's name is also that of hilkhot and the code holds the place. It is the
+commentary on the Mishnah where that is named beside it (`בפיה"מ`, `פירש הרמב"ם`), where the number is marked as a
+mishnah (`מ"ד`), where the quotation is the commentary's, or where there are no such hilkhot (`אהלות`). A chapter
+alone is either, and is not linked.
+
+`(ד' ב')` is `דף ב'` or daf 4b (`paren_daf_citations`): the quotation decides, and `בריש פסחים (ד' ב')` is daf 2;
+otherwise it is not linked.
+
 ### The Tosefta (`tosefta_edition_ref`)
 
 Sefaria resolves `תוספתא X פ"ב ה"ג` to Lieberman's edition, while writers number it by the

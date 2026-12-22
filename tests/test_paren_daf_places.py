@@ -69,6 +69,19 @@ class PlaceTest(Case):
             ('פ"ק דשבת <small>(דף י"ב)</small> ובפרק האשה שנתארמלה <small>(דף ט"ז)</small>', ['Shabbat 12', 'Ketubot 16']),
         ))
 
+    def test_a_dalet_is_the_word_daf_or_the_number_four(self):
+        """"(ד' ב')" is daf 2 or daf 4b: the quotation decides, or "ריש"."""
+        text = "וכן הוא בשבת (ד' ב') כיצד הרגל"
+        on = lambda *pages: mock.patch.object(
+            lb, '_paren_daf_quoted', side_effect=lambda content, start, end, ref, stop: ref.normal() in pages)
+        for pages, expected in (((), []), (('Shabbat 2',), ['Shabbat 2']), (('Shabbat 4b',), ['Shabbat 4b']),
+                                (('Shabbat 2', 'Shabbat 4b'), [])):
+            with self.subTest(pages=pages), on(*pages):
+                self.assertEqual([target for _, target in self.cites(text)], expected)
+        with on():
+            self.assertEqual([target for _, target in self.cites("כדאמרינן בריש שבת (ד' ב') הכי")], ['Shabbat 2'])
+            self.assertEqual([target for _, target in self.cites("כדאמרינן בשבת (ד' ג') הכי")], ['Shabbat 3'])
+
     def test_an_editors_corrections(self):
         self.each((
             ('דאמרינן פ\'[רק] קמא דשבת (דף ג:) הכי', ['Shabbat 3b']),
@@ -115,7 +128,9 @@ class PlaceTest(Case):
             self.each((
                 ('כדאמרינן בריש פירקין (דף ט"ז:) הכי', ['Ketubot 16b']),
                 ('כדאמר בהאי פירקין [דף ט"ז ע"א] הכי', ['Ketubot 16a']),
-                ('כדאמרינן בפרק קמא דמכילתין (ד\' ב\') הכי', ['Ketubot 2']),
+                ('כדאמרינן בפרק קמא דמכילתין (ד\' ג\') הכי', ['Ketubot 3']),
+                ('כדאמרינן בפרק קמא דמכילתין (ד\' ב\') הכי', []),  # daf 2 or 4b
+                ('כדאמרינן בריש מכילתין (ד\' ב\') הכי', ['Ketubot 2']),
                 ('כדאמרינן בפ"ק (ד\' ג ע"ב) הכי', ['Ketubot 3b']),
                 ('כדאמרינן בפ"ק (דף ט"ז:) הכי', []),
                 ('כדמשמע התם בריש פירקין (דף ט"ז:) הכי', []),
