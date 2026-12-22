@@ -3831,6 +3831,23 @@ def process_batch(
             records.append(LinkRecord(
                 book_key=bk, line_index=line_index, start=start, end=end,
                 target_ref=ref.normal(), source_hash=src_hash))
+        # Two works whose division in the library is off the printed one, whoever read the address.
+        for at in range(len(records) - 1, line_first_record - 1, -1):
+            record = records[at]
+            if context_ref_factory is None or not record.target_ref.startswith(('Zohar, ', 'Mishnah Berurah ')):
+                continue
+            start, end = ((record.start, record.end) if u16_at is None else
+                          (bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end)))
+            if record.target_ref.startswith('Zohar, '):
+                ref = zohar_page_ref(context_ref_factory(record.target_ref), content, start, end, context_ref_factory,
+                                     linker=linker, source_title=bk.canonical_he_title, source_ref=relative_source)
+                target = ref and ref.normal()
+            else:
+                target = marked_note_ref(record.target_ref, content[start:end], content[max(0, start - 60):start])
+            if target is None:
+                del records[at]
+            elif target != record.target_ref:
+                records[at] = dataclasses.replace(record, target_ref=target)
     if ibid_context is not None:
         ibid_context.last_emitted_ref = last_ref
         ibid_context.previous_citation = previous
@@ -20708,7 +20725,7 @@ _PA_MZ_PORTION = (r"(?:(?P<pmark>(?:פרשת|פר'|פ'|סדר)[ ]?))?(?P<portion
 # כהונה (ב"ר ח, ה)" is his note on that section, not the section.
 _PA_MZ_COMMENTATOR_RE = re.compile(
     r"ו?[שדכ]?[בהלמד]?ה?(?:מתנות כהונה|מתנ\"כ|מת\"כ|מהרז\"ו|מהרזו|עץ יוסף|ענף יוסף|ידי משה|יפה תואר|יפ\"ת|"
-    r"יפה ענף|יפ\"ע|רד\"ל|נזר הקודש|אשד הנחלים|באור מהרי\"פ|חידושי הרד\"ל|זית רענן|זי\"ר|סולם|"
+    r"יפה ענף|יפ\"ע|רד\"ל|נזר הקו?דש|נזה\"ק|מהר\"ש יפה|מהרש\"י|אשד הנחלים|באור מהרי\"פ|חידושי הרד\"ל|זית רענן|זי\"ר|סולם|"
     r"מתוק מדבש|רמ\"ז|אור החמה|אור יקר|ניצוצי אורות|נצוצי אורות|ניצו\"א|כתם פז|מקדש מלך|מק\"מ|דרך אמת|"
     r"שפתי כהן|מפרשים|מפרשי המדרש|מפרשי הזוהר|מפרשי הזהר)")
 
@@ -21166,8 +21183,17 @@ def _pa_zohar_dapim():
                         amud += 1
                 text = '' if node is portion or node.get('default') else english(node)
                 for amud, name in zip(amudim, node['refs']):
+                    amud -= english(portion) == 'Idra Zuta'  # it opens on 287b, and the division starts it on 288a
                     table.setdefault((volume, amud), []).append((english(portion), text, name))
     return {key: tuple(value) for key, value in table.items()}
+
+
+# Pages where the division does not hold the words that books quote from them (measured on
+# 4,638 quotations of 1,164 pages): most of Pinchas from 224a on, where the Zohar and Ra'ya
+# Mehemna alternate, and six single pages. There only the words beside the address choose
+# the passage, among those of the pages around it.
+_PA_ZOHAR_DOUBTFUL = frozenset({(3, amud) for amud in range(447, 519)}
+                               | {(1, 217), (2, 317), (3, 166), (3, 198), (3, 530), (3, 567)})
 
 
 # A text printed within the Zohar, named beside the address: (its portion, its own name).
@@ -21282,6 +21308,10 @@ def _pa_zohar_ref(bracket, volume, amud, portion, printed):
     else:
         found = ([entry for entry in found if entry[0] not in _PA_ZOHAR_APART] or found)
         found = [entry for entry in found if not entry[1]] or found
+    if (volume, amud) in _PA_ZOHAR_DOUBTFUL:
+        near = {name: None for step in range(-4, 5) for entry, _, name in table.get((volume, amud + step), ())
+                if entry not in _PA_ZOHAR_APART}
+        return _pa_mz_quoted(bracket, [bracket.ref(name) for name in near])
     refs = [bracket.ref(name) for _, _, name in found]
     if printed is None and len(page) > 1:  # Ra'ya Mehemna beside the Zohar; or a portion ends, the next begins
         quoted = _pa_mz_quoted(bracket, [bracket.ref(name) for _, _, name in page])
@@ -21295,6 +21325,37 @@ def _pa_zohar_ref(bracket, volume, amud, portion, printed):
             others = [bracket.ref(name) for _, _, name in page if name != found[0][2]]
             return refs[0] if refs[0] is not None and _pa_mz_touches(bracket, refs[0], others) else None
     return refs[0] if len(refs) == 1 else None
+
+
+def zohar_page_ref(ref, content, start, end, ref_factory, *, linker=None, source_title='', source_ref=None):
+    """What a link of the resolver to the Zohar should open: ``ref``, the printed page's passage, or None.
+
+    Sefaria's reader of the page division counts wrongly after a run of skipped pages ("ח"ג
+    רכ"ג ע"ב" opened 225a). Only an anchor that is a whole address is judged.
+    """
+    text, at = _pa_view(content)
+    first, last = bisect.bisect_left(at, start), bisect.bisect_left(at, end)
+    while first < last and text[first] in ' ([':
+        first += 1
+    while last > first and text[last - 1] in ' )]':
+        last -= 1
+    if first >= last:
+        return ref
+    bracket = _PrintedBracket(text, max(first - 1, 0), last, content, start, max(start, min(end, len(content)) - 1),
+                              ref_factory, linker, source_title, source_ref)
+    read = [reading for reading in _pa_zohar(bracket, first, None) if reading[0] == last]
+    if not read:
+        return ref
+    _, volume, amud, portion, printed = read[0][1]
+    try:
+        page = _pa_zohar_dapim().get((volume, amud), ())
+    except ImportError:  # unit tests that run without Sefaria's library
+        return ref
+    if (volume, amud) not in _PA_ZOHAR_DOUBTFUL:
+        names = {held.normal() for held in map(bracket.ref, [name for _, _, name in page]) if held is not None}
+        if not names or ref.normal() in names:
+            return ref
+    return _pa_zohar_ref(bracket, volume, amud, portion, printed)
 
 
 # "בזוהר (ח"א צג ע"ב)", "בזוה"ק ויצא (קנח:)", "בזוה"ק ח"ב (דף ק:)": the name, and
@@ -22090,6 +22151,56 @@ def _pa_halacha(bracket, pos, prev):
 # the address before it in the same bracket (whoever read it), for "(ברכות ה ע"א, ו.)".
 # ``key`` is a hashable whose first item is the family's name; ``resolve()`` gives the
 # Ref, or None to abstain on this address only.
+_NOTE_MARK_RE = re.compile(r'\s*[(\[]([א-ת]{1,3}(?:["״][א-ת])?)[)\]]')
+
+
+@functools.lru_cache(maxsize=4096)
+def _note_mark(normal):
+    """The number printed at the head of a note's own text ("(לג) משום ..."), or None."""
+    from sefaria.model import Ref
+
+    try:
+        text = Ref(normal).text('he').text
+    except Exception as error:
+        if _is_input_error(error):
+            return None
+        raise
+    mark = _NOTE_MARK_RE.match(_QUOTE_HTML_TAG_RE.sub('', text)) if isinstance(text, str) else None
+    return mark and _numeral(re.sub('[^א-ת]', '', mark[1]))
+
+
+# "בשעה"צ (סי' של"ז סק"ז)": Sha'ar HaTziyun has notes of its own, numbered apart.
+_SHAAR_HATZIYUN_RE = re.compile(r"(?:שעה?\"צ|שער הציון)(?:[ ,(\[]|שם|סי(?:מן|')[ ]*[א-ת\"']+)*$")
+
+
+def marked_note_ref(target_ref, anchor, before=''):
+    """The Mishnah Berurah note that carries the printed number, when the library's count is off.
+
+    None when the words before the anchor name Sha'ar HaTziyun. In 11 simanim (178, 211, 308 ...) a note is split in two, and every note after it stands one
+    further than its number: "מ"ב סי' ש"ח סקל"ד" opened note 33. Only a number printed in the
+    anchor moves the link, to the neighbouring note that bears it.
+    """
+    match = re.fullmatch(r'Mishnah Berurah (\d+):(\d+)', target_ref)
+    if match is None:
+        return target_ref
+    if _SHAAR_HATZIYUN_RE.search(_pa_view(before)[0]):
+        return None
+    siman, note = int(match[1]), int(match[2])
+    numbers = set()
+    for word in re.findall(r"[א-ת\"']+", _pa_view(anchor)[0]):
+        for printed in (word, re.sub(r'^ו?ב?ס\"?ק\"?', '', word)):  # "סקל"ד", "סק"ד", "ס"ק ל"ד"
+            letters = re.sub('[^א-ת]', '', printed)
+            if letters and _is_canonical_numeral(letters):
+                numbers.add(_numeral(letters))
+    if note not in numbers or _note_mark(target_ref) in (None, note):
+        return target_ref
+    for step in (1, -1, 2, -2):
+        near = f'Mishnah Berurah {siman}:{note + step}'
+        if note + step > 0 and _note_mark(near) == note:
+            return near
+    return target_ref
+
+
 _PA_FAMILIES = (_pa_bavli, _pa_mishnah, _pa_tanakh, _pa_halacha, _pa_rabbah, _pa_midrash, _pa_zohar)
 
 

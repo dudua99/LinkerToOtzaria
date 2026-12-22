@@ -179,7 +179,8 @@ class MidrashTest(_Case):
 
     def test_a_commentator_before_the_bracket_owns_the_address(self):
         self.check((('כתב המתנות כהונה (ב"ר פס"ג ב\')',), ('ועיין ביפה תואר (ב"ר פס"ג ב\')',),
-                    ('פירש מהרז"ו שם (ב"ר פס"ג ב\')',), ('כמו שאמר רבי יוסף (ב"ר פס"ג ב\')', 'Bereshit Rabbah 63:2')))
+                    ('פירש מהרז"ו שם (ב"ר פס"ג ב\')',), ('וכתב הנזר הקדש (ב"ר פס"ג ב\')',),
+                    ('כמו שאמר רבי יוסף (ב"ר פס"ג ב\')', 'Bereshit Rabbah 63:2')))
 
 
 class ZoharTest(_Case):
@@ -236,6 +237,65 @@ class ZoharTest(_Case):
         units = text.encode('utf-16-le')
         self.assertEqual(sorted((units[2 * r.start:2 * r.end].decode('utf-16-le'), r.target_ref) for r in records),
                          [('ב"ר פס"ג ב\'', 'Bereshit Rabbah 63:2'), ('ח"א מו:', 'Zohar, Noach 1:1-9')])
+
+
+
+class PageDivisionTest(_Case):
+    """The library's division of the Zohar into pages, and links of the resolver that misread it."""
+    PAGES = {
+        (3, 445): (('Pinchas', '', 'Zohar, Pinchas 32:178-35:188'),),
+        (3, 447): (('Pinchas', '', 'Zohar, Pinchas 39:209'),),
+        (3, 448): (('Pinchas', '', 'Zohar, Pinchas 39:210-214'),),
+        (3, 449): (('Pinchas', '', 'Zohar, Pinchas 39:215'),),
+        **DAPIM}
+
+    def setUp(self):
+        super().setUp()
+        mock.patch.object(lb, '_pa_zohar_dapim', lambda: self.PAGES).start()
+
+    def page(self, text, anchor, target):
+        at = text.index(anchor)
+        ref = lb.zohar_page_ref(_Ref(target), text, at, at + len(anchor), _Ref)
+        return ref and ref.normal()
+
+    def test_a_link_opens_the_printed_page(self):
+        wrong = 'Zohar, Pinchas 39:215'
+        for text, anchor in (('וכ"כ בזוהר ח"ג רכ"ג ע"א ודו"ק', 'זוהר ח"ג רכ"ג ע"א'), ('(<b>זוהר</b> ח״ג רכג.)', 'זוהר</b> ח״ג רכג.'),
+                             ('(זח"ג רכ"ג א\')', '(זח"ג רכ"ג א\')')):
+            with self.subTest(text=text):
+                self.assertEqual(self.page(text, anchor, wrong), 'Zohar, Pinchas 32:178-35:188')
+        right = 'Zohar, Pinchas 32:178-35:188'
+        self.assertEqual(self.page('זוהר ח"ג רכ"ג ע"א', 'זוהר ח"ג רכ"ג ע"א', right), right)
+
+    def test_only_a_whole_address_is_judged(self):
+        for text in ('זוהר פנחס', 'שם ע"א', 'זוהר ח"ג רכ"ג ע"א ד"ה', '', ')', 'זוהר ח"ג תתק ע"א'):
+            with self.subTest(text=text):
+                self.assertEqual(self.page(f'דבר {text} דבר', text, 'Zohar, Noach 1:1-9'), 'Zohar, Noach 1:1-9')
+
+    def test_a_doubtful_page_needs_the_quotation(self):
+        text = 'איתא בזוהר (ח"ג רכד.) פלוני'
+        self.assertEqual(self.cites(text, lb.zohar_name_citations), [])
+        self.assertIsNone(self.page('זח"ג רכד. פלוני', 'זח"ג רכד.', 'Zohar, Pinchas 39:209'))
+        self.proven = ('Zohar, Pinchas 39:215',)
+        with mock.patch.object(lb, '_pa_mz_quoted', lambda _bracket, refs: next(
+                (ref for ref in refs if ref is not None and ref.normal() in self.proven), None)):
+            self.assertEqual([t for _, t in self.cites(text, lb.zohar_name_citations)], ['Zohar, Pinchas 39:215'])
+
+    def test_a_note_is_found_by_its_own_mark(self):
+        marks = {'Mishnah Berurah 308:34': 33, 'Mishnah Berurah 308:35': 34, 'Mishnah Berurah 308:33': 32,
+                 'Mishnah Berurah 307:34': 34}
+        with mock.patch.object(lb, '_note_mark', lambda normal: marks.get(normal)):
+            for anchor in ('מ"ב סי\' ש"ח סקל"ד', 'שח ס"ק ל״ד', 'סי\' ש"ח ס"ק לד', '(שח, לד)'):
+                with self.subTest(anchor=anchor):
+                    self.assertEqual(lb.marked_note_ref('Mishnah Berurah 308:34', anchor), 'Mishnah Berurah 308:35')
+            for target, anchor in (('Mishnah Berurah 307:34', 'סקל"ד'), ('Mishnah Berurah 308:34', 'שם ד"ה משום'),
+                                   ('Mishnah Berurah 308:60', 'סק"ס'), ('Mishnah Berurah 308', 'סי\' ש"ח'),
+                                   ('Shabbat 34a', 'לד.')):
+                self.assertEqual(lb.marked_note_ref(target, anchor), target)
+            for before in ('ממש"כ בשעה"צ (', 'ועיין בשער הציון שם ', 'שעה״צ סי\' ש"ז '):
+                self.assertIsNone(lb.marked_note_ref('Mishnah Berurah 307:34', 'ס"ק ל"ד', before))
+            for before in ('בשעה"צ ס"ק עח ובסי\' רנג ', 'שעה"צ שם. עי\' ', 'במ"ב ('):
+                self.assertEqual(lb.marked_note_ref('Mishnah Berurah 307:34', 'מ"ב ס"ק ל"ד', before), 'Mishnah Berurah 307:34')
 
 
 if __name__ == "__main__":
