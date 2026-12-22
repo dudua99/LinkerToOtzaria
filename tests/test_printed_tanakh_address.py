@@ -239,6 +239,7 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         self.check(self.printed, (
             ('ועיין במנחת שי (ישעיה יז, ה).', []),
             ('ועיין עבד המלך לעיל (ישעיה יז, ה).', []),
+            ('בניו יקראו על שבט הלוי (ישעיה יז, ה).', [('ישעיה יז, ה', 'Isaiah 17:5')]),
         ))
         self.check(self.named, (
             ('ועיין מנחת שי בישעיה (יז, ה).', []),

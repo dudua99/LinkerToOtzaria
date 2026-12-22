@@ -195,6 +195,8 @@ class SharedNamesTest(OwnerCase):
             with self.subTest(lead=lead):
                 self.assertIsNone(self.owner(f'{lead} (|שבת ז.)'))
         self.assertIsNotNone(self.owner('וכתב הקרן אורה דמותר (|שבת ז.)'))  # no phrase: the clause is his
+        # A heading longer than the clause is still its writer's.
+        self.assertIsNotNone(self.owner('תוס\' ד"ה וכי תימא בציר הוא כו\' והא בלבד קאמר בקונ\' (|שבת ז.)'))
 
     def test_the_names_are_spelled_as_they_are_looked_up(self):
         names, phrases = lb._pa_books()
