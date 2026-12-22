@@ -2801,31 +2801,25 @@ def process_batch(
                 ref = None if failed else _pick_ref(rr, last_ref)
                 resolver_reading = ref  # Sefaria's own reading, before any correction below
                 rebased_from = None
-                if (ref is not None and printed_correction is not None and dh_retry is None
-                        and previous is not None and previous[4] is not None
-                        and previous[4].normal() == printed_correction[1].normal()
-                        and _printed_correction_title(rr, ref, printed_correction) is not None):
-                    if printed_sites is None:
-                        printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
-                                                              source_title=bk.canonical_he_title,
-                                                              source_ref=relative_source)
-                    raw = rr.raw_entity.span.range
-                    if not any(site[0] <= raw[0] and raw[1] <= site[1] for site in printed_sites):
-                        # "ובכתובות (דף ה' ע"א) ... שם (שם ו' ע"א)" after Sefaria read Yevamot 5a:
-                        # the "שם" (or a bare "(דף ו' ע"א)", or "רש"י שם") continues the printed
-                        # Ketubot, never the refuted Yevamot. Its own printed address is read
-                        # there (and must exist there, with text); every check below then
-                        # judges that reading. No such address: no reading for a "שם". A
-                        # tractate printed at the citation itself governs it instead (its own
-                        # site, below).
-                        rebased = quote_same_address(ref, _printed_correction_title(rr, ref, printed_correction),
-                                                     context_ref_factory)
-                        if rebased is not None or has_raw_part_type(rr, "IBID"):
+                if (ref is not None and dh_retry is None
+                        and printed_correction_live(printed_correction, previous, heading_line)):
+                    applies, rebased = printed_correction_ref(rr, ref, printed_correction, content,
+                                                              context_ref_factory)
+                    if applies:
+                        if printed_sites is None:
+                            printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+                                                                  source_title=bk.canonical_he_title,
+                                                                  source_ref=relative_source)
+                        raw = rr.raw_entity.span.range
+                        if not any(site[0] <= raw[0] and raw[1] <= site[1] for site in printed_sites):
+                            # "ובכתובות (דף ה' ע"א) ... שם (שם ו' ע"א)" after Sefaria read Yevamot 5a:
+                            # the "שם" (or "רש"י שם", or "והתם [ו' ע"א]") continues the printed
+                            # Ketubot, never the refuted Yevamot, at the address it prints itself,
+                            # completed from the corrected antecedent (printed_correction_ref);
+                            # every check below then judges that reading. No such address: no
+                            # reading at all. A tractate printed at the citation itself governs
+                            # it instead (its own site, below).
                             rebased_from, ref = printed_correction[0], rebased
-                        # else a bare daf the printed tractate lacks ("בזבחים בפרק דם חטאת
-                        # [צ"ד ע"ב] ... כדאמרינן [קנ"ב ע"א]" in a Shabbat compilation): no "שם"
-                        # sends it to that tractate, and the writer is back in his own one.
-                        # Sefaria's reading stands, with every check below.
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
                     ref = None  # Sefaria's "שם" continued an older citation than the recovered one
@@ -15545,10 +15539,10 @@ def _printed_correction_title(rr, ref, correction):
     """The work ``ref`` is read in once a printed tractate refuted Sefaria's history, else None.
 
     ``correction`` is process_batch's (refuted tractate, corrected Ref). Applies to a
-    citation whose tractate came from that history: it prints only "שם", numbers and
-    at most a writer ("(שם ו' ע"א)", "(דף ו' ע"א)", "רש"י שם"), never the refuted
-    tractate's own name, and Sefaria read it in the refuted tractate or in a
-    commentary on it ("Rashi on Yevamot 6a" is "Rashi on Ketubot 6a").
+    citation whose tractate may have come from that history: it prints only "שם",
+    numbers and names ("(שם ו' ע"א)", "רש"י שם"), never the refuted tractate's own
+    name, and Sefaria read it in the refuted tractate or in a commentary on it
+    ("Rashi on Yevamot" is "Rashi on Ketubot"). printed_correction_ref decides the rest.
     """
     refuted, corrected = correction[0], correction[1].index.title
     parts = list(getattr(rr.raw_entity, "raw_ref_parts", ()))
@@ -15574,6 +15568,130 @@ def _printed_correction_title(rr, ref, correction):
         except ModuleNotFoundError:  # unit tests without Sefaria's library
             return None
     return target
+
+
+def printed_correction_live(correction, previous, heading_line) -> bool:
+    """Whether process_batch's printed-tractate correction still governs the next citation.
+
+    Only while the corrected record is the "שם" antecedent (``previous``, whose
+    trusted target any later citation replaces) and no heading lies between them:
+    a heading starts another source, as for a restored history
+    (_history_crosses_heading).
+    """
+    return (correction is not None and previous is not None and previous[4] is not None
+            and previous[4].normal() == correction[1].normal()
+            and not _history_crosses_heading(previous, heading_line))
+
+
+# A word right before a citation that points back to the one before it: "והתם [נ"ב ע"ב]",
+# "ללמדו שם (דף קי"ח)". Never "בשם" (in the name of).
+_BACK_REFERENCE_BEFORE_RE = re.compile(r'(?<![א-ת])ו?ד?(?:שם|התם)[\s\[(]*\Z')
+# The daf and amud a citation's numbered parts print: "ו' ע"א", "דף ו.", "ס"ז, ע"א", "ל"ב ב'".
+_PRINTED_DAF_RE = re.compile(
+    r'(?:(?P<page>דף|ד\')\s*)?(?P<num>[א-ת]{1,2}"[א-ת]|[א-ת]{1,3}\'?)'
+    r'(?:\s*(?P<mark>[.:])|\s*,?\s*ע"(?P<amud>[אב])|\s*,?\s*עמוד\s+(?P<word>[אב])\'?'
+    r'|\s*,\s*(?P<comma>[אב])\'?|\s+(?P<side>[אב])\')?\s*\.?')
+
+
+def _back_reference_before(content: str, start: int) -> bool:
+    before = _NIQQUD_RE.sub("", _HTML_TAG_RE.sub(" ", content[max(0, start - 40):start]))
+    return bool(_BACK_REFERENCE_BEFORE_RE.search(before))
+
+
+_TYPOGRAPHIC_QUOTES = str.maketrans({"”": '"', "“": '"', "„": '"', "’": "'", "‘": "'"})
+
+
+def printed_daf_side(texts):
+    """(daf or None, "א"/"ב" or None) that numbered parts print, or None when they print neither or more.
+
+    "ע"ב" alone is an amud ("שם ע"ב"); "דף ע"ב" is daf 72. "ד' ע"ב" may be either and
+    reads as neither (as in _paren_daf_address), and "פ"ב" is a chapter.
+    """
+    text = " ".join(_alias_text(t).translate(_TYPOGRAPHIC_QUOTES) for t in texts).strip()
+    only = re.fullmatch(r'ע"([אב])\.?', text)
+    if only is not None:
+        return None, only.group(1)
+    match = _PRINTED_DAF_RE.fullmatch(text)
+    if match is None:
+        return None
+    letters = re.sub(r"[^א-ת]", "", match["num"])
+    if not _is_canonical_numeral(letters):
+        return None
+    if (letters == "ד" and not match["page"] and match["amud"]
+            or match["page"] == "ד'" and letters in ("עא", "עב")):
+        return None  # daf 4b or daf 72
+    if not match["page"] and re.match(r'[רס]?פ"|[רס]"פ', match["num"]):
+        return None  # "פ"ב", "ר"פ": a chapter (_chapter_marker), not daf 82 or 280
+    side = (match["amud"] or match["word"] or match["comma"] or match["side"]
+            or {".": "א", ":": "ב"}.get(match["mark"] or ""))
+    return _numeral(letters), side or None
+
+
+def printed_correction_ref(rr, ref, correction, content, ref_factory):
+    """(applies, Ref or None): Sefaria's reading of a citation inside a printed tractate's correction.
+
+    ``correction`` is process_batch's (refuted tractate, corrected Ref), live while
+    the corrected record is the antecedent (printed_correction_live). It governs a
+    citation Sefaria read in the refuted tractate (or a commentary on it) that points
+    back to that antecedent: an "שם" ("(שם ו' ע"א)", "רש"י שם"), or a bare address
+    right after "שם"/"התם" ("והתם [נ"ב ע"ב]"). A bare address with no such word
+    may be any tractate ("דהתנן [ל"ט ע"ב] לא ילעוס חטין" is Pesachim inside a
+    Menachot correction): the corrected tractate having that daf proves nothing, so
+    Sefaria's reading stands (not applicable), judged by its own quotation
+    (quote_sibling_ref) like any other. A name the "שם" prints ("שם בפרק ...")
+    decides its own work as well.
+
+    The reading is built from what the citation prints, completed from the corrected
+    antecedent, never from numbers Sefaria completed from the refuted history: "שם"
+    alone is the antecedent's address, "שם ע"ב" its daf at amud b, "שם ו' ע"א" daf
+    6a. An address it does not print plainly, or that the work lacks, gives None (no
+    reading at all).
+    """
+    title = _printed_correction_title(rr, ref, correction)
+    if title is None or ref_factory is None:
+        return False, None
+    parts = list(getattr(rr.raw_entity, "raw_ref_parts", ()))
+    kinds = [getattr(getattr(part, "type", None), "name", None) for part in parts]
+    if "IBID" not in kinds and (set(kinds) != {"NUMBERED"}
+                                or not _back_reference_before(content, rr.raw_entity.span.range[0])):
+        return False, None
+    corrected = correction[1]
+    if "NAMED" in kinds and title == corrected.index.title:
+        # Not a commentator: a chapter of the refuted tractate ("שם בפרק החולץ") decides
+        # Sefaria's reading; any other word ("בגמרא שם") leaves the "שם" to its antecedent.
+        try:
+            if any(kind == "NAMED" and named_chapters(_alias_text(getattr(part, "text", "")), ref)
+                   for part, kind in zip(parts, kinds)):
+                return False, None
+        except ModuleNotFoundError:  # unit tests without Sefaria's library
+            return False, None
+    own = corrected.index.title
+    normal = corrected.normal()
+    if not normal.startswith(own + " "):
+        return True, None
+    address = normal[len(own) + 1:]
+    numbered = [getattr(part, "text", "") for part, kind in zip(parts, kinds) if kind == "NUMBERED"]
+    if numbered:
+        printed = printed_daf_side(numbered)
+        if printed is None:
+            return True, None
+        daf, side = printed
+        if daf is None:
+            # The antecedent's one daf or amud ("5a", "5", Sefaria's whole daf "5a-5b").
+            held = re.fullmatch(r"(\d+)(?:a-\1b|[ab])?", address)
+            if held is None:
+                return True, None
+            daf = int(held.group(1))
+        address = f"{daf}" if side is None else f"{daf}{'a' if side == 'א' else 'b'}"
+    try:
+        reading = ref_factory(f"{title} {address}")
+    except Exception as error:
+        if not _is_input_error(error):
+            raise
+        return True, None
+    if getattr(getattr(reading, "index", None), "title", None) != title or not target_has_text(reading):
+        return True, None
+    return True, reading
 
 
 def quote_untitled_address(rr) -> bool:

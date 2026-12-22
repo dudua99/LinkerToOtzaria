@@ -33,15 +33,6 @@ DIRECTORY_NAME = "line-baseline"
 _HEX16 = re.compile(r"[0-9a-f]{16}\Z")
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
-# ``שם`` is resolved from the preceding citation(s), so an unchanged line can no
-# longer be reused safely when another line in the same book changed.  Keep this
-# deliberately broad: a needless full-book pass costs time; a stale ibid target is
-# a silent wrong link.  The linker is still free to reject ordinary uses of the word.
-_IBID_TOKEN_RE = re.compile(r"(?<![א-ת])ו?[בכלמש]?שם(?![א-ת])")
-# The recognizer reads a pointed "שָׁם" as "שם": the gate reads the letters alone.
-# Maqaf, paseq, sof pasuq and nun hafukha separate words; other marks only point them.
-_IBID_SEPARATOR_MARKS = str.maketrans({mark: " " for mark in "\u05be\u05c0\u05c3\u05c6"})
-_IBID_POINTING_RE = re.compile(r"[\u0591-\u05c7]")
 # Canonical Hebrew Bavli tractate titles; the planner must not import Sefaria.
 # The resolver shares this gate and still validates the actual index metadata.
 _BAVLI_HE_TITLES = frozenset({
@@ -662,18 +653,22 @@ def moves_ibid_context(content: str) -> bool:
 
 
 def requires_book_context(current_rows: list[tuple[int, str, str]]) -> bool:
-    """Whether resolving this book needs preceding-line citation history.
+    """Whether resolving this book needs preceding-line citation history: always.
 
-    Sefaria's ibid resolver carries the last references across inputs.  A line plan
-    that sends only changed rows would omit that history, and reusing an unchanged
-    ibid line would preserve a target selected from obsolete history.  The Hebrew
-    token is intentionally a conservative, cheap pre-NER gate, read without pointing:
-    a pointed "שָׁם" is the same ibid to the recognizer.  A baseline stored by an older
-    gate holds ``book_context`` false for such a book, so its next plan is a whole-book
-    pass (see _context_probe_delta) and the new gate decides from then on.
+    Sefaria's resolver carries the last references across inputs, and it reads every
+    citation that prints no title of its own from them, not only a "שם": a bare
+    "(דף ו' ע"א)" or "(ו, ב)" is the previous citation's work (ContextType.IBID). So
+    does process_batch's own history (a printed tractate's correction, the "שם"
+    antecedent). A line plan that sends only changed rows would omit that history,
+    reusing an unchanged line would keep a target chosen from obsolete history, and a
+    transport seam that drops it would make a book's links depend on where its
+    batches are cut. No pre-NER text test can tell which titleless addresses the
+    recognizer will find, so every book is stateful: the old "שם"-token gate left
+    out 445 of 8,372 books (27,157 of 8,068,680 lines; 27 of those books span more than one batch).
+    A baseline stored by the older gate holds ``book_context`` false for such a book,
+    so its next plan is a whole-book pass (see _context_probe_delta).
     """
-    return any(_IBID_TOKEN_RE.search(_IBID_POINTING_RE.sub("", (content or "").translate(_IBID_SEPARATOR_MARKS)))
-               for _, content, _ in current_rows)
+    return bool(current_rows)
 
 
 def compute_line_delta(
