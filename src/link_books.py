@@ -11933,6 +11933,8 @@ def untitled_tosefta_ref(ref, content: str, start: int, end: int, source_ref, bo
     if ref_factory is None or not title.startswith("Tosefta ") or not ref.sections or ref.is_range():
         return None
     names = _tractate_names() if names is None else names
+    if not names:
+        return None  # unit tests without the library
     lieberman = title.endswith(" (Lieberman)")
     tractate = title[len("Tosefta "):].removesuffix(" (Lieberman)")
 
@@ -12425,7 +12427,9 @@ def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book
     verse = untitled_verse_ref(rr, ref, content, start, end, source_ref, previous_refs, ref_factory)
     if verse is not None:
         return verse
-    return untitled_tosefta_ref(ref, content, start, end, source_ref, book_title, ref_factory)
+    # Only a tractate its words prove: whether an unproved one is linked is tosefta_edition_ref's
+    # decision, which knows the citations before it.
+    return untitled_tosefta_ref(ref, content, start, end, source_ref, book_title, ref_factory) or None
 
 
 def is_abbreviation_misread(target_ref: str, anchor_text: str) -> bool:

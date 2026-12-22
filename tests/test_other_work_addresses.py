@@ -294,9 +294,10 @@ class UntitledAddressTest(OtherWorkCase):
         text = 'ואמר "אף לא הביאה אסתר וגו\'" (פסוק יב), כלומר'
         self.assertEqual(self.links(text, ('פסוק יב', [('NUMBERED', 'פסוק יב')], 'Joshua 14:12')), [])
         text = 'והכי נמי איתא בתוספתא פ"ב התקדשי לי במנה זה ונמצא מנה חסר'
-        self.assertEqual(self.links(text, ('בתוספתא פ"ב', [('NAMED', 'בתוספתא'), ('NUMBERED', 'פ"ב')],
-                                           'Tosefta Bava Metzia (Lieberman) 2')),
-                         [('בתוספתא פ"ב', 'Tosefta Kiddushin (Lieberman) 2')])
+        with mock.patch.object(lb, 'tosefta_edition_ref', return_value=None):  # the edition is chosen after it
+            self.assertEqual(self.links(text, ('בתוספתא פ"ב', [('NAMED', 'בתוספתא'), ('NUMBERED', 'פ"ב')],
+                                               'Tosefta Bava Metzia (Lieberman) 2')),
+                             [('בתוספתא פ"ב', 'Tosefta Kiddushin (Lieberman) 2')])
 
 
 class PageFourTest(OtherWorkCase):
