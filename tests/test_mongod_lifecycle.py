@@ -231,6 +231,24 @@ class StartMongodTest(unittest.TestCase):
         self.assertEqual(self._stop(), f"mongod: pid {daemon.pid} is running without an ownership scope — left running")
         self.assertTrue(_alive(daemon.pid))
 
+    def test_cancellation_during_startup_has_owned_cleanup(self):
+        process = subprocess.Popen(
+            ["bash", "-euo", "pipefail", "-c", self.block],
+            env=dict(self.env, FAKE_MONGOD="hang"), cwd=self.cache,
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        deadline = time.monotonic() + 10
+        while not (self.cache / "mongod.owner").exists() and time.monotonic() < deadline:
+            if process.poll() is not None:
+                self.fail(process.communicate()[0])
+            time.sleep(0.05)
+        self.assertTrue((self.cache / "mongod.scope.json").is_file())
+        process.terminate()
+        output, _ = process.communicate(timeout=15)
+        self.assertEqual(process.returncode, 143, output)
+        self.assertEqual(self._pids(), [])
+        self.assertFalse((self.cache / "mongod.scope.json").exists())
+
 
 class MongodOwnershipContractTest(unittest.TestCase):
     """The wiring itself: a stop path on every exit, and a pid worth stopping."""
