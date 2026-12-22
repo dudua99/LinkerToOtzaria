@@ -202,6 +202,28 @@ result or emits nothing instead of guessing.
   numeral (vetoed by three quoted content words the daf lacks). The daf
   then passes every ordinary Bavli guard.
 
+### Review fixes (PR #31)
+- Book-wide state now crosses batch seams: the portion context (with the
+  line it was set on), the dropped-lemma flag and the restored-history
+  guard (where it was restored, and whether an unplaced daf address has
+  since stopped it) are carried in `IbidContext` and its checkpoint
+  sidecar (`IBID_STATE_SCHEMA` 6, validated field by field on restore).
+  The output no longer depends on where a batch ends.
+- Headings come from the whole book (`heading_line_indices`, passed as
+  `heading_lines`): headings are not NER-eligible, so a batch never held
+  them and the "a heading closes the portion context" guard never fired.
+- A re-restored history is checked against the text since the last
+  restore, in the same line or in later lines.
+- Incremental relink: a line that is a heading or holds an unplaced daf
+  address is flagged as moving the ibid context, and adding or removing
+  one forces the book's context probe to fail (full book), as an added
+  citation already did.
+- `printed_daf_members` read the last character of the last character
+  (`token[-1]...[-1]`), not of the token.
+- UTF-16 offsets in lines with characters outside the BMP are read from
+  one prefix table, not re-counted per span (a 16K-character line: 2.8 s
+  to 0.07 s).
+
 ## Validation
 
 - Unit and `process_batch` tests for every rule (see the test files
@@ -213,12 +235,12 @@ result or emits nothing instead of guessing.
   re-run on every changed book and was identical to the published output
   (noise floor 0).
 
-Final engine (`engine_src=5ac2c19caabca2dd`) against the published
+Final engine (`engine_src=c63ab4440bfeab47`) against the published
 release, whole library (8,372 books, 0 failed):
 
 | change | links |
 |---|---|
-| added | 83,371 |
+| added | 83,365 |
 | removed | 7,073 |
 | re-targeted (same span) | 437 |
 | re-spanned (added / removed) | 1,252 / 973 |
@@ -231,7 +253,8 @@ Blind QA, in two rounds:
    one-letter `סק"X` notes listed under "Not fixed". On those same 1,422
    books the final engine differs from that candidate by 47 changes: 45
    added links and one re-span. Nothing is removed.
-2. The final engine, on the remaining 6,950 books: 230 stratified cards.
+2. The pre-review engine (`engine_src=5ac2c19caabca2dd`), on the
+   remaining 6,950 books: 230 stratified cards.
 
 | kind | verdicts |
 |---|---|
@@ -246,6 +269,17 @@ N in one (`סקי"ג` in a responsum of the Maharsham, Shakh CM 66:113, whose
 adjoining words do not quote the note), and neither in 3 (an author's
 slip to a neighbouring note). The undecided case therefore keeps the
 printed N.
+
+The review fixes, re-run on the whole library (8,372 books, 0 failed),
+change 6 links against the pre-review engine, all removed, all in one
+book (`אספקלריה אותיות א - מ`), all a `שם` read through a portion or
+history set before an author heading. Each was checked against the
+text: 4 were wrong links that the pre-review engine had added (3
+Mishneh Torah, Berakhot 8 read as Deuteronomy 8 through `עקב`; a Zohar
+passage read as Numbers 22:2 through `בלק`); 2 were borderline (a
+commentary's verse, and the start of a portion, each reached across
+another author's heading and portion citation). Nothing is added or
+re-targeted.
 
 ## Not fixed (open)
 
