@@ -48,6 +48,10 @@ alone is either, and is not linked.
 library 472 move. It stays daf 2 when the quotation proves it, after `ריש`, and on a line whose other pages print `ד'`
 for `דף` (`ד' כ"ב ע"ב`) or no side (`(דף עב)`).
 
+`פ"ב דגיטין [י"ט, ע"א]` was Gittin 59b: a Gemara record whose words end in a page and a side opens at that page
+(`printed_page_ref`). A bare `[ד' ס"ז, ע"א]` that Sefaria read as another number is dropped, since its tractate is
+unknown too.
+
 ### The Tosefta (`tosefta_edition_ref`)
 
 Sefaria resolves `תוספתא X פ"ב ה"ג` to Lieberman's edition, while writers number it by the

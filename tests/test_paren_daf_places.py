@@ -81,6 +81,26 @@ class PlaceTest(Case):
             self.assertEqual([target for _, target in self.cites("כדאמרינן בריש שבת (ד' ב') הכי")], ['Shabbat 2'])
             self.assertEqual([target for _, target in self.cites("כדאמרינן בשבת (ד' ג') הכי")], ['Shabbat 3'])
 
+    def test_a_record_opens_at_the_page_printed_in_it(self):
+        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+        for anchor, ref, expected in (
+                ('פ"ב דשבת [י"ט, ע"א', 'Shabbat 59b', 'Shabbat 19a'),
+                ('פ״ב דשבת [<b>י״ט</b>, ע״א]', 'Shabbat 59b', 'Shabbat 19a'),
+                ("שבת ד' ל\"ז, ע\"ב", 'Shabbat 22b', 'Shabbat 37b'),
+                ('שבת (דף ע"א ע"א)', 'Shabbat 4a', 'Shabbat 71a'),
+                ("ד' ס\"ז, ע\"א", 'Shabbat 37a', False),  # whose page is not printed
+                ('שבת [י"ט, ע"א', 'Shabbat 19a', None),
+                ("שבת ד' ע\"א", 'Shabbat 71a', None),  # daf 4 or 71
+                ("שבת (ד' ע\"א)", 'Shabbat 71a', None),
+                ('שבת דף ע"ב', 'Shabbat 72', None),
+                ('שבת (דף י"ט ע"א - כ\' ע"ב)', 'Shabbat 21a', None),
+                ('שבת [ב, מב:', 'Shabbat 43a', None)):
+            with self.subTest(anchor=anchor, ref=ref):
+                text = f'כדאיתא {anchor} ועוד'
+                start = text.index(anchor)
+                found = lb.printed_page_ref(DafRef(ref), text, start, start + len(anchor), DafRef)
+                self.assertEqual(found and found.normal(), expected)
+
     def test_the_resolvers_whole_daf_two(self):
         """Sefaria reads "ביצה ד' ב'" as the whole daf 2."""
         mock.patch.object(lb, '_paren_daf_quoted', return_value=False).start()

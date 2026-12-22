@@ -3250,6 +3250,11 @@ def process_batch(
                 if ref is None and not relative:
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
+                on_page = printed_page_ref(ref, content, start, end, context_ref_factory)
+                if on_page is False:
+                    continue
+                if on_page is not None:
+                    ref, original_ref = on_page, on_page if ref is original_ref else original_ref
                 four_b = daf_four_b_ref(ref, content, start, end, quote_stop, context_ref_factory)
                 if four_b is not None and four_b is not ref:
                     ref, original_ref = four_b, four_b if ref is original_ref else original_ref
@@ -14219,6 +14224,35 @@ def daf_four_b_ref(ref, content, start, end, stop, ref_factory, *, first=False):
             for word in _DAF_WORD_DALET_RE.finditer(_plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', content)))):
         return ref
     return four
+
+
+# "פ"ב דגיטין [י"ט, ע"א", "ד' כ"ב, ע"א": the last words of a record are one whole page. "ד' ע"א" may be daf 4 or 71.
+_PRINTED_PAGE_RE = re.compile(
+    r"(?P<lead>[^()\[\]]*?)(?:(?<![א-ת\"'])(?:דף|ד')[ ]*|[(\[][ ]*(?:(?:דף|ד')[ ]*)?)"
+    r"(?!ד'[ ,])(?P<daf>[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}'?)[ ]*,?[ ]*ע\"(?P<side>[אב])[ ]*[)\]]?")
+
+
+def printed_page_ref(ref, content, start, end, ref_factory):
+    """The printed page of a Gemara record that Sefaria opens at another daf; False when it cannot be placed.
+
+    "פ"ב דגיטין [י"ט, ע"א]" was Gittin 59b, "[ד' ס"ז, ע"א]" the 37th daf of an older tractate. The page is
+    read in the tractate the record names; a bare page took its tractate from the history of the same
+    misreading, and is left to the passes that read the text. None: nothing to correct.
+    """
+    index = getattr(ref, 'index', None)
+    if ref_factory is None or index is None or not _bavli_tractate_itself(index):
+        return None
+    target = re.fullmatch(r"(?P<tractate>.+?) (?P<daf>\d+)[ab]?(?::[\d-]+)?", ref.normal())
+    printed = _PRINTED_PAGE_RE.fullmatch(' '.join(_fp_plain(content[start:end]).replace("''", '"').split()))
+    if target is None or printed is None:
+        return None
+    letters = re.sub('[^א-ת]', '', printed['daf'])
+    if not _is_canonical_numeral(letters) or _numeral(letters) == int(target['daf']):
+        return None
+    if not re.search('[א-ת]{3}', printed['lead']):
+        return False
+    found = _amud_ref(target['tractate'], _numeral(letters), printed['side'], ref_factory)
+    return found if found is not None and target_has_text(found) else False
 
 
 def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None):
