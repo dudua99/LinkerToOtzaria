@@ -112,7 +112,21 @@ class PageChainTest(Fixture):
 
     def test_it_goes_on_line_after_line(self):
         lines = ['אמרו (שבת לא ע"א).', 'סתם שורה', 'ועוד (שם לג ע"ב).', 'ועוד (שם)', 'ועוד (סוטה ז.)', 'ועוד (שם ח.)']
+        self.assertEqual(self.targets(*lines), ['Shabbat 31a', 'Shabbat 33b', 'Sotah 7a', 'Sotah 8a'])
+        self.quoted['Shabbat 33b'] = 2  # on another line "(שם)" alone needs the quotation
         self.assertEqual(self.targets(*lines), ['Shabbat 31a', 'Shabbat 33b', 'Shabbat 33b', 'Sotah 7a', 'Sotah 8a'])
+
+    def test_a_bare_ibid_is_linked_only_close_after_its_address(self):
+        first, far = 'אמרו (שבת לא ע"א) ', 'דבר ועוד דבר ' * 20
+        self.assertEqual(self.targets(first + 'ועוד (שם) דבר'), ['Shabbat 31a'] * 2)
+        for tail in (far + '(שם) דבר', 'ועוד (שם) דבר ועוד [שם] דבר', 'ולעיל (שם) ביארנו', '[ראה שם] דבר', 'עיין (שם) דבר',
+                     'ולעיל (שם) כבר כתבנו דבר'):
+            with self.subTest(tail=tail):
+                count = 2 if tail.count('שם') == 2 else 1
+                self.assertEqual(self.targets(first + tail), ['Shabbat 31a'] * count)
+        self.quoted['Shabbat 31a'] = 2
+        for tail in (far + '(שם) דבר', '[ראה שם] דבר'):
+            self.assertEqual(self.targets(first + tail), ['Shabbat 31a'] * 2)
 
     def test_a_bare_ibid_opening_a_line_is_the_place_it_glosses(self):
         self.assertEqual(self.targets('אמרו (שבת לא ע"א)', '[שם]: דבר'), ['Shabbat 31a'])
@@ -200,7 +214,7 @@ class UnitChainTest(unittest.TestCase):
                 ('Mishnah Kelim 1:9', 'ועוד (שם מ"ד) דבר', ['Mishnah Kelim 1:4']),
                 ('Mishnah Kelim 1:9', 'ועוד (שם פרק ג) דבר', ['Mishnah Kelim 3']),
                 ('Pirkei Avot 1:3', 'ועוד (שם ד, ב) דבר', ['Pirkei Avot 4:2']),
-                ('Pirkei Avot 1:3', 'ועוד (שם) דבר', ['Pirkei Avot 1:3']),
+                ('Pirkei Avot 1:3', 'ועוד (שם) דבר', []),  # alone, and on another line
                 ('Pirkei Avot 1:3', 'ועוד (שם ד) דבר', []),  # a chapter or a mishnah
                 ('Pirkei Avot 4:3', 'ועוד (שם יז) יפה שעה אחת בתשובה ומעשים טובים בעולם הזה', ['Pirkei Avot 4:17']),
                 ('Jerusalem Talmud Sotah 8:2', 'ועוד (שם פ"ט ה"ג) דבר', ['Jerusalem Talmud Sotah 9:3']),

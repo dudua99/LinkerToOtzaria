@@ -20604,6 +20604,11 @@ def _pa_tosefta_nameless(anchor):
     return bool(words) and all(_PA_TOSEFTA_NAMELESS_RE.fullmatch(word) or _pa_mishnah_number(word) for word in words)
 
 
+# "בחזון יחזקאל (תוספתא ב"ק פ"ח ה"ה)": the library has none of the commentaries on the Tosefta.
+_TOSEFTA_COMMENTATOR_RE = re.compile(
+    r"(?:חזון יחזקאל|חזו\"י|חסדי דוד|מנחת בי?כורים)(?:[ ,(\[]|על|שם|ז\"ל|כתב|[ובדלמ]?ה?תוספתא(?:[ ]ד)?)*$")
+
+
 def tosefta_edition_ref(ref, content, start, end, ref_factory, *, stop=None, source_title='', shown=None):
     """What to show for a citation that Sefaria resolved to the Tosefta: a Ref, None to keep
     its own, or False for no link.
@@ -20620,6 +20625,8 @@ def tosefta_edition_ref(ref, content, start, end, ref_factory, *, stop=None, sou
     vilna, key = title['vilna'], ref.normal()
     anchor = _pa_view(content[start:end])[0]
     before, after = _pa_view(content[max(0, start - _PA_TOSEFTA_NEAR):start])[0], _pa_view(content[end:end + 80])[0]
+    if _TOSEFTA_COMMENTATOR_RE.search(before):
+        return False
     ibid = _PA_TOSEFTA_IBID_RE.search(anchor) is not None
     if title['lieberman']:
         if (_PA_TOSEFTA_LIEBERMAN_RE.search(anchor) or _PA_TOSEFTA_LIEBERMAN_BEFORE_RE.search(before)
@@ -22739,8 +22746,10 @@ def _pi_links(bracket, place, doubt):
     [] when it does not parse."""
     key = _pi_key(place.ref)
     items = _pa_items(bracket, (_pi_family(place, key), *_PA_FAMILIES), _PI_KEY)
-    doubt = 2 if doubt < 2 and items and _pi_other_kind(bracket, key) else doubt
     alone = len(items) == 1 and _pi_alone(bracket)
+    if items and _pi_other_kind(bracket, key):
+        # "(ברכות סג:) הפסוק (במדבר יט, יד) זאת התורה ... ודרשו (שם)" is the Gemara, whatever verse stands beside it.
+        doubt = 3 if alone and key[0] == 'tanakh' else max(doubt, 2)
     result = []
     for start, end, resolves in items:
         refs = {ref.normal(): ref for ref in (resolve() for resolve in resolves) if ref is not None}
@@ -22767,6 +22776,23 @@ def _pi_opening(bracket):
 def _pi_alone(bracket):
     sham = _pi_opening(bracket)
     return sham is not None and _PA_TAIL_RE.match(bracket.text, sham.end(), bracket.close).end() == bracket.close
+
+
+_PI_NEAR = 200  # letters between an address and the "(שם)" that repeats it
+_PI_SEE_RE = re.compile(r"ו?(?:עיין|עי'|ע'|ראה|ר'|עיי'|יעוין)")
+_PI_OWN_WORDS_RE = re.compile(r"[ )\]:,.-]*(?:[א-ת\"']+[ ]+)?(?:ש?(?:ביארנו|בארנו|ביארתי|בארתי|כתבנו|כתבתי|הוכחנו|הבאנו|נתבאר))(?![א-ת])")
+
+
+def _pi_alone_doubt(bracket, walk, line_index, raw_open):
+    """The doubt of a "(שם)" with nothing after it. In a blind reading 8 of 53 such links were wrong, and
+    none of 51 that print a page or a verse: without a quotation it is safe only close after an
+    address printed in full."""
+    if _PI_OWN_WORDS_RE.match(bracket.text, bracket.close + 1):
+        return 3  # "ולעיל (שם) ביארנו": the writer's own words there
+    opening = bracket.text[bracket.open + 1:bracket.close].split()
+    if opening and _PI_SEE_RE.fullmatch(opening[0]) or bracket.lead_words and _PI_SEE_RE.fullmatch(bracket.lead_words[-1]):
+        return 2  # "כתב הקהלת יצחק ... [ראה שם]": the book spoken of
+    return 0 if walk.place.line == line_index and raw_open - walk.read_to <= _PI_NEAR else 1
 
 
 # Inside a bracket that gave no link: a word that may belong to an address or name a work.
@@ -22924,13 +22950,16 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             origin, found = proved[0] if len({found[0][2].normal() for _, found in proved}) == 1 else (
                 walk.place, tries[0][1] and [(*tries[0][1][0][:2], None)])
         else:
+            if _pi_alone(bracket):
+                doubt = max(doubt, _pi_alone_doubt(bracket, walk, line_index, raw_open))
             found = _pi_links(bracket, walk.place, doubt)
         for start, end, ref in found:
             if ref is not None:
                 added.append((at[start], _pa_raw_end(content, text, at, end), ref))
         last = found[-1][2] if found else None
         if last is not None and _pi_key(last) is not None:
-            walk.move(_PrintedPlace(line_index, last, True, 1 if len(found) > 1 else 0, label), shut)
+            # After "(ברכות מז.) ... (שם)" a second "(שם)" alone may be of whatever was cited beside it.
+            walk.move(_PrintedPlace(line_index, last, True, 1 if len(found) > 1 or _pi_alone(bracket) else 0, label), shut)
         elif not found and _pi_wordy(bracket):
             # "(שם ברש"י)" names no other place; "(שם סי' ג)" does, and it is not known.
             walk.move(walk.place._replace(doubt=max(walk.place.doubt, 2)), shut)

@@ -228,6 +228,11 @@ class ToseftaEditionTest(unittest.TestCase):
             ('בשבת ⟦בפ"ח ה"ב⟧ ' + CORDS, f"{SHABBAT_L} 8:2", f"{SHABBAT_L} 8:2"),
         ))
 
+    def test_a_commentator_on_the_tosefta_owns_the_address(self):
+        for before in ('ובחזון יחזקאל (', 'חסדי דוד על ', 'בחסדי דוד ז"ל שם (', 'ובמנחת ביכורים ['):
+            self.check(((f'{before}⟦תוספתא דב"מ פ"א ה"ו⟧) ' + ADMISSION, f"{BM_L} 1:6", None),))
+        self.check((('הביאו החזון יחזקאל בשם ⟦תוספתא דב"מ פ"א ה"ו⟧ ' + ADMISSION, f"{BM_L} 1:6", f"{BM} 1:6"),))
+
     def test_odd_input_is_left_alone(self):
         for text in ('⟦⟧', '⟦"⟧', '⟦(⟧', '⟦<b>⟧', '⟦&quot;&amp;⟧ ((([[', '⟦תוספתא⟧ ' + '"' * 50, '⟦״׳״⟧ ' + 'א ' * 500):
             with self.subTest(text=text):
