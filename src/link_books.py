@@ -22267,7 +22267,7 @@ def _pa_items(bracket, families=None, prev=None):
             if lead is None:
                 break
             word = lead.group().rstrip(' :,')
-            if (word in ('ע"ד', "ר'") or prev is not None and word in ('כ"ה', "ע'")) and any(
+            if (word in ('ע"ד', "ר'") and _PA_NUMBER_GOES_ON_RE.match(text, lead.end(), close) or prev is not None and word in ('כ"ה', "ע'")) and any(
                     True for family in families for _ in family(bracket, pos, prev)):
                 break  # "(ישעיה י, ו; כ"ה, ד)", "במשלי [כ"ה, י"ד]": chapter 25, not "וכן הוא"; "ע"ד" is 74
             if items and word in ('ע"ד', "ר'") and _PA_NUMBER_GOES_ON_RE.match(text, lead.end(), close):

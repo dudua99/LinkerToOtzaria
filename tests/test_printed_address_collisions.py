@@ -72,6 +72,7 @@ class CollisionTest(unittest.TestCase):
         self.check(
             ('(תהלים ע"ג, א; ע"ד, ב)', 'Psalms 73:1', 'Psalms 74:2'),
             ('ועיין בש"ע (או"ח סי\' ע"ג ס"ב, ע"ד ס"א)',), ('ועיין בשו"ע (יו"ד סי\' קצ"ט ס"א, ר\' ס"ב)',),
+            ('ציין (ע"ד המג"א בסק"ט) בשם',),
             ('(ע"ד בראשית א, ב)', 'Genesis 1:2'), ('(ר\' ישעיה א, ב)', 'Isaiah 1:2'))
         self.check(('בתהלים (ע"ד, ב ג)', 'Psalms 74:2', 'Psalms 74:3'), ('בישעיה (ר\' יז, ה)', 'Isaiah 17:5'),
                    read=lb.tanakh_name_before_citations)
