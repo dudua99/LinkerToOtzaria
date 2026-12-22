@@ -1458,7 +1458,9 @@ jobs:
       # removed here is re-fetched deterministically by the next run.
       # Nothing else prunes the local checkpoint cache (10 GB of dead ones by 2026-09-27).
       # The batch checkpoint goes only once the payload shipped; other requests'
-      # checkpoints go after 14 idle days.
+      # checkpoints and recovery backups go after 14 idle days. So do retained release
+      # payloads, except this run's own and the two newest before it; every one of them is
+      # a copy of a published release. A reuse run packs none and prunes none.
       - name: Remove completed durable local checkpoints and sweep stale ones
         if: inputs.target == 'local' && steps.compute.outcome == 'success'
         env:
@@ -1468,6 +1470,10 @@ jobs:
           set -euo pipefail
           ARGS=(--cache-root "$LINKER_LOCAL_CHECKPOINT_CACHE_ROOT" --request-id "$RELINK_REQUEST_ID" --max-age-days 14)
           if [ "$BATCH_CHECKPOINT_SHIPPED" = true ]; then ARGS+=(--drop-batch-checkpoint); fi
+          if [ -f linker_links.zst.sha256 ]; then
+            ARGS+=(--payload-store "$LINKER_CACHE_DIR/artifact-store-releases"
+                   --current-payload "$(tr -d '\r\n' < linker_links.zst.sha256)")
+          fi
           python3 ci/cleanup_local_ner_cache.py "${ARGS[@]}"
 
       # The workspace copies still go — the next run's pack would clobber them anyway.
