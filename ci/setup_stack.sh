@@ -308,7 +308,10 @@ if [ "$STACK_ROLE" != ner ]; then
     MONGO_DEADLINE=$((SECONDS + ${LINKER_MONGO_START_SECONDS:-300}))
     # Bind ownership before waiting for readiness: cancellation during startup must
     # leave the workflow's independent cleanup enough proof to stop this daemon.
-    until python3 "$PROCESS_SCOPE" record --state "$MONGO_SCOPE" --pid "$MONGO_LAUNCH_PID" \
+    # The daemon's own pidfile also proves setsid has already exec'd mongod; never
+    # record the short-lived launcher's command line as the daemon's identity.
+    until [ "$(cat "$MONGO_PIDFILE" 2>/dev/null || true)" = "$MONGO_LAUNCH_PID" ] &&
+        python3 "$PROCESS_SCOPE" record --state "$MONGO_SCOPE" --pid "$MONGO_LAUNCH_PID" \
         --kind mongod --expect "--dbpath $CACHE/mongo-data" --mode 0600 2>/dev/null; do
       if ! kill -0 "$MONGO_LAUNCH_PID" 2>/dev/null || [ "$SECONDS" -ge "$MONGO_DEADLINE" ]; then
         echo "::error::mongod exited while starting or could not be bound to an ownership scope"
