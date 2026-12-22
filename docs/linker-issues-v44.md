@@ -377,7 +377,6 @@ All counts are of the last full run (2,831,110 records).
 - Wrong links seen in the sample whose cause cannot be decided safely:
   a `ס"ק N` after another commentator read as the Mishnah Berurah (`דור המלקטים`);
   `מ"ב סימן N` in books that preceded the Mishnah Berurah (`הרי בשמים`, `כף החיים`);
-  `ח"א כלל N` of `בית האוצר`; `בנדה ג' שם` read as the Mishnah; the Vilna numbering
-  of a Tosefta that Sefaria numbers by Lieberman; sections of the Mekhilta or the
+  `ח"א כלל N` of `בית האוצר`; `בנדה ג' שם` read as the Mishnah; sections of the Mekhilta or the
   Sifra read as portions (`אספקלריה`, about 60); bold folio headings
   (`<b>סא.</b>`, about 25); and addresses misprinted in the book itself.
