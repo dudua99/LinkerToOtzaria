@@ -120,6 +120,118 @@ class StopMongodTest(unittest.TestCase):
         self.assertFalse(self.scope.exists())
 
 
+FAKE_MONGOD = """#!/usr/bin/env python3
+import os, sys, time
+args = sys.argv[1:]
+value = lambda name: args[args.index(name) + 1]
+cache = os.path.dirname(value("--dbpath"))
+mode = os.environ.get("FAKE_MONGOD", "ok")
+if "--fork" in args:
+    # The real daemon forks twice around setsid, so it leads no process group.
+    if os.fork():
+        while not os.path.exists(cache + "/ready"):
+            if os.path.exists(cache + "/failed"): os._exit(48)
+            time.sleep(0.05)
+        os._exit(0)
+    os.setsid()
+    if os.fork(): os._exit(0)
+    for fd in (0, 1, 2): os.dup2(os.open(os.devnull, os.O_RDWR), fd)
+with open(value("--logpath"), "w") as log: log.write("Address already in use" if mode == "fail" else "starting")
+if mode == "fail":
+    open(cache + "/failed", "w").close()
+    sys.exit(48)
+with open(value("--pidfilepath"), "w") as stream: stream.write(str(os.getpid()) + "\\n")
+if mode != "hang":
+    time.sleep(0.5)
+    open(cache + "/ready", "w").close()
+time.sleep(120)
+"""
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "process ownership is Linux-only")
+class StartMongodTest(unittest.TestCase):
+    """setup_stack.sh's own start block, then the real stop script, against a fake mongod."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.cache = Path(temporary.name)
+        self.addCleanup(self._kill_all)
+        binary = self.cache / "bin"
+        binary.mkdir()
+        # Only this sandbox's daemon: another mongod on the machine is not our subject.
+        for name, body in {
+            "mongod": FAKE_MONGOD,
+            "mongosh": f'#!/bin/sh\n[ -e "{self.cache}/ready" ]\n',
+            "pgrep": f'#!/bin/sh\n[ "$1" = -ax ] && list=-a\nexec /usr/bin/pgrep $list -f -- "[-]-dbpath {self.cache}/mongo-data"\n',
+        }.items():
+            (binary / name).write_text(body, encoding="utf-8")
+            (binary / name).chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{binary}{os.pathsep}{os.environ['PATH']}",
+                        LINKER_CACHE_DIR=str(self.cache), LINKER_MONGO_OWNER="42:1",
+                        CACHE=str(self.cache), PROCESS_SCOPE=str(SCOPE_TOOL))
+        setup = (ROOT / "ci/setup_stack.sh").read_text(encoding="utf-8")
+        self.block = "  MONGO_CACHE_GB=" + setup.split("  MONGO_CACHE_GB=", 1)[1].split(
+            '\nfi\nif [ "$STACK_ROLE" != ner ] && [ ! -f "$DUMP_MARKER" ]', 1)[0]
+
+    def _pids(self):
+        found = subprocess.run(["/usr/bin/pgrep", "-f", "--", f"[-]-dbpath {self.cache}/mongo-data"],
+                               capture_output=True, text=True).stdout
+        return [int(pid) for pid in found.split()]
+
+    def _kill_all(self):
+        for pid in self._pids():
+            os.kill(pid, signal.SIGKILL)
+
+    def _start(self, **env):
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", self.block], env=dict(self.env, **env),
+                              cwd=self.cache, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+
+    def _stop(self):
+        return subprocess.run(["bash", str(STOP)], env=self.env, text=True, timeout=60,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.strip()
+
+    def test_started_daemon_is_ready_owned_and_really_stopped(self):
+        # Runs 50684677833, 50650907718, 50122317201: "could not be bound", then
+        # "not running" while the daemon lived on to the end of the job.
+        result = self._start()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue((self.cache / "ready").exists())
+        self.assertTrue((self.cache / "mongod.log").is_file())
+        pid = int((self.cache / "mongod.pid").read_text())
+        self.assertIn(f"mongod: owned pid {pid} (run 42:1)", result.stdout)
+        # A second setup of the same run adopts it instead of starting another one.
+        self.assertIn(f"mongod: owned pid {pid} (run 42:1)", self._start().stdout)
+        self.assertEqual(self._stop(), f"mongod: stopped pid {pid}")
+        self.assertEqual(self._pids(), [])
+        self.assertEqual(self._stop(), "mongod: not running")
+
+    def test_a_daemon_that_dies_on_start_fails_setup_with_its_reason(self):
+        result = self._start(FAKE_MONGOD="fail")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("::error::mongod", result.stdout)
+        self.assertIn("Address already in use", result.stdout)
+
+    def test_a_daemon_that_never_answers_is_bounded_and_not_left_behind(self):
+        self.assertIn("LINKER_MONGO_START_SECONDS", self.block)
+        result = self._start(FAKE_MONGOD="hang", LINKER_MONGO_START_SECONDS="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("::error::mongod", result.stdout)
+        self.assertEqual(self._pids(), [])
+
+    def test_an_unowned_live_daemon_is_never_reported_as_not_running(self):
+        (self.cache / "ready").touch()
+        daemon = subprocess.Popen([str(self.cache / "bin/mongod"), "--dbpath", f"{self.cache}/mongo-data",
+                                   "--logpath", f"{self.cache}/mongod.log",
+                                   "--pidfilepath", f"{self.cache}/other.pid"])
+        self.addCleanup(daemon.wait)
+        self.addCleanup(daemon.kill)
+        while not (self.cache / "other.pid").exists():
+            time.sleep(0.05)
+        self.assertEqual(self._stop(), f"mongod: pid {daemon.pid} is running without an ownership scope — left running")
+        self.assertTrue(_alive(daemon.pid))
+
+
 class MongodOwnershipContractTest(unittest.TestCase):
     """The wiring itself: a stop path on every exit, and a pid worth stopping."""
 
