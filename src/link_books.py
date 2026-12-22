@@ -22153,6 +22153,20 @@ def _writer_daf_ref(bracket, title, daf, side):
         owner, proven = owner._replace(clear=True), True
     if owner is None or not getattr(owner, 'clear', False) or proven and not _pa_caption(bracket, owner)[0]:
         return None
+    if not proven and owner.kind != 'caption' and owner != _pa_owner_after(bracket, False):
+        # "הקשו התוס' מחולין (ק"ב)" argue from the Gemara, "כתבו התוס' דבחולין (קט"ו) יליף" tell what it says,
+        # and "פירש רש"י. ובמס' כריתות (כב, א) אוקימנא" goes on to it: there only a heading after the page
+        # shows it is the writer's.
+        address = _plain_quotes(bracket.content[bracket.raw_open:bracket.raw_open + 40])
+        before = (_paren_daf_clause(bracket.content, bracket.raw_open)[0] or [''])[-1]
+        there = (address.startswith('וב') and before in ('שם', 'כאן', 'הכא')  # "פירש"י כאן ובב"מ (ל"ג.)"
+                 and not _PAREN_DAF_GEMARA_AFTER_RE.match(bracket.content[bracket.raw_close + 1:bracket.raw_close + 60]))
+        if (re.match("ו|מ(?!ס[' כ])", address) and not there
+                and not {address.split()[0], ' '.join(address.split()[:2])} & _pa_tractate_names()
+                or re.match('[דש]ב', address) and _PAREN_DAF_WRITING_RE.fullmatch(before)):
+            owner, proven = owner._replace(caption=()), True
+            if not _pa_caption(bracket, owner)[0]:
+                return None
     after = _WRITER_DAF_AFTER_RE.match(bracket.content, bracket.raw_close + 1)
     if owner == _pa_owner_after(bracket, False):
         word = (_paren_daf_clause(bracket.content, bracket.raw_open)[0] or [''])[-1]
