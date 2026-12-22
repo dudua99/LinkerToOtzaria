@@ -3707,11 +3707,12 @@ def process_batch(
         resolved_spans = [rr.raw_entity.span.range for rr in doc.resolved_refs
                           if not getattr(rr, "resolution_failed", False)]
         # The later passes read an address whose book stands before its bracket: "בירושלמי
-        # דביצה (פ"ב ה"ד)", "בישעיה (א, ב)".
+        # דביצה (פ"ב ה"ד)", "בזוהר (ח"א צג ע"ב)", "בישעיה (א, ב)".
         for cites, blocked, more in (
                 (printed_address_citations, (), {
                     'rejected': rejected, 'tagged': [rr.raw_entity.span.range for rr in doc.resolved_refs]}),
                 (mishnah_named_citations, (), {'rejected': rejected}),
+                (zohar_name_citations, (), {'rejected': rejected}),
                 (tanakh_name_before_citations, resolved_spans, {})):
             for start, end, ref in cites(
                     content, [(record.start, record.end) if u16_at is None else
@@ -17636,13 +17637,14 @@ _PA_CAPTIONED = frozenset({'halacha'})
 _PA_CAPTION_TAIL_RE = re.compile(r'[ ,]+[וב]{0,2}(?:סוף |ס)?ד"ה .*|[ ]*,[ ]*"[א-ת]+(?:["\'][א-ת]*)?[ ].*')
 _PA_TAIL_RE = re.compile(
     r"[ .,;:]*(?:(?:וש\"נ|והלאה|ואילך|ו?ראה ערכו|ו?ע\"ש|ו?עיי\"ש|ו?עיין שם|ועוד|וע\"ש היטב|וכו'|ובכ\"מ|"
-    r"וראה שם עוד|הנ\"ל|לשונו מובא (?:לעיל|לקמן)|ו?שם|ב?(?:משנה|מתני'|גמ'|גמרא))[ .,;]*)?")
+    r"וראה שם עוד|הנ\"ל|לשונו מובא (?:לעיל|לקמן)|ושם|ב?(?:משנה|מתני'|גמ'|גמרא))[ .,;]*)?")
 
 
 class _PrintedBracket:
     """One bracket and its surroundings, as the families see it."""
     __slots__ = ('text', 'open', 'close', 'content', 'raw_open', 'raw_close', 'ref_factory', 'linker',
-                 'source_title', 'source_ref', 'tagged', 'owner', 'memo', '_lead_text', '_words', '_boundary')
+                 'source_title', 'source_ref', 'tagged', 'shared', 'owner', 'memo',
+                 '_lead_text', '_words', '_boundary')
 
     def __init__(self, text, open_at, close_at, content, raw_open, raw_close, ref_factory, linker,
                  source_title, source_ref, tagged=None):
@@ -17654,6 +17656,7 @@ class _PrintedBracket:
         self.owner = None  # _pa_owner's memo
         self.memo = {}  # a family's own, by its key: each item of a list asks the same questions
         self._lead_text = None
+        self.shared = False  # whether it holds more than one address
         self._words = None
 
     @property
@@ -20259,6 +20262,675 @@ def tosefta_edition_ref(ref, content, start, end, ref_factory, *, stop=None, sou
 # == end PA family: mishnah, yerushalmi, tosefta ==
 
 # == PA family: midrash, zohar ==
+#
+# Numerals are read as printed: "כ"א", "ד'", "מד", and glued to their mark ("פכ"א", "סי"ד").
+_PA_MZ_NUM = r"""(?:[א-ת]{1,4}"[א-ת]|[א-ת]{1,4}'?)(?![א-ת"'])"""
+_PA_MZ_GLUED = r"""(?:[א-ת]{0,3}"[א-ת])(?![א-ת"'])"""
+
+
+def _pa_mz_number(printed):
+    """The value of a printed numeral ("כ"א", "ך'", "תתקט"), or None for any other word."""
+    if printed == 'שם':
+        return None
+    letters = re.sub(r'[^א-ת]', '', printed or '').translate(_QE_FINALS)
+    hundreds = len(letters) - len(letters.lstrip('ת'))
+    rest = letters[hundreds:]
+    if hundreds > 2 or (rest and not _is_canonical_numeral(rest)) or not letters:
+        return None
+    return 400 * hundreds + (_numeral(rest) if rest else 0)
+
+
+# The portion names, as printed, by the name the library's nodes carry; and the Torah
+# book each belongs to.
+_PA_MZ_PORTIONS = {alias: (name, book) for book, names in enumerate((
+    {'Bereshit': 'בראשית', 'Noach': 'נח', 'Lech Lecha': 'לך לך|לך', 'Vayera': 'וירא', 'Chayei Sara': 'חיי שרה|חיי',
+     'Toldot': 'תולדות|תולדת', 'Vayetzei': 'ויצא', 'Vayishlach': 'וישלח', 'Vayeshev': 'וישב', 'Miketz': 'מקץ',
+     'Vayigash': 'ויגש', 'Vayechi': 'ויחי'},
+    {'Shemot': 'שמות', 'Vaera': 'וארא', 'Bo': 'בא', 'Beshalach': 'בשלח', 'Yitro': 'יתרו', 'Mishpatim': 'משפטים',
+     'Terumah': 'תרומה', 'Tetzaveh': 'תצוה', 'Ki Tisa': 'כי תשא|תשא', 'Vayakhel': 'ויקהל', 'Pekudei': 'פקודי'},
+    {'Vayikra': 'ויקרא', 'Tzav': 'צו', 'Shmini': 'שמיני', 'Tazria': 'תזריע', 'Metzora': 'מצורע',
+     'Achrei Mot': 'אחרי מות|אחרי', 'Kedoshim': 'קדושים|קדשים', 'Emor': 'אמור|אמר', 'Behar': 'בהר סיני|בהר',
+     'Bechukotai': 'בחוקתי|בחקתי|בחקותי|בחוקותי'},
+    {'Bamidbar': 'במדבר', 'Nasso': 'נשא', "Beha'alotcha": 'בהעלותך|בהעלתך|בהעלותיך', "Sh'lach": 'שלח לך|שלח',
+     'Korach': 'קרח', 'Chukat': 'חקת|חוקת', 'Balak': 'בלק', 'Pinchas': 'פנחס|פינחס', 'Matot': 'מטות', 'Masei': 'מסעי'},
+    {'Devarim': 'דברים', 'Vaetchanan': 'ואתחנן', 'Eikev': 'עקב', "Re'eh": 'ראה', 'Shoftim': 'שופטים|שפטים',
+     'Ki Teitzei': 'כי תצא|תצא', 'Ki Tavo': 'כי תבוא|כי תבא|תבוא|תבא', 'Nitzavim': 'נצבים|ניצבים',
+     'Vayeilech': 'וילך', "Ha'Azinu": 'האזינו', "V'Zot HaBerachah": 'וזאת הברכה|ברכה'}), 1)
+    for name, aliases in names.items() for alias in aliases.split('|')}
+_PA_MZ_PORTION = (r"(?:(?P<pmark>(?:פרשת|פר'|פ'|סדר)[ ]?))?(?P<portion>"
+                  + '|'.join(sorted(_PA_MZ_PORTIONS, key=len, reverse=True)) + r")(?![א-ת\"'])")
+
+# A commentator on the Midrash or on the Zohar right before the bracket: "כתב המתנות
+# כהונה (ב"ר ח, ה)" is his note on that section, not the section.
+_PA_MZ_COMMENTATOR_RE = re.compile(
+    r"ו?[שדכ]?[בהלמד]?ה?(?:מתנות כהונה|מתנ\"כ|מת\"כ|מהרז\"ו|מהרזו|עץ יוסף|ענף יוסף|ידי משה|יפה תואר|יפ\"ת|"
+    r"יפה ענף|יפ\"ע|רד\"ל|נזר הקודש|אשד הנחלים|באור מהרי\"פ|חידושי הרד\"ל|זית רענן|זי\"ר|סולם|"
+    r"מתוק מדבש|רמ\"ז|אור החמה|אור יקר|ניצוצי אורות|נצוצי אורות|ניצו\"א|כתם פז|מקדש מלך|מק\"מ|דרך אמת|"
+    r"שפתי כהן|מפרשים|מפרשי המדרש|מפרשי הזוהר|מפרשי הזהר)")
+
+
+_PA_MZ_BETWEEN_RE = re.compile(
+    r"שם|על|רבה|פי'|פירש|כתב|כ'|פרשת|פר'|פ'|ח\"[אבג]|[ובדלמשכ]{0,3}ה?(?:מדרש|זוהר|זהר|זוה\"ק|זה\"ק|זח\"[אבג])")
+
+
+def _pa_mz_owner(bracket):
+    """(0, name) when a commentator on the work stands right before the bracket, else None."""
+    words = [word.strip(',') for word in bracket.lead_words[-4:]]
+    # "במתנות כהונה שם (", "בעץ יוסף על המדרש (": what may stand between him and the bracket.
+    while words and (_PA_MZ_BETWEEN_RE.fullmatch(words[-1]) or words[-1] in _PA_MZ_PORTIONS):
+        words.pop()
+    for size in (2, 1):
+        name = ' '.join(words[-size:])
+        if len(words) >= size and _PA_MZ_COMMENTATOR_RE.fullmatch(name):
+            return 0, name
+    return None
+
+
+def _pa_mz_resolve(bracket, base):
+    owner = _pa_mz_owner(bracket)
+    return _pa_owned_ref(bracket, owner, base) if owner and base is not None else base
+
+
+def _pa_mz_sides(bracket):
+    """The words after and before the bracket, each when it is long enough to prove a place."""
+    return [tokens for tokens in (quote_after_citation(bracket.content, bracket.raw_close + 1),
+                                  quote_before_citation(bracket.content, bracket.raw_open))
+            if sum(1 for token in tokens or () if token is not None and token[1]) >= _QE_PROOF]
+
+
+def _pa_mz_score(bracket, ref, proof=True):
+    """Content words of the longest run beside the bracket that proves ``ref``; 0 when none does.
+
+    A run may stand anywhere in the clause: "ואיתא במדרש רבי פלוני פתח" leads into it,
+    and before the bracket the quotation is what ends at it.
+    """
+    matches = [quote_evidence(tokens, ref, anchored="free") for tokens in _pa_mz_sides(bracket)] if ref else ()
+    return max((match.score for match in matches if match.proves or not proof), default=0)
+
+
+def _pa_mz_quotes(bracket, ref):
+    return _pa_mz_score(bracket, ref) > 0
+
+
+def _pa_mz_quoted(bracket, refs):
+    """The one of ``refs`` that holds the words quoted beside the bracket while no other does, or None."""
+    refs = [ref for ref in refs if ref is not None]
+    for tokens in _pa_mz_sides(bracket):
+        proven = [ref for ref in refs if quote_evidence(tokens, ref, anchored="free").proves]
+        if len(proven) == 1 and not any(_qe_holds_run(tokens, ref) for ref in refs if ref is not proven[0]):
+            return proven[0]
+    return None
+
+
+def _pa_mz_chosen(bracket, base, others, move, doubt=None):
+    """(ref, whether the quotation proves it): ``base`` or the one of ``others`` it clearly stands in.
+
+    A run of ``move`` words, three more than in ``base``, moves the address. One of ``doubt``
+    words gives None: a verse that two sections open with proves neither of them.
+    """
+    own = _pa_mz_score(bracket, base, proof=False)
+    if bracket.shared:  # "(שמו"ר פ' מו ופ' מז)": the words may be of the other address
+        others = ()
+    scored = sorted(((_pa_mz_score(bracket, ref), -i) for i, ref in enumerate(others)), reverse=True)
+    best = scored[0][0] if scored else 0
+    if best >= max(move, own + 3) and (len(scored) == 1 or best - scored[1][0] >= 2):
+        return others[-scored[0][1]], True
+    if doubt and best >= max(doubt, own + 2):
+        return None, False
+    return base, _pa_mz_score(bracket, base) > 0
+
+
+def _pa_mz_touches(bracket, ref, others):
+    """Whether words beside the bracket stand in a run in ``ref`` and none of them in ``others``."""
+    sides = (quote_after_citation(bracket.content, bracket.raw_close + 1),
+             quote_before_citation(bracket.content, bracket.raw_open))
+    return (any(_qe_holds_run(tokens, ref) for tokens in sides)
+            and not any(_qe_holds_run(tokens, other) for tokens in sides for other in others if other is not None))
+
+
+# -- Midrash Rabbah --
+# title, the abbreviations and names, the Torah book. "במד"ר" is Bamidbar Rabbah when a
+# number follows it; "ד"ר" and "מ"ר" alone are not here ("מד"ר" is any Midrash Rabbah).
+_PA_RABBAH = (
+    ('Bereshit Rabbah', r"""ב"ר|בר"ר|ברא"ר|ב' רבה|בר' רבה|בראשית רבה|בראשית רבא""", 1),
+    ('Shemot Rabbah', r"""ש"ר|שמ"ר|שמו"ר|שמות רבה|שמות רבא""", 2),
+    ('Vayikra Rabbah', r"""וי"ר|ויק"ר|ויקרא רבה|ויקרא רבא""", 3),
+    ('Bamidbar Rabbah', r"""במ"ר|במד"ר|במדב"ר|במדבר רבה|במדבר רבא""", 4),
+    ('Devarim Rabbah', r"""דב"ר|דברים רבה|דברים רבא""", 5),
+    ('Kohelet Rabbah', r"""קה"ר|קהל"ר|קו?הלת רבה|קו?הלת רבא""", None),
+    ('Shir HaShirim Rabbah', r"""שהש"ר|שיהש"ר|שה"ש רבה|שה"ש רבא|שיר השירים רבה|שיר השירים רבא""", None),
+    ('Eikhah Rabbah', r"""איכ"ר|איכה"ר|איכה רבה|איכה רבא|איכה רבתי""", None),
+    ('Esther Rabbah', r"""אסת"ר|אס"ר|אסתר רבה|אסתר רבא""", None),
+    ('Ruth Rabbah', r"""רו"ר|רות"ר|רות רבה|רות רבא""", None))
+_PA_RABBAH_NAME_RE = re.compile(
+    r"(?:ו?[במ]?מדרש )?ו??[במד]??(?:" + '|'.join(
+        f"(?P<w{i}>{names})" for i, (_, names, _) in enumerate(_PA_RABBAH)) + r")(?![א-ת\"'])[ ,:]+")
+# "מ"ר בראשית פ"ח", "מד"ר וארא פרשה ז": the book, or one of its portions, says which Rabbah.
+_PA_RABBAH_ANY_RE = re.compile(
+    r"ו??[במד]??(?:מ\"ר|מד\"ר|מדרש רבה|מדרש רבא)[ ,]+(?:(?P<scroll>שה\"ש|שיר השירים|קו?הלת|איכה|אסתר|רות)"
+    r"(?![א-ת\"'])|" + _PA_MZ_PORTION + r")(?: רבה)?[ ,:]+")
+_PA_RABBAH_SCROLLS = {'שה"ש': 6, 'שיר השירים': 6, 'קהלת': 5, 'קוהלת': 5, 'איכה': 7, 'אסתר': 8, 'רות': 9}
+_PA_RABBAH_PROEM_RE = re.compile(
+    r"(?:ב?פתיחתות|ב?פתיחתא|ב?פתיחה|ב?פתיחות|ב?פתיח')[ ,]+(?:(?:סימן|סי'|אות|ס') ?)?(?P<n>" + _PA_MZ_NUM + ")")
+_PA_RABBAH_CHAPTER_RE = re.compile(
+    r"(?:(?:ריש|סוף|ר\"פ|ס\"פ|סו\"פ)[ ])?(?:(?P<mark>פרשה|פרשתא|פרש'|פר'|פרק|פ')[ ]?(?P<marked>" + _PA_MZ_NUM
+    + r")|(?:ריש |סוף |ר|סו?)?פ(?P<glued>" + _PA_MZ_GLUED + r")|(?P<bare>" + _PA_MZ_NUM + r"))")
+_PA_RABBAH_SECTION_RE = re.compile(
+    r"(?:[ ]*[,:][ ]*|[ ])(?!פ(?!סוק |סקא |יסקא )[\"א-ת])(?:(?:(?P<verse>פסוק)|סימן|סי'|אות|פסקא|פיסקא|ס')[ ]?(?P<marked>"
+    + _PA_MZ_NUM + r")|ס(?P<glued>" + _PA_MZ_GLUED + r")|(?P<bare>" + _PA_MZ_NUM + r"))(?:-(?P<to>" + _PA_MZ_NUM + r"))?")
+# Works whose second number is a verse in one edition and a running section in another, or
+# is cut elsewhere in every tenth citation: only the chapter is one address in all of them,
+# unless the quotation proves the rest.
+_PA_RABBAH_CHAPTER_ONLY = frozenset({'Kohelet Rabbah', 'Shir HaShirim Rabbah', 'Eikhah Rabbah', 'Ruth Rabbah',
+                                     'Devarim Rabbah', 'Bamidbar Rabbah'})
+# Chapters that the editions cut into other sections ("ב"ר ס"ב, ג" is 62:2 here): of the
+# citations beside a quotation, more than one in sixteen stands in another section of the
+# chapter. Of the other chapters' citations one in sixty does, by a slip of the writer.
+_PA_RABBAH_UNEVEN = {
+    'Bereshit Rabbah': frozenset((4, 11, 12, 15, 17, 33, 42, 43, 44, 46, 55, 57, 62, 63, 65, 66, 68, 69, 71, 78, 80,
+                                  81, 84, 87, 89, 92, 95, 97, 98, 100)),
+    'Shemot Rabbah': frozenset((1, 3, 5, 12, 16, 20, 25, 27, 30, 31, 32, 37, 48)),
+    'Vayikra Rabbah': frozenset((7, 10, 12, 17, 19, 21)),
+    'Esther Rabbah': frozenset((3,))}
+_PA_RABBAH_LONGEST = 40  # sections in a chapter
+# The section each portion of a Torah book opens with, and the book's last: "(מ"ר וישב
+# פרשה ז)" counts within the portion, and is not section 7 of Bereshit Rabbah.
+_PA_RABBAH_PORTION_STARTS = {
+    1: (1, 30, 39, 48, 58, 63, 68, 75, 84, 89, 93, 96, 101), 2: (1, 6, 13, 20, 27, 30, 33, 36, 39, 48, 51, 53),
+    3: (1, 7, 11, 14, 16, 20, 24, 26, 33, 35, 38), 4: (1, 6, 15, 16, 18, 19, 20, 21, 22, 23, 24),
+    5: tuple(range(1, 13))}
+
+
+def _pa_rabbah_portion(printed):
+    """The range of sections the portion named covers; the whole book for "בראשית", "שמות" ..."""
+    name, book = _PA_MZ_PORTIONS[printed]
+    order = list(dict.fromkeys(portion for portion, of in _PA_MZ_PORTIONS.values() if of == book)).index(name)
+    starts = _PA_RABBAH_PORTION_STARTS[book]
+    return range(starts[order], starts[order + 1]) if order else range(1, starts[-1])
+
+
+_PA_MZ_AGAIN_RE = re.compile(r"(?:ו?שם[ ,]+|ו(?=פ))?")
+_PA_RABBAH_MARKED_RE = re.compile(r"(?:ריש |סוף |ר|סו?)?פ(?:רשה |רק |ר' |' |[א-ת]{0,2}\"[א-ת])")
+_PA_RABBAH_PORTION_RE = re.compile(_PA_MZ_PORTION + r"[ ,:]+")
+
+
+def _pa_group(match, *names):
+    return next((match[name] for name in names if match[name]), None)
+
+
+def _pa_rabbah(bracket, pos, prev):
+    """"(ב"ר פס"ג ב')", "(מד"ר וארא פרשה ז)". Key: ('rabbah', title, chapter, section or None)."""
+    text, close = bracket.text, bracket.close
+    within = None
+    general = _PA_RABBAH_ANY_RE.match(text, pos, close)  # first: "במד"ר בראשית פ"ח" is not Bamidbar Rabbah
+    name = None if general else _PA_RABBAH_NAME_RE.match(text, pos, close)
+    if general:
+        title = _PA_RABBAH[_PA_RABBAH_SCROLLS[general['scroll']] if general['scroll']
+                           else _PA_MZ_PORTIONS[general['portion']][1] - 1][0]
+        at = general.end()
+        within = general['portion'] and _pa_rabbah_portion(general['portion'])
+    elif name:
+        title, _, _ = _PA_RABBAH[next(i for i in range(len(_PA_RABBAH)) if name[f'w{i}'])]
+        at = name.end()
+        portion = _PA_RABBAH_PORTION_RE.match(text, at, close)
+        if portion and (portion['pmark'] or not _pa_mz_number(portion['portion'])):
+            # "ב"ר פ' וירא פמ"ח": the portion must be of that book.
+            if _PA_RABBAH[_PA_MZ_PORTIONS[portion['portion']][1] - 1][0] != title:
+                return
+            at, within = portion.end(), _pa_rabbah_portion(portion['portion'])
+    elif prev and prev[0] == 'rabbah':
+        # "(ב"ר ח, ה; יב, ג)", "(ש"ר פ"א ופ"ג)": a further whole address of the same work.
+        title, at = prev[1], _PA_MZ_AGAIN_RE.match(text, pos, close).end()
+        if not (_PA_RABBAH_MARKED_RE.match(text, at, close)
+                or text[bracket.open:pos].rstrip()[-1:] in (';', '.')):
+            return
+    else:
+        return
+    proem = _PA_RABBAH_PROEM_RE.match(text, at, close)
+    if proem:
+        number = _pa_mz_number(proem['n'])
+        if number and title in ('Eikhah Rabbah', 'Esther Rabbah', 'Ruth Rabbah'):
+            yield (proem.end(), ('rabbah', title, 'Petichta', number),
+                   lambda: _pa_mz_resolve(bracket, bracket.ref(f'{title}, Petichta {number}')))
+        return
+    found = _PA_RABBAH_CHAPTER_RE.match(text, at, close)
+    if not found:
+        return
+    again = not (general or name)
+    chapter = _pa_mz_number(_pa_group(found, 'marked', 'glued', 'bare'))
+    if not chapter:
+        return
+    if found['mark'] == "פ'" and found['marked'] in _PA_MZ_PORTIONS:
+        return  # "ב"ר פ' נח", "ויק"ר פ' צו": the portion, not section 58 or 96
+    if title == 'Bereshit Rabbah' and 'ספר הערוך' in bracket.source_title:
+        return  # the Arukh counts Bereshit Rabbah's sections one ahead of the printed editions
+    chapters = [chapter]
+    if title == 'Bereshit Rabbah' and re.fullmatch('פ"[א-ט]', found[0]):
+        chapters.append(80 + chapter)  # "ב"ר פ"ד ה'" is 4:5 and also 84:5
+    if within:
+        chapters = [number for number in chapters if number in within]
+        if not chapters:
+            return
+    section = _PA_RABBAH_SECTION_RE.match(text, found.end(), close)
+    if section:
+        number, to = _pa_mz_number(_pa_group(section, 'marked', 'glued', 'bare')), _pa_mz_number(section['to'])
+        by_verse = title in ('Kohelet Rabbah', 'Shir HaShirim Rabbah')
+        if number and (by_verse or not section['verse']) and (
+                section['to'] is None or (to and number < to <= number + 10)):
+            yield (section.end(), ('rabbah', title, chapter, number),
+                   lambda: _pa_rabbah_ref(bracket, title, chapters, number, to, bool(section['verse'])))
+    # "(ש"ר ג')", but "(ב"ר נח)" may be a man's father, and "(ש"ר א, ב; ג)" a further section.
+    if not found['bare'] or (not again and (re.search('["\']', found['bare']) or name is None or name['w0'] != 'ב"ר')):
+        yield (found.end(), ('rabbah', title, chapter, None),
+               lambda: _pa_rabbah_ref(bracket, title, chapters, None, None))
+
+
+def _pa_rabbah_ref(bracket, title, chapters, section, to, verse=False):
+    tail = '' if section is None else f':{section}' + (f'-{to}' if to else '')
+    refs = [ref for ref in (bracket.ref(f'{title} {chapter}{tail}') for chapter in chapters) if ref is not None]
+    if len(refs) > 1:
+        return _pa_mz_resolve(bracket, _pa_mz_quoted(bracket, refs))
+    base = refs[0] if refs else None
+    if base is None:
+        if title in ('Kohelet Rabbah', 'Shir HaShirim Rabbah') and section is not None:
+            base = bracket.ref(f'{title} {chapters[0]}')  # a running section beyond the chapter's verses
+    elif not verse and _pa_mz_sides(bracket):
+        chapter = next(number for number in chapters if re.match(rf'{title} {number}(?::|$)', base.normal()))
+        near = [f'{title} {number}{tail}' for number in (chapter - 1, chapter + 1) if number > 0]
+        if section is None:
+            base = _pa_mz_chosen(bracket, base, _pa_mz_refs(bracket, near), move=6)[0]
+        else:
+            sections = [f'{title} {chapter}:{number}' for number in range(1, _PA_RABBAH_LONGEST + 1)
+                        if not section <= number <= (to or section)]
+            base, proven = _pa_mz_chosen(bracket, base, _pa_mz_refs(bracket, sections + ([] if to else near)),
+                                         move=5, doubt=3)
+            if base is None or not (proven or _pa_rabbah_even(title, chapter)):
+                base = bracket.ref(f'{title} {chapter}')
+    elif section is not None and not verse:
+        chapter = next(number for number in chapters if base.normal().startswith(f'{title} {number}:'))
+        if not _pa_rabbah_even(title, chapter):
+            base = bracket.ref(f'{title} {chapter}')
+    return _pa_mz_resolve(bracket, base)
+
+
+def _pa_mz_refs(bracket, names):
+    return [ref for ref in map(bracket.ref, names) if ref is not None]
+
+
+def _pa_rabbah_even(title, chapter):
+    """Whether the sections of that chapter are numbered here as in the editions the writers cite."""
+    return title not in _PA_RABBAH_CHAPTER_ONLY and chapter not in _PA_RABBAH_UNEVEN.get(title, ())
+
+
+# -- The other midrashim: a chapter, or a siman within a portion --
+# Only the level that every edition prints alike is linked: a psalm but not the comment
+# within it, a chapter of Avot deRabbi Natan but not its halakhah.
+_PA_MIDRASH_CHAPTERS = (
+    ('Pirkei DeRabbi Eliezer', r"""פדר"א|פרדר"א|פרקי דר"א|פרקי דר' אליעזר|פרקי דרבי אליעזר|פרקי ר"א|פרקי רבי אליעזר""", 54),
+    ('Midrash Tehillim', r"""שוח"ט|שו"ט|שוחר טוב|מדרש תהלים|מדרש תהילים|מדרש שוח"ט|מדרש שוחר טוב""", 150),
+    ('Avot DeRabbi Natan', r"""אדר"נ|אבדר"נ|אבות דר"נ|אבות דר' נתן|אבות דרבי נתן""", 41),
+    ('Tanna DeBei Eliyahu Rabbah', r"""תדבא"ר|תדא"ר|(?:תדב"א|תד"א|תנדב"א|תנא דב"א|תנא דבי אליהו) (?:רבה|רבא)|סדר אליהו רבה""", 31),
+    ('Midrash Mishlei', r"""מדרש משלי""", 31),
+    ('Midrash Shmuel', r"""מדרש שמואל""", 32),
+    # From section 30 on the editions count apart.
+    ('Pesikta Rabbati', r"""פסיקתא רבתי|פס"ר""", 29),
+    ('Sifrei Devarim', r"""ספרי דברים""", 357),
+    ('Sifrei Bamidbar', r"""ספרי במדבר""", 161))
+# "(ספרי דברים כג)" may be the chapter of the Torah: a piska is said, or is past its last chapter.
+_PA_SIFREI_TORAH_CHAPTERS = {'Sifrei Devarim': 34, 'Sifrei Bamidbar': 36}
+_PA_MIDRASH_CHAPTER_RE = re.compile(
+    r"(?:ו?[במ])??(?:" + '|'.join(f"(?P<w{i}>{names})" for i, (_, names, _) in enumerate(_PA_MIDRASH_CHAPTERS))
+    + r")(?![א-ת\"'])[ ,:]+(?:(?:ריש|סוף|ר\"פ|ס\"פ|סו\"פ)[ ])?(?:(?:(?P<mark>פרקים|פרק|פרשה|פר'|פ'|מזמור|קאפיטל|פיסקא|פסקא|"
+    r"פיס'|פסי'|פס'|סימן|סי')[ ]?)(?P<marked>" + _PA_MZ_NUM + r")|(?:ר|סו?)?פ(?P<glued>" + _PA_MZ_GLUED
+    + r")|(?P<bare>" + _PA_MZ_NUM + r"))")
+_PA_TANCHUMA_RE = re.compile(
+    r"(?:ו?[במ])??(?:מדרש )?(?:תנחומא|תנח')(?: (?P<buber>ה?ישן|בובר|באבער|בובער|הוצ' בובר|מהדורת בובר))?[ ,:]+"
+    + _PA_MZ_PORTION + r"[ ,:]+(?:(?:סימן|סי'|אות|ס')[ ]?(?P<marked>" + _PA_MZ_NUM + r")|ס(?P<glued>" + _PA_MZ_GLUED
+    + r")|(?P<bare>" + _PA_MZ_NUM + r"))")
+_PA_YALKUT_RE = re.compile(
+    r"(?:ו?[במ])??(?:ילקוט שמעוני|ילק\"ש|ילקו\"ש|ילקוט)[ ,:]+(?:(?P<part>ח\"[אב])[ ,]+)?"
+    r"(?:" + _PA_MZ_PORTION + r"[ ,:]+|(?P<book>יהושע|שופטים|שמואל|מלכים|ישעיהו?|ישעי'|ירמיהו?|ירמי'|יחזקאל|הושע|"
+    r"עמוס|מיכה|זכריה|מלאכי|תהלים|תהילים|משלי|איוב|שיר השירים|שה\"ש|רות|איכה|קהלת|אסתר|דניאל)[ ,:]+)?"
+    r"(?:רמז|ר')[ ]?(?P<n>" + _PA_MZ_NUM + ")")
+_PA_YALKUT_BOOKS = {
+    'יהושע': 'Joshua', 'שופטים': 'Judges', 'ישעיה': 'Isaiah', 'ישעיהו': 'Isaiah', "ישעי'": 'Isaiah',
+    'ירמיה': 'Jeremiah', 'ירמיהו': 'Jeremiah', "ירמי'": 'Jeremiah', 'יחזקאל': 'Ezekiel', 'הושע': 'Hosea',
+    'עמוס': 'Amos', 'מיכה': 'Micah', 'זכריה': 'Zechariah', 'מלאכי': 'Malachi', 'תהלים': 'Psalms',
+    'תהילים': 'Psalms', 'משלי': 'Proverbs', 'איוב': 'Job', 'שיר השירים': 'Song of Songs', 'שה"ש': 'Song of Songs',
+    'רות': 'Ruth', 'איכה': 'Lamentations', 'קהלת': 'Ecclesiastes', 'אסתר': 'Esther', 'דניאל': 'Daniel',
+    'שמואל': 'Samuel', 'מלכים': 'Kings'}
+
+
+@functools.lru_cache(maxsize=1)
+def _pa_yalkut_ranges():
+    """{portion or book: (title, first remez, last remez)} from the library's own division."""
+    from sefaria.model import library
+
+    ranges = {}
+    for title, struct in (('Yalkut Shimoni on Torah', 'Parasha'), ('Yalkut Shimoni on Nach', 'Book')):
+        for node in library.get_index(title).alt_structs[struct]['nodes']:
+            name = next(t['text'] for t in node['titles'] if t['lang'] == 'en' and t.get('primary'))
+            first, last = re.fullmatch(r'.*? (\d+)(?::\d+)?-(?:(\d+):)?\d+', node['wholeRef']).groups()
+            name = {'Bereishit': 'Bereshit'}.get(name, re.sub(r'^I+ (?=Samuel|Kings)', '', name))
+            first, last = int(first), int(last or first)
+            if name in ranges:  # the two books of Samuel, of Kings
+                first, last = min(first, ranges[name][1]), max(last, ranges[name][2])
+            ranges[name] = title, first, last
+    return ranges
+
+
+def _pa_midrash(bracket, pos, prev):
+    """"(פדר"א פ"ח)", "(תנחומא וירא ה)", "(ילק"ש תהלים רמז תרי"ג)". Key: ('midrash', title, number)."""
+    text, close = bracket.text, bracket.close
+    found = _PA_MIDRASH_CHAPTER_RE.match(text, pos, close)
+    if found:
+        title, _, last = _PA_MIDRASH_CHAPTERS[next(i for i in range(len(_PA_MIDRASH_CHAPTERS)) if found[f'w{i}'])]
+        number = _pa_mz_number(_pa_group(found, 'marked', 'glued', 'bare'))
+        if number and number <= last:
+            yield (found.end(), ('midrash', title, number),
+                   lambda: _pa_mz_resolve(bracket, _pa_midrash_ref(bracket, title, number, last, found)))
+        return
+    found = _PA_TANCHUMA_RE.match(text, pos, close)
+    if found:
+        number = _pa_mz_number(_pa_group(found, 'marked', 'glued', 'bare'))
+        portion = _PA_MZ_PORTIONS[found['portion']][0]
+        if number:
+            yield (found.end(), ('midrash', 'Midrash Tanchuma', portion, number),
+                   lambda: _pa_mz_resolve(bracket, _pa_tanchuma_ref(bracket, portion, number, found['buber'])))
+        return
+    found = _PA_SIFRA_RE.match(text, pos, close)
+    if found:
+        node, number = _PA_SIFRA_NODES.get(_PA_MZ_PORTIONS[found['portion']][0]), _pa_mz_number(found['n'])
+        printed = _pa_group(found, 'glued', 'halakhah')
+        halakhah = _pa_mz_number(printed)
+        if node and number and (halakhah or not printed):
+            name = f"Sifra, {node}, {'Section' if found['section'] else 'Chapter'} {number}"
+            yield (found.end(), ('midrash', name, halakhah),
+                   lambda: _pa_mz_resolve(bracket, _pa_sifra_ref(bracket, name, halakhah)))
+        return
+    found = _PA_YALKUT_RE.match(text, pos, close)
+    if found and _pa_mz_number(found['n']):
+        number = _pa_mz_number(found['n'])
+        yield (found.end(), ('midrash', 'Yalkut Shimoni', number),
+               lambda: _pa_mz_resolve(bracket, _pa_yalkut_ref(bracket, found, number)))
+
+
+# "(ת"כ צו פרשה א' ה"ח)": its sections and chapters are counted apart, and citations mix
+# the two, so the kind must be said and the quotation must prove the place. Vayikra,
+# Tazria and Metzora are each two divisions there, and the portion does not say which.
+_PA_SIFRA_NODES = {'Tzav': 'Tzav', 'Shmini': 'Shemini', 'Achrei Mot': 'Acharei Mot',
+                   'Kedoshim': 'Kedoshim', 'Emor': 'Emor', 'Behar': 'Behar', 'Bechukotai': 'Bechukotai'}
+_PA_SIFRA_RE = re.compile(
+    r"ו??[במד]??(?:תורת כהנים|תו\"כ|ת\"כ|ספרא)[ ,:]+" + _PA_MZ_PORTION
+    + r"[ ,:]+(?:(?P<section>פרשה|פרשתא|פר')|(?P<chapter>פרק))[ ]?(?P<n>" + _PA_MZ_NUM + r")"
+    r"(?:[ ,]+(?:ה(?P<glued>" + _PA_MZ_GLUED + r")|(?:הלכה |הל' )?(?P<halakhah>" + _PA_MZ_NUM + r")))?")
+
+
+def _pa_sifra_ref(bracket, name, halakhah):
+    for ref in (halakhah and bracket.ref(f'{name}:{halakhah}'), bracket.ref(name)):
+        if ref and _pa_mz_quotes(bracket, ref):
+            return ref
+    return None
+
+
+def _pa_midrash_ref(bracket, title, number, last, found):
+    base = bracket.ref(f'{title} {number}')
+    if re.search('פ"[א-ט]$', found[0]) and number + 80 <= last:  # "שוח"ט פ"א": psalm 1 or 81
+        return _pa_mz_quoted(bracket, (base, bracket.ref(f'{title} {number + 80}')))
+    # Editions divide some of these works a chapter or two earlier or later.
+    proven = False
+    if base is not None:
+        near = (number - 2, number - 1, number + 1, number + 2)
+        base, proven = _pa_mz_chosen(
+            bracket, base, _pa_mz_refs(bracket, [f'{title} {n}' for n in near if 0 < n <= last]), move=6)
+    # Tanna deBei Eliyahu is cut into other chapters in each edition: "פכ"ג" is chapter 25 here.
+    unproven = title == 'Tanna DeBei Eliyahu Rabbah' or (
+        number <= _PA_SIFREI_TORAH_CHAPTERS.get(title, 0)
+        and not (found['mark'] or '').endswith(('סקא', "פיס'", "פסי'", "פס'")))
+    return None if unproven and not proven else base
+
+
+def _pa_tanchuma_ref(bracket, portion, number, buber):
+    """The siman in the edition the citation can only mean.
+
+    The ordinary Tanchuma and Buber's number their simanim apart and are both cited as
+    "תנחומא": the edition is named, or lacks such a siman, or the quotation tells them apart.
+    """
+    ordinary = bracket.ref(f'Midrash Tanchuma, {portion} {number}')
+    other = bracket.ref(f'Midrash Tanchuma Buber, {portion} {number}')
+    if buber:
+        return other
+    if ordinary is None:
+        return None
+    if other is None or _pa_mz_quotes(bracket, ordinary):
+        return ordinary
+    return other if _pa_mz_quotes(bracket, other) else None
+
+
+def _pa_yalkut_ref(bracket, found, number):
+    """Torah and Nach are numbered apart: the book named holds the remez, or the quotation decides."""
+    torah, nach = (f'Yalkut Shimoni on {part} {number}' for part in ('Torah', 'Nach'))
+    named = [_PA_YALKUT_BOOKS[found['book']]] if found['book'] else []
+    if found['portion']:
+        named.append(_PA_MZ_PORTIONS[found['portion']][0])
+        if found['portion'] == 'שופטים':  # the portion and the book of Judges
+            named.append('Judges')
+    if named:
+        try:
+            ranges = _pa_yalkut_ranges()
+        except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+            return None
+        fits = [ranges[name][0] for name in named if name in ranges and ranges[name][1] <= number <= ranges[name][2]]
+        return bracket.ref(f'{fits[0]} {number}') if len(fits) == 1 else None
+    if found['part']:
+        return bracket.ref(torah if found['part'].endswith('א') else nach)
+    return _pa_mz_quoted(bracket, (bracket.ref(torah), bracket.ref(nach)))
+
+
+# -- The Zohar: volume, daf and amud --
+# The library's Zohar is divided by portion; its "Daf" division gives each amud of the
+# three printed volumes the passage of every text printed on it (the Zohar itself, Ra'ya
+# Mehemna, Sitrei Torah ...). The table is read from that division: Sefaria's own reader
+# of it misses the dapim after a run of pages that a text skips (Behar 110b).
+_PA_ZOHAR_APART = ('Addenda',)
+# Printed in the middle of a portion: "(זוהר נשא קל:)" is in the Idra Rabba.
+_PA_ZOHAR_WITHIN = {'Sifra DiTzniuta': 'Terumah', 'Idra Rabba': 'Nasso', 'Idra Zuta': "Ha'Azinu"}
+
+
+@functools.lru_cache(maxsize=1)
+def _pa_zohar_dapim():
+    """{(volume, amud index: 2a = 3): ((portion, text or '', ref name), ...)}"""
+    from sefaria.model import library
+
+    def english(node):
+        return next((t['text'] for t in node.get('titles') or () if t['lang'] == 'en' and t.get('primary')), '')
+
+    table = {}
+    for volume, part in enumerate((library.get_index('Zohar').alt_structs or {}).get('Daf', {}).get('nodes', ()), 1):
+        for portion in part['nodes']:
+            for node in portion.get('nodes') or (portion,):
+                if not node.get('refs'):
+                    continue
+                amudim = node.get('addresses')
+                if not amudim:
+                    start = re.fullmatch(r'(\d+)([ab])', node['startingAddress'])
+                    skipped = set(node.get('skipped_addresses') or ())
+                    amud, amudim = 2 * int(start[1]) - (start[2] == 'a'), []
+                    while len(amudim) < len(node['refs']):
+                        if amud not in skipped:
+                            amudim.append(amud)
+                        amud += 1
+                text = '' if node is portion or node.get('default') else english(node)
+                for amud, name in zip(amudim, node['refs']):
+                    table.setdefault((volume, amud), []).append((english(portion), text, name))
+    return {key: tuple(value) for key, value in table.items()}
+
+
+# A text printed within the Zohar, named beside the address: (its portion, its own name).
+_PA_ZOHAR_TEXTS = (
+    (r"""רעיא מהימנא|רעי' מהימנא|ר"מ|רע"מ""", None, "Ra'ya Mehemna"),
+    (r"""סתרי תורה""", None, 'Sitrei Torah'),
+    (r"""מדרש הנעלם|מה"נ|מדה"נ""", None, "Midrash HaNe'elam"),
+    (r"""תוספתא""", None, 'Tosefta'),
+    (r"""אדרא רבא|אדרא רבה|אד"ר|אדר"ר|אידרא רבא""", 'Idra Rabba', ''),
+    (r"""אדרא זוטא|אד"ז|אדר"ז|אידרא זוטא""", 'Idra Zuta', ''),
+    (r"""ספרא דצניעותא|ספד"צ|סד"צ""", 'Sifra DiTzniuta', ''),
+    (r"""סבא דמשפטים""", None, 'Saba DeMishpatim'),
+    (r"""רב מתיבתא""", None, 'Rav Metivta'),
+    (r"""השמטות|בהשמטות""", 'Addenda', None))
+_PA_ZOHAR_TEXT = r"(?:ו?[בדמ]?ה?)(?:" + '|'.join(f'(?P<x%s{i}>{names})' for i, (names, _, _) in enumerate(_PA_ZOHAR_TEXTS)) + r")(?![א-ת\"'])"
+_PA_ZOHAR_TEXT_RE = re.compile(_PA_ZOHAR_TEXT % (('a',) * len(_PA_ZOHAR_TEXTS)))
+_PA_ZOHAR_NAME = r"(?:ו?[במדלשכ]{0,2}ה?)(?:ספר ה?|ס' ה?)?(?:זוהר|זהר|זוה\"ק|זה\"ק|זוה'|זוהה\"ק)(?: הקדוש| הק'| הק)?(?![א-ת\"'])"
+_PA_ZOHAR_VOLUME = r"(?:ח\"|ח'|חלק |כרך )(?P<%s>[אבג])'?(?![א-ת\"'])"
+_PA_ZOHAR_LEAD_RE = re.compile(
+    r"(?:(?:" + _PA_ZOHAR_TEXT % (('a',) * len(_PA_ZOHAR_TEXTS)) + r"[ ,:]+)?"
+    r"(?:(?P<name>" + _PA_ZOHAR_NAME + r")|ו?[במד]?ז(?:ו?ה?)ח\"(?P<fused>[אבג])(?![א-ת\"']))[ ,:]*)?(?:ו?שם[ ,]+)?"
+    r"(?:ו?ב?" + _PA_ZOHAR_VOLUME % 'before' + r"[ ,:]*)?"
+    r"(?:" + _PA_ZOHAR_TEXT % (('b',) * len(_PA_ZOHAR_TEXTS)) + r"[ ,:]+)?"
+    r"(?:" + _PA_MZ_PORTION + r"[ ,:]+)?"
+    r"(?:ו?ב?" + _PA_ZOHAR_VOLUME % 'after' + r"[ ,:]*)?")
+_PA_ZOHAR_DAF_RE = re.compile(
+    r"(?P<page>דף[ ]*|ד' (?=[א-ת]))?(?P<num>[א-ת]{1,3}\"[א-ת]|[א-ת]{1,4}'?)(?![א-ת\"'])"
+    r"(?:(?P<dot>[.:])(?![א-ת])|[ ,]*(?:[רס]|סוף |ריש )?ע\"(?P<amud>[אב])(?![א-ת\"'])|[ ,]+(?:(?:ריש |סוף )?עמוד |ע' )?(?P<letter>[אב])'?(?![א-ת\"']))"
+    r"(?:[ ,]+" + _PA_ZOHAR_TEXT % (('c',) * len(_PA_ZOHAR_TEXTS)) + r")?")
+
+
+_PA_ZOHAR_AFTER_RE = re.compile(r"[ ,.]*(?=ו?[בד])" + _PA_ZOHAR_TEXT % (('a',) * len(_PA_ZOHAR_TEXTS)))
+
+
+def _pa_zohar_daf_number(printed):
+    """"קע"ח", "דמ"ז" (דף מ"ז), "ורכ"ז": the daf, or None."""
+    number = _pa_mz_number(printed)
+    return number if number or printed[:1] not in ('ד', 'ו') else _pa_mz_number(printed[1:])
+
+
+def _pa_zohar_text(match):
+    """The index in _PA_ZOHAR_TEXTS of the text a regex above read, or None."""
+    return next((i for i in range(len(_PA_ZOHAR_TEXTS)) for at in 'abc'
+                 if match.groupdict().get(f'x{at}{i}')), None)
+
+
+def _pa_zohar(bracket, pos, prev):
+    """"(זח"א מו:)", "(זוהר ח"ב קע"ח ע"א)", "(זוה"ק ויצא קנח:)".
+
+    Key: ('zohar', volume, amud or None, portion or None, text or None). A missing volume
+    is supplied by the portion, whose pages must hold the daf; else no link.
+    """
+    text, close = bracket.text, bracket.close
+    lead = _PA_ZOHAR_LEAD_RE.match(text, pos, close)
+    named = lead['name'] or lead['fused']
+    if not named and not (prev and prev[0] == 'zohar'):
+        return
+    volume = _pa_group(lead, 'fused', 'before', 'after')
+    volume = volume and ' אבג'.index(volume)
+    portion, daf = lead['portion'], None
+    if portion and not lead['pmark'] and _pa_mz_number(portion):  # "(זח"א נח ע"ב)", "(זח"ג צו, א)": a daf
+        daf = _PA_ZOHAR_DAF_RE.match(text, lead.start('portion'), close)
+        portion = None if daf else portion
+    daf = daf or _PA_ZOHAR_DAF_RE.match(text, lead.end(), close)
+    if daf is None:
+        return
+    book = None
+    if portion:
+        portion, book = _PA_MZ_PORTIONS[portion]
+    printed = _pa_zohar_text(lead)
+    if not named:
+        if not volume and not portion:  # "(זח"ג פז:, רכז:)"; a new volume starts afresh
+            volume, portion = prev[1], prev[3] if prev[2] is None else None
+        if printed is None and prev[2] is None:
+            printed = prev[4]
+    volume = volume or (book and min(book, 3))
+    number = _pa_zohar_daf_number(daf['num'])
+    if daf['num'] == "ד'" and daf['amud'] and not daf['page']:
+        return  # "ד' ע"א": daf 4a, or daf 71 without its amud
+    if not number or not volume:
+        return
+    after = _pa_zohar_text(daf)
+    printed = after if after is not None else printed
+    side = daf['amud'] or daf['letter'] or ('א' if daf['dot'] == '.' else 'ב')
+    amud = 2 * number - (side == 'א')
+    yield (daf.end(), ('zohar', volume, amud, portion, printed),
+           lambda: _pa_mz_resolve(bracket, _pa_zohar_ref(bracket, volume, amud, portion, printed)))
+
+
+def _pa_zohar_ref(bracket, volume, amud, portion, printed):
+    """The passage on that amud: of the text named, else the Zohar's own, else the only one there."""
+    try:
+        table = _pa_zohar_dapim()
+    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+        return None
+    page = found = [entry for entry in table.get((volume, amud), ()) if portion is None or portion in (
+        entry[0], _PA_ZOHAR_WITHIN.get(entry[0]))]
+    if printed is None:  # "ברעיא מהימנא (זח"ג קכד:)"
+        words = ' '.join(word.strip(',') for word in bracket.lead_words[-4:])
+        before = [match for match in _PA_ZOHAR_TEXT_RE.finditer(words)
+                  if (match.start() == 0 or words[match.start() - 1] == ' ') and '"' not in match[0]]
+        printed = _pa_zohar_text(before[-1]) if before else None
+    if printed is None:  # "(זח"ג ק.) ברע"מ"; a bare "ר"מ" after the bracket is Rabbi Meir
+        after = _PA_ZOHAR_AFTER_RE.match(bracket.text, bracket.close + 1)
+        printed = _pa_zohar_text(after) if after else None
+    if printed is not None:
+        _, wanted, own = _PA_ZOHAR_TEXTS[printed]
+        # "(זח"א קכ"ג ב' בתוספתא)": a text the library prints there within the Zohar's own.
+        found = [entry for entry in found
+                 if (wanted is None or entry[0] == wanted) and (own is None or entry[1] == own)] or (
+                     [entry for entry in found if not entry[1] and entry[0] not in _PA_ZOHAR_APART] if wanted is None else [])
+    else:
+        found = ([entry for entry in found if entry[0] not in _PA_ZOHAR_APART] or found)
+        found = [entry for entry in found if not entry[1]] or found
+    refs = [bracket.ref(name) for _, _, name in found]
+    if printed is None and len(page) > 1:  # Ra'ya Mehemna beside the Zohar; or a portion ends, the next begins
+        quoted = _pa_mz_quoted(bracket, [bracket.ref(name) for _, _, name in page])
+        if quoted is not None:
+            return quoted
+        # "(בא מ:)" on the telling of the Exodus is in Ra'ya Mehemna, printed under the
+        # Zohar: of such pages one address in five means the other text, so the words
+        # beside the address must be the Zohar's at least in part.
+        if len(refs) == 1 and any(text and text != 'Tosefta' and name not in {n for _, _, n in found}
+                                  for _, text, name in page):
+            others = [bracket.ref(name) for _, _, name in page if name != found[0][2]]
+            return refs[0] if refs[0] is not None and _pa_mz_touches(bracket, refs[0], others) else None
+    return refs[0] if len(refs) == 1 else None
+
+
+# "בזוהר (ח"א צג ע"ב)", "בזוה"ק ויצא (קנח:)", "בזוה"ק ח"ב (דף ק:)": the name, and
+# perhaps the volume or the portion, stand right before the bracket.
+_PA_ZOHAR_BEFORE_RE = re.compile(
+    r"(?<![א-ת\"'])(?P<lead>(?:[א-ת\"']+[ ,]+)?)(?:" + _PA_ZOHAR_TEXT % (('a',) * len(_PA_ZOHAR_TEXTS)) + r"[ ]+)?"
+    r"(?:" + _PA_ZOHAR_NAME + r"|ו?[במד]?זח\"(?P<fused>[אבג]))(?:[ ,]+" + _PA_ZOHAR_VOLUME % 'before' + r")?"
+    r"(?:[ ,]+" + _PA_MZ_PORTION + r")?(?:[ ,]+" + _PA_ZOHAR_VOLUME % 'after' + r")?[ ,:]*$")
+# "תיקוני הזוהר (", "ביאורי הזוהר (", "מקדש מלך על הזוהר (": another work.
+_PA_ZOHAR_OTHER_WORK_RE = re.compile(
+    r"ו?[שדכ]?[בהלמ]?ה?(?:תיקוני|תקוני|תיקון|ביאורי|באורי|ביאור|באור|פירוש|פי'|מפרשי|מפרש|על|הקדמת|מפתחות|"
+    r"הסולם|סולם|רמ\"ז|רמ\"ק|חדש|מגיה|הגהות|השגות|נוסח)")
+
+
+def zohar_name_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None,
+                         rejected=()):
+    """(start, end, Ref) of the addresses in a bracket right after the Zohar's name.
+
+    The contract of printed_address_citations; the name, volume or portion before the
+    bracket completes the addresses in it.
+    """
+    if ref_factory is None or not _PA_ZOHAR_PREFILTER_RE.search(content):
+        return []
+    text, at = _pa_view(content)
+    result = []
+    for open_at, close_at in _pa_brackets(text):
+        before = _PA_ZOHAR_BEFORE_RE.search(text, max(0, open_at - 70), open_at)
+        if before is None or _PA_ZOHAR_OTHER_WORK_RE.fullmatch(before['lead'].strip(' ,')):
+            continue
+        bracket = _PrintedBracket(text, open_at, close_at, content, at[open_at], at[close_at], ref_factory,
+                                  linker, source_title, source_ref)
+        volume = _pa_group(before, 'fused', 'before', 'after')
+        portion = before['portion'] and _PA_MZ_PORTIONS[before['portion']][0]
+        volume = ' אבג'.index(volume) if volume else portion and min(_PA_MZ_PORTIONS[before['portion']][1], 3)
+        given = ('zohar', volume, None, portion, _pa_zohar_text(before))
+        result += _pa_bracket_links(bracket, _pa_items(bracket, (_pa_zohar,), given), at, taken, rejected)
+    return result
+
+
+_PA_ZOHAR_PREFILTER_RE = re.compile(r"ז[\u0591-\u05c7]*ו?[\u0591-\u05c7]*ה|זח")
 # == end PA family: midrash, zohar ==
 
 # == PA family: halacha, named commentary ==
@@ -21014,7 +21686,7 @@ def _pa_halacha(bracket, pos, prev):
 # the address before it in the same bracket (whoever read it), for "(ברכות ה ע"א, ו.)".
 # ``key`` is a hashable whose first item is the family's name; ``resolve()`` gives the
 # Ref, or None to abstain on this address only.
-_PA_FAMILIES = (_pa_bavli, _pa_mishnah, _pa_tanakh, _pa_halacha)
+_PA_FAMILIES = (_pa_bavli, _pa_mishnah, _pa_tanakh, _pa_halacha, _pa_rabbah, _pa_midrash, _pa_zohar)
 
 
 def _pa_captioned(readings, text, end, close):
@@ -21073,6 +21745,28 @@ def _pa_items(bracket, families=None, prev=None):
         pos = best_join.end()
 
 
+def _pa_bracket_links(bracket, items, at, taken, rejected):
+    """The links of a parsed bracket: one agreed target each, on no span that is taken or was refused."""
+    text, content, result = bracket.text, bracket.content, []
+    items = list(items or ())
+    bracket.shared = len(items) > 1
+    for start, end, resolves in items:
+        raw_start, raw_end = at[start], at[end - 1] + 1
+        if text[end - 1] == '"' and content[raw_end - 1:raw_end + 1] in ("''", '׳׳', '’’', '‘‘'):
+            raw_end += 1
+        if (any(left < raw_end and raw_start < right for left, right in taken)
+                or any(left <= raw_start and raw_end - 1 <= right for left, right in rejected)):
+            continue
+        refs = {}
+        for resolve in resolves:
+            ref = resolve()
+            if ref is not None:
+                refs[ref.normal()] = ref
+        if len(refs) == 1:
+            result.append((raw_start, raw_end, next(iter(refs.values()))))
+    return result
+
+
 def printed_address_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None,
                               rejected=(), tagged=None):
     """(start, end, Ref) of each complete printed address in the line's brackets.
@@ -21089,20 +21783,7 @@ def printed_address_citations(content, taken, ref_factory, *, linker=None, sourc
     for open_at, close_at in _pa_brackets(text):
         bracket = _PrintedBracket(text, open_at, close_at, content, at[open_at], at[close_at], ref_factory,
                                   linker, source_title, source_ref, tagged)
-        for start, end, resolves in _pa_items(bracket):
-            raw_start, raw_end = at[start], at[end - 1] + 1
-            if text[end - 1] == '"' and content[raw_end - 1:raw_end + 1] in ("''", '׳׳', '’’', '‘‘'):
-                raw_end += 1
-            if (any(left < raw_end and raw_start < right for left, right in taken)
-                    or any(left <= raw_start and raw_end - 1 <= right for left, right in rejected)):
-                continue
-            refs = {}
-            for resolve in resolves:
-                ref = resolve()
-                if ref is not None:
-                    refs[ref.normal()] = ref
-            if len(refs) == 1:
-                result.append((raw_start, raw_end, next(iter(refs.values()))))
+        result += _pa_bracket_links(bracket, _pa_items(bracket), at, taken, rejected)
     return result
 
 
