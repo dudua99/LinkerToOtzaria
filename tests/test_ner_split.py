@@ -290,6 +290,20 @@ class LocalNerCacheCleanupTest(unittest.TestCase):
             with mock.patch.object(cleanup_local_ner_cache, "prune_payload_store", side_effect=OSError("disk")):
                 self.prune(root, store, "a")
 
+    def test_unsafe_retention_is_refused_before_any_checkpoint_is_removed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            request = "a" * 64
+            checkpoint = root / "raw-ner" / request
+            checkpoint.mkdir(parents=True)
+            for age in ("1", "3", "nan", "inf"):
+                with self.subTest(age=age), self.assertRaises(SystemExit) as error:
+                    self.run_cleanup(root, request, "--max-age-days", age,
+                                     "--payload-store", str(root / "payloads"),
+                                     "--current-payload", "b" * 64)
+                self.assertEqual(error.exception.code, 2)
+                self.assertTrue(checkpoint.is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()
