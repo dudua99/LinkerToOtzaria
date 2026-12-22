@@ -289,18 +289,40 @@ if [ "$STACK_ROLE" != ner ]; then
     for _ in $(seq 1 30); do pgrep -x mongod >/dev/null || break; sleep 1; done
     pgrep -x mongod >/dev/null && echo "::warning::mongod did not stop within 30s; continuing with the uncapped instance"
   fi
-  # --fork daemonizes mongod into its own session, so the runner only ever sees it at
+  # mongod outlives this script, so the runner only ever sees it at
   # "Complete job", which printed `Terminate orphan process: pid (1413) (mongod)` on
   # run 34015274945. That generic reaper runs only on a CLEAN exit; a runner death or a
   # hard cancel leaves the daemon behind with nothing recording that it is ours. Bind it
   # to an identity scope (pid + start time + uid + cmdline, because PIDs are reused) and
   # to the owning run, so ci/stop_mongod.sh can stop exactly this daemon on every exit
   # path and leave any other run's mongod strictly alone.
+  # Not --fork: it forks again after setsid, so the daemon leads no process group and
+  # process_scope.py rightly refuses it. setsid execs in place here; $! is the daemon.
   if ! pgrep -x mongod >/dev/null; then
     mkdir -p "$CACHE/mongo-data"
     rm -f "$MONGO_PIDFILE"
-    mongod --dbpath "$CACHE/mongo-data" --fork --logpath "$CACHE/mongod.log" \
-      --pidfilepath "$MONGO_PIDFILE" --wiredTigerCacheSizeGB "$MONGO_CACHE_GB"
+    setsid mongod --dbpath "$CACHE/mongo-data" --logpath "$CACHE/mongod.log" \
+      --pidfilepath "$MONGO_PIDFILE" --wiredTigerCacheSizeGB "$MONGO_CACHE_GB" \
+      </dev/null >"$CACHE/mongod.out" 2>&1 &
+    MONGO_LAUNCH_PID=$!
+    # What --fork's parent did: return only once connections are served, fail if it died.
+    MONGO_DEADLINE=$((SECONDS + ${LINKER_MONGO_START_SECONDS:-300}))
+    until timeout 30 mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1; do
+      MONGO_FAILURE=
+      if ! kill -0 "$MONGO_LAUNCH_PID" 2>/dev/null; then
+        MONGO_FAILURE="mongod exited while starting"
+      elif [ "$SECONDS" -ge "$MONGO_DEADLINE" ]; then
+        MONGO_FAILURE="mongod did not answer in time"
+        # Still our unreaped child, so the pid cannot have been reused.
+        kill -KILL "$MONGO_LAUNCH_PID" 2>/dev/null || true
+      fi
+      if [ -n "$MONGO_FAILURE" ]; then
+        echo "::error::$MONGO_FAILURE"
+        tail -n 20 "$CACHE/mongod.out" "$CACHE/mongod.log" || true
+        exit 1
+      fi
+      sleep 0.2
+    done
   fi
   MONGO_PID="$(cat "$MONGO_PIDFILE" 2>/dev/null || true)"
   if [[ "$MONGO_PID" =~ ^[1-9][0-9]*$ ]] && kill -0 "$MONGO_PID" 2>/dev/null &&

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stop the mongod THIS run started or adopted — on every exit path.
 #
-# setup_stack.sh starts it with --fork, so it daemonizes into its own session and the
+# setup_stack.sh starts it in its own session, so it outlives that script and the
 # GitHub runner sees it only at "Complete job": run 34015274945 printed `Terminate
 # orphan process: pid (1413) (mongod)` there. That generic reaper runs only on a CLEAN
 # exit — a runner death (attempt 2 of the same cycle) or a hard cancel leaves the
@@ -22,8 +22,19 @@ OWNER_FILE="$CACHE/mongod.owner"
 OWNER="${LINKER_MONGO_OWNER:-${GITHUB_RUN_ID:-manual}:${GITHUB_RUN_ATTEMPT:-0}}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 
+# Without a scope there is nothing we may signal, but a live daemon must be named.
+report_unowned() {
+  local pids
+  pids="$(pgrep -x mongod | tr '\n' ' ' || true)"
+  if [ -n "$pids" ]; then
+    echo "mongod: pid ${pids% } is running without an ownership scope — left running"
+  else
+    echo "mongod: not running"
+  fi
+}
+
 if [ ! -f "$STATE" ]; then
-  echo "mongod: not running"
+  report_unowned
   exit 0
 fi
 RECORDED_OWNER="$(cat "$OWNER_FILE" 2>/dev/null || true)"
@@ -41,5 +52,5 @@ fi
 rm -f "$OWNER_FILE" "$CACHE/mongod.pid"
 case "$OUTPUT" in
   terminated*) echo "mongod: stopped pid $PID" ;;
-  *) echo "mongod: not running" ;;
+  *) report_unowned ;;
 esac
