@@ -20104,7 +20104,7 @@ _PA_HALACHA_WORKS = {
         _PA_HALACHA_OH: 'Arukh HaShulchan, Orach Chaim', _PA_HALACHA_YD: "Arukh HaShulchan, Yoreh De'ah",
         _PA_HALACHA_EH: 'Arukh HaShulchan, Even HaEzer', _PA_HALACHA_CM: 'Arukh HaShulchan, Choshen Mishpat'}, 'seif'),
     'shulchan arukh harav': ('שו"ע הרב|ש"ע הרב|שוע"ר|שו"ע הגר"ז|ש"ע הגר"ז|שו"ע אדה"ז|שו"ע רבינו|שו"ע אדמו"ר הזקן|גר"ז|שולחן ערוך הרב|שלחן ערוך הרב|'
-                             'שולחן ערוך הגר"ז|רבינו הזקן בשו"ע|אדה"ז בשו"ע|אדמו"ר הזקן בשו"ע|שו"ע הגרש"ז', {
+                             'שולחן ערוך הגר"ז|בעל התניא|רבינו הזקן בשו"ע|אדה"ז בשו"ע|אדמו"ר הזקן בשו"ע|שו"ע הגרש"ז', {
                                  _PA_HALACHA_OH: 'Shulchan Arukh HaRav, Orach Chayim'}, 'seif'),
     'kaf hachaim': ('כה"ח|כהח"ח|כף החיים|כף-החיים', {_PA_HALACHA_OH: 'Kaf HaChayim on Shulchan Arukh, Orach Chayim',
                                                      _PA_HALACHA_YD: "Kaf HaChayim on Shulchan Arukh, Yoreh De'ah"}, 'note'),
@@ -20117,7 +20117,8 @@ _PA_HALACHA_WORKS = {
     # Two series; one has to be printed ("בנוב"י (מהדו"ת יו"ד סי' ב)").
     'noda biyehudah': ('נוב"י|נו"ב|נודע ביהודה|נודע ביהודא', {}, ''),
     # Named like the works above, and not in the library.
-    '': ('משובב נתיבות|משובב|חלקת יעקב|פרי מגדים|פמ"ג|חידושי בתרא|פתחי תשובה החדש', {}, ''),
+    '': ('משובב נתיבות|משובב|חלקת יעקב|פרי מגדים|פמ"ג|חידושי בתרא|פתחי תשובה החדש|ברכי יוסף|ברכ"י|מחזיק ברכה|שיורי ברכה|לבוש|לבושי שרד|חזו"א|'
+         'חזון איש|פרי חדש|פר"ח|פרי תואר|חוות דעת|חוו"ד|שער הציון|שעה"צ|כנסת הגדולה|כנה"ג|תוספת שבת|אור זרוע|שלטי גבורים|אבני מילואים|יד אפרים', {}, ''),
     # Responsa numbered inside the sections of the code.
     'noda biyehudah i': ('נוב"ק|נו"ב קמא|נוב"י קמא|נוב"י ק\'|נו"ב מהדו"ק|נוב"י מהדו"ק|נו"ב מ"ק|נוב"י מ"ק|נו"ב מה"ק|נוב"י מה"ק|נודע ביהודה קמא|'
                          'נודע ביהודה מהדורא קמא|נודע ביהודה מהדו"ק|נוב"י מהדורא קמא|נו"ב מהדורא קמא', {
@@ -20405,7 +20406,9 @@ def _pa_halacha_unowned(bracket):
     words = bracket.lead_words
     if words and _PA_HALACHA_RULED_RE.fullmatch(words[-1]):
         return True
-    return (len(words) > 5 and not any(_PA_MISHNAH_SEE_RE.fullmatch(word) for word in words[-6:])
+    items = _pa_lead_items(bracket.lead_text)
+    running = next((at for at, (_, mark) in enumerate(items) if mark), len(items))
+    return (running > 5 and not any(_PA_MISHNAH_SEE_RE.fullmatch(word) for word in words[-6:])
             and not clause_names_a_work(bracket.linker, words))
 
 
@@ -20422,6 +20425,8 @@ def _pa_halacha_chayei_adam(bracket, rule, second):
 
 
 def _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart, listed):
+    if work == 'kitzur' and 'ילקוט יוסף' in bracket.lead_text[-40:] + bracket.source_title:
+        return None  # "ילקוט יוסף (קיצור שו"ע סי' ח')": his own Kitzur
     if work == '' or work == 'shaarei teshuvah' and _PA_HALACHA_OTHER_GATES_RE.search(bracket.lead_text[-60:]):
         return None
     _, outer, before, shared = _pa_halacha_before(bracket, _PA_HALACHA_WORK_OF)
