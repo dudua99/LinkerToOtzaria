@@ -12664,14 +12664,27 @@ def _paren_daf_work_named(clause, address='', tractates=()) -> bool:
         return False  # "ראיית הקצות החושן מבבא בתרא [קנ"א ע"ב]": he argues from the Gemara
     place = next((i for i, w in enumerate(clause) if _PHRASE_LOCATOR_RE.match(w) or _PHRASE_ORDINAL_LOCATOR_RE.match(w)
                   or _PAREN_DAF_EDGE_RE.fullmatch(w)), len(clause))
-    if address.startswith('ו') or any(t in _PAREN_DAF_GEMARA_GENRES for word in clause[place:]
-                                      for t in _phrase_unprefixed(word, _PHRASE_GENRE_PREFIXES)):
-        return False  # "כדאמרינן בסדר עולם ובשבת (דף פ"ז)", "בשבט מוסר פרק כה ומקורו בש"ס נדרים (ט:)"
+    if address.startswith('ו') or any(
+            _PAREN_DAF_QUOTING_RE.fullmatch(word) or any(
+                t in _PAREN_DAF_GEMARA_GENRES for t in _phrase_unprefixed(word, _PHRASE_GENRE_PREFIXES))
+            for word in clause[place:]):
+        # "כדאמרינן בסדר עולם ובשבת (דף פ"ז)", "בשבט מוסר פרק כה ומקורו בש"ס נדרים (ט:)",
+        # "הרי"ף דפ' ר"א דמילה דאיתא שם בשבת (דף קל"ה)".
+        return False
     items = [(word, '') for word in reversed(clause)]
-    for at in (place, *(i for i in range(place) if clause[i] == 'על')):
+    named = [(word, '') for word in reversed(re.match(r'[^(\[<]*', _plain_quotes(address))[0].split())]
+    whole = _pa_name_at(named + items, 0) if named else None
+    if whole and whole[0] > len(named) and whole[2][0] in _pa_books()[0]:
+        return True  # "שלמי נדרים (יח.)", "ראשית ביכורים (לז:)": the tractate ends the work's own name
+    for at in (place, *(i for i in range(place) if clause[i] == 'על' and re.match('מס|$', ''.join(clause[i + 1:])))):
         found = _pa_name_at(items, len(clause) - at) if at else None
-        # One word is a book only in the static names, not "ר' יוסי ב"י בקידושין (...)".
-        if found and (found[0] > 1 or found[2] and found[2][0] in _pa_books()[0]):
+        if found and found[2][:1] in (('משנה ראשונה',), ('משנה אחרונה',)):
+            continue  # "כמשנה אחרונה דסוף נדרים (דף צ:)"
+        # One word is a book only in the static names, not "ר' יוסי ב"י בקידושין (...)", and a writer
+        # only if it is no sage, no verb and no "על מה דאיתא": "רמי ב"ח", "ראב"ע", "דמפרשי", "עמ"ד".
+        if found and (found[0] > 1 or (
+                found[2][0] in _pa_books()[0] if found[3] == 'work' else not _paren_daf_discourse(clause[at - 1])
+                and not re.search(r'(?:^|[ושדכבלמה])(?:ר"[א-ת]|ב"ח|עמ"ד)$|פרשי$', clause[at - 1]))):
             return True
     return False
 
@@ -16707,7 +16720,7 @@ _WORKS_ON_TALMUD = tuple((
     'רינת יצחק|מנחת חינוך|מנחת חנוך|הפלאה|ההפלאה|המקנה|כפות תמרים|כפו"ת|ברכת הזבח|פנים מאירות|מנחת אהרן|מנחת אברהם|'
     'שערי חיים|שער חיים|משנת רבי אהרן|משנת ר\' אהרן|באר שבע|לב אריה|לב ארי\'|אורח מישור|נתיבות הקדש|נתיבות הקודש|נתיבות המשפט|'
     'ברכת אברהם|ברכת שמואל|ברכ"ש|עין יעקב|עיון יעקב|פרי מגדים|פרי חדש|אבני נזר|אבני מילואים|אבני מלואים|קצות החושן|קצות החשן|'
-    'חזון איש|חזו"א|דברי יחזקאל|דברי מלכיאל|אמרי משה|זכר יצחק|שב שמעתתא|עמודי אש|עמודי אור|שיטה מקובצת|נחל יצחק|שלמי נדרים|'
+    'חזון איש|חזו"א|דברי יחזקאל|דברי מלכיאל|אמרי משה|זכר יצחק|שב שמעתתא|עמודי אש|עמודי אור|שיטה מקובצת|נחל יצחק|שלמי נדרים|שלמי חגיגה|ראשית ביכורים|ישרש יעקב|'
     'פתחי נדה|דבר שאול|חמדת שלמה|עצמות יוסף|זבח תודה|מקדש דוד|מקד"ד|ערוך השלחן|ערוך השולחן|מהרי"ט אלגאזי|מהרי"ט אלגזי|'
     'מחנ"א|חק נתן|מלא הרועים|עמק ברכה|תפארת יעקב|שאגת אריה|דברי שאול|ברכת ראש|אבן העוזר|נחלת דוד|אמרי הצבי|שלמי תודה|'
     'משמרות כהונה|זכר יהוסף|מנחה חריבה|מהר"ם שיק|מהר"ם שי"ק|סדרי טהרה|תורת הקנאות|מרגליות הים|תבואות שור|דמשק אליעזר|'
@@ -16716,7 +16729,7 @@ _WORKS_ON_TALMUD = tuple((
     # Lessons and collections of our time, and works of halakhah a tractate names a part of.
     'חברותא|משמר הלוי|משמרת מועד|עמק סוכות|עמק סוכה|שמועת חיים|דבר יעקב|דברות משה|חקר הלכה|קונטרסי שעורים|קונטרסי שיעורים|'
     'אוצר מפרשי התלמוד|חדושים ובאורים|חידושים ובאורים|חידושים וביאורים|רבינו חיים הלוי|גרש"ש|גר"ש שקאפ|גרנ"ט|מאור ישראל|'
-    'קובץ הלכות|ילקוט יוסף|חוט שני|חזון עובדיה|מעדני אשר|מעדני ארץ|נטעי גבריאל|הליכות משה|הליכות שלמה|שערי זבולון|'
+    'קובץ הלכות|ארחות שבת|עולת שבת|מנחת שבת|ילקוט יוסף|חוט שני|חזון עובדיה|מעדני אשר|מעדני ארץ|נטעי גבריאל|הליכות משה|הליכות שלמה|שערי זבולון|'
     'תפארת ירושלים|שבילי הלכה|יד הקטנה|יד קטנה|משפטי ארץ|אור לציון|פתחי מגדים|פתחא זוטא|אשי ישראל|משנה הלכות|צמח צדק|'
     'שמירת שבת כהלכתה|חת"ס|כת"ס').split('|'))
 # Names that are also words of Scripture or of the sages: a book only with the address right after
@@ -16727,9 +16740,9 @@ _WORKS_NAMED_BY_A_PHRASE = tuple((
     'אורחות חיים|מחנה אפרים|עטרת חכמים|ושב הכהן|שער אפרים|פתחי שערים|לחם אבירים|אמרי אמת|מגילת ספר|אשר לשלמה|משאת המלך|'
     'משאת משה|מקראי קודש|אור חדש|תורת חיים|מנחת אשר|מנחת יעקב|ישועות מלכו|מכתם לדוד|אילת אהבים|אהל יוסף|'
     'שדה צופים|חיים ומלך|עצי ברושים|מאמר מרדכי|דברי חיים|שיח יצחק|שפתי חכמים|בן יהוידע|ענף יוסף|עץ יוסף|תורת האדם|ישר וטוב|לקח טוב|'
-    'הר המור|ברכת משה|ברכת אהרן|ברכת יצחק|שפתי חיים|דעת יוסף|פני חיים|בכור שור|'
-    'אור גדול|ארחות חיים|באר שבע|בית הבחירה|דבר שאול|דברי יחזקאל|דברי מרדכי|דמשק אליעזר|דרך חיים|הלכותיו|המקנה|הפלאה|'
-    'הר המוריה|זבח תודה|חברותא|חזון נחום|חכמת שלמה|חסדי דוד|טיב גיטין|יד החזקה|יפה עינים|כפות תמרים|לחם שמים|מאור גדול|'
+    'הר המור|ברכת משה|ברכת אהרן|ברכת יצחק|עולת תמיד|מחנה לוי|שפתי חיים|דעת יוסף|פני חיים|בכור שור|'
+    'אור גדול|ארחות חיים|באר שבע|בית הבחירה|דבר שאול|דברי יחזקאל|דברי מרדכי|דמשק אליעזר|דרך חיים|הלכותיו|המקנה|מקנה|הפלאה|'
+    'הר המוריה|זבח תודה|חברותא|חזון נחום|חכמת שלמה|חסדי דוד|טיב גיטין|יד החזקה|יפה עינים|כפות תמרים|כפת תמרים|לחם שמים|מאור גדול|'
     'מהדורא בתרא|מהדורא קמא|מנחת בכורים|משכיל לדוד|משנה אחרונה|משנה ראשונה|נחלת אבות|עין הבדולח|'
     'עמק ברכה|עץ חיים|עצי ארזים|עצמות יוסף|פורת יוסף|פחד יצחק|פני משה|פתחי נדה|קיקיון דיונה|קצות החשן|פרי משה|ראש יוסף|רב האי|'
     'רב חננאל|רוח חיים|שב שמעתתא|שכל טוב|שער המלך|תורת גיטין|תורת הבית').split('|'))
@@ -17338,7 +17351,7 @@ def _pa_bavli_pages(bracket, pos):
 def _pa_bavli(bracket, pos, prev):
     try:
         names, lookup, _ = _pa_bavli_names(_fused_daf_books())
-    except ModuleNotFoundError:  # unit tests that run without Sefaria's library
+    except ImportError:  # unit tests that run without Sefaria's library
         return
     text, close = bracket.text, bracket.close
     name = names.match(text, pos, close)
