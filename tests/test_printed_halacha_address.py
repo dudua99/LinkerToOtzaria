@@ -184,6 +184,8 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('והקשה על הט"ז (או"ח סי\' תפ"א ס"ק ב) דלמה', "Turei Zahav on Shulchan Arukh, Orach Chayim 481:2"),
             ('במחצית השקל (מג"א סי\' ב\' ס"ק ג) כתב',),
             ('כבר כתב הנוב"י (מובא בפ"ת יו"ד סי\' קפ"ד סק"ג) דהיינו', "Pitchei Teshuva on Shulchan Arukh, Yoreh De'ah 184:3"),
+            ('ובב"י (בטור יו"ד סי\' קכ"ז) כתב', "Beit Yosef, Yoreh De'ah 127"),
+            ('כתב הש"ך (בח"מ סי\' כ"ח ס"ק ג\') דגם', "Siftei Kohen on Shulchan Arukh, Choshen Mishpat 28:3"),
             ('במשובב נתיבות (סי\' ל"ח ס"ק ב) כתב',),
             ('הדב"ח (יו"ד סי\' ל\') כתב',),  # Divrei Chaim
             ('שו"ת הב"ח (יו"ד סי\' ל\') כתב',),

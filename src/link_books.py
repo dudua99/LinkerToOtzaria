@@ -20421,7 +20421,7 @@ def _pa_halacha_chayei_adam(bracket, rule, second):
     return proved[0] if len(proved) == 1 else None
 
 
-def _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart):
+def _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart, listed):
     if work == '' or work == 'shaarei teshuvah' and _PA_HALACHA_OTHER_GATES_RE.search(bracket.lead_text[-60:]):
         return None
     _, outer, before, shared = _pa_halacha_before(bracket, _PA_HALACHA_WORK_OF)
@@ -20436,8 +20436,11 @@ def _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart):
         if work is None:
             return None
     elif outer not in (None, work):
-        if work in ('sa', 'tur') and _PA_HALACHA_WORKS[outer][2] in ('note', 'loose') and (second is None or second[0] == 'note'):
-            work = outer  # "הט"ז (ש"ע או"ח סי' א' סק"ג)"
+        counts = _PA_HALACHA_WORKS[outer][2]
+        if work in ('sa', 'tur') and not listed and (
+                counts == 'siman' and outer not in _PA_HALACHA_RESPONSA and outer != 'chinukh' and outer != 'tur'
+                or counts in ('note', 'loose') and (second is None or second[0] == 'note')):
+            work = outer  # "הט"ז (ש"ע או"ח סי' א' סק"ג)", "ובב"י (בטור יו"ד סי' ב)"
         elif not apart and outer not in ('sa', 'tur') and not work.startswith(outer):
             return None  # "במחצית השקל (מג"א סי' ב ס"ק ג)"
     if (work == outer == 'chelkat mechokek' and part is None and not (second and second[0] == 'note')
@@ -20504,7 +20507,7 @@ def _pa_halacha_code(bracket, pos, prev):
 
     def reading(end, work, part, weak, siman, second):
         key = ('halacha', work, part, siman, *(second[:2] if second else ('', None)), weak)
-        return end, key, lambda: _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart)
+        return end, key, lambda: _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart, prev is not None)
 
     def glossed(end):
         gloss = _PA_HALACHA_GLOSS_RE.match(text, end, close)
@@ -20520,7 +20523,8 @@ def _pa_halacha_code(bracket, pos, prev):
         if series is not None:
             heads = [('noda biyehudah i' if series['first'] else 'noda biyehudah ii', series.end())]
     for work, at in heads:
-        if work == 'chelkat mechokek' and name['work'] == 'ח"מ' and (outer or not _PA_HALACHA_NOTE_RE.search(text, at, close)):
+        if work == 'chelkat mechokek' and name['work'] == 'ח"מ' and (
+                not _PA_HALACHA_NOTE_RE.search(text, at, close) or _pa_halacha_before(bracket, _PA_HALACHA_WORK_OF).work):
             continue  # "בש"ע (ח"מ סי' ס"ו ס"ב)": Choshen Mishpat
         sections = [(None, False, at)]
         printed = _PA_HALACHA_PART_RE.match(text, at, close)
