@@ -210,6 +210,26 @@ class UnitChainTest(unittest.TestCase):
                 self.assertEqual(self.after(place, text), expected)
 
 
+class EveryPlaceTest(Fixture):
+    PLACES = (None, ('ibid',), ('bavli', 'Shabbat', None, None), ('bavli', 'Shabbat', 31, None), ('bavli', 'Shabbat', 31, 'א'),
+              ('tanakh', 'Genesis', 1, None, ',', ''), ('tanakh', 'Genesis', 1, 2, ',', ''),
+              ('mishnah', 'mishnah', 'Shabbat', 1, None, ''), ('mishnah', 'tosefta', 'Shabbat', 1, 2, 'ה'),
+              ('mishnah', '', 'Shabbat', 1, 2, 'מ'))
+    ADDRESSES = ('שם', 'ו ע"ב', 'ה', 'ה, ב', 'שם ה', "ע\"ב", 'ב.', 'פ"ב', 'פ"ב מ"ג', 'פ"ב ה"ג', 'מ"ג', 'פסוק ג', 'סי\' ה',
+                 'סעיף ב', 'סק"ג', 'ו.', 'ופ"ג', 'ח"ב קעח.', 'א-ב', 'א ב ג', '', '"', "'", 'שבת')
+
+    def test_a_family_reads_after_any_place(self):
+        """"(שם ו ע"ב)" after a whole chapter of the Gemara, which is a place without a page."""
+        for place in self.PLACES:
+            for address in self.ADDRESSES:
+                text = f'דבר ({address}) דבר'
+                bracket = lb._PrintedBracket(text, 4, 5 + len(address), text, 4, 5 + len(address), PageRef, None, '', None)
+                for family in lb._PA_FAMILIES:
+                    with self.subTest(place=place, address=address, family=family.__name__):
+                        for end, key, _ in family(bracket, 5, place):
+                            self.assertTrue(5 < end <= bracket.close and key[0])
+
+
 class OlderCitationTest(Fixture):
     """The resolver's own "שם" after an address it never saw."""
     NAMED = (0, 'שבת לא ע"א', [('NAMED', 'שבת'), ('NUMBERED', 'לא'), ('NUMBERED', 'ע"א')], ['Shabbat 31a'])
