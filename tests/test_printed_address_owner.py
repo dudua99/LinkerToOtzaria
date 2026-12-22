@@ -107,6 +107,10 @@ class OwnerTest(OwnerCase):
             with self.subTest(text=text):
                 self.assertEqual(self.owner(text).names, ('ריטב"א',))
 
+    def test_a_note_that_ends_with_a_name_is_no_name(self):
+        self.assertEqual(self.owner('[ע"ע בסמוך בשם השנות אליהו]. ותוס\' (|שבת ז.)')[4], True)
+        self.assertIsNone(self.owner('ודינו [עיין בקרן אורה] דמותר (|שבת ז.)'))
+
     def test_a_footnote_starts_its_own_lead(self):
         text = 'כתב הריטב"א<sup class="footnote-marker">3</sup><i class="footnote">כדאמרינן (|ברכות דף נד.)</i> דמותר'
         self.assertIsNone(self.owner(text))
@@ -176,6 +180,54 @@ class OwnerTest(OwnerCase):
             for tail in ('', '<', '"', 'ד"ה', '(' * 300, '\U0001F600'):
                 bracket = self.bracket(f'{lead}(|שבת ז.){tail}')
                 lb._pa_owned_ref(bracket, lb._pa_owner(bracket), Ref('Shabbat 7a'))
+
+
+class SharedNamesTest(OwnerCase):
+    """One table of works' names, for the families and for the passes that read the tractate before the bracket."""
+
+    def test_a_work_of_the_table_owns_the_address(self):
+        for lead in ('ועיין בקהילות יעקב', 'כתב הקה"י', 'וכ"כ הכפו"ת', 'ובמל"מ', 'וכתב הכ"מ', 'של"ה', 'ילקוט יוסף', 'וע"ע חזון עובדיה',
+                     'וה<b>מקנה</b>', 'ועיין צאן קדשים', 'והקשה הבית יעקב', '6. שמחת יו"ט', 'וההפלאה', 'כתב רב האי', 'וכן בהלכותיו', 'ובמאירי', 'כתבו עתוס\''):
+            with self.subTest(lead=lead):
+                self.assertEqual(self.owner(f'{lead} (|שבת ז.)')[0], 0)
+
+    def test_the_sources_words_are_no_work(self):
+        for lead in ('הזכירה בברכת המזון', 'משום מראית העין', 'מדברי סופרים', 'תנא דבי אליהו', 'משנה היא בסדר טהרות', 'כדאי\' בכ"מ',
+                     'אמרו ז"ל', 'אמרו חכמינו ז"ל', 'ואמרו רז"ל', 'כדתנן', 'וכן במשנה', 'כדאיתא בס"פ המצניע',
+                     # A name that is also a phrase owns only the address right after it.
+                     'כפות תמרים כפת כתיב', 'פני משה כפני חמה', 'מוכרין צאן קדשים שנפל בה מום', 'הפלאה זו איני יודע מה היא', 'מדרבנן התירו משום שמחת יו"ט',
+                     'ועוד דן החזו"א בגמ\'', 'הנקרא עץ חיים על שם'):
+            with self.subTest(lead=lead):
+                self.assertIsNone(self.owner(f'{lead} (|שבת ז.)'))
+        self.assertIsNotNone(self.owner('וכתב הקרן אורה דמותר (|שבת ז.)'))  # no phrase: the clause is his
+        self.assertIsNotNone(self.owner('דהנה ההפלאה על (|שבת ז.)'))
+        self.assertIsNotNone(self.owner('ועי\' אור גדול במשניות (|שבת ז.)'))
+        # A heading longer than the clause is still its writer's.
+        self.assertIsNotNone(self.owner('תוס\' ד"ה וכי תימא בציר הוא כו\' והא בלבד קאמר בקונ\' (|שבת ז.)'))
+
+    def test_the_names_are_spelled_as_they_are_looked_up(self):
+        names, phrases = lb._pa_books()
+        self.assertLessEqual(phrases, names)
+        self.assertFalse(names & lb._PA_NOT_WORKS)
+        for name in names:
+            self.assertEqual(lb._pa_name(name.split()), name)
+        self.assertFalse(names & set(lb._PA_MISHNAH_LOOKUP) | names & set(lb._PA_TANAKH_TITLES))
+
+    def test_a_work_before_a_tractate(self):
+        for clause, address, owned in (
+            ('וכתב הקוב"ש', 'בשבת (דף ז.)', True), ('ועיין בצאן קדשים', 'במנחות (דף ז.)', True),
+            ('ראיתי בחזון נחום בפ"א', 'דטבול יום (מ"א)', True), ('ובסדרי טהרות על', 'מסכת כלים (דף ז.)', True),
+            ('תיבת גמא', '', False), ('', '', False),
+            ('לפי שאינו בתורת גיטין', 'וקדושין (כג:)', False), ('כדאמרינן בסדר עולם', 'ובשבת (דף פ"ז)', False),
+            ('מובא בחשוקי חמד פרק ב\' ומקורו בש"ס', 'נדרים (ט:)', False), ('לר\' יוסי ב"י', 'קידושין (דף י"ט)', False),
+            ('הרי"ף דפ\' ר"א דמילה דאיתא שם', 'בשבת (דף ז.)', False), ('כמשנה אחרונה דסוף', 'נדרים (דף צ:)', False),
+            ('ראיתי בשלמי', 'נדרים (יח.)', True), ('וע\' ראשית', 'ביכורים (לז:)', True), ('וכ"מ', 'שבת (דף ז.)', False),
+            ('להך דרמי ב"ח', 'בכתובות (דף ז.)', False), ('ומשום ראב"ע', 'יבמות (ד.)', False), ('דמפרשי פ"ק', 'דכריתות (ד:)', False),
+            ('ועתוס\'', 'בקדושין (דף ז.)', True), ('עי\' רע"ב', 'אבות (פ"א מט"ו)', True), ('מקשה על', 'שבת (דף ז.)', False),
+            ('וה"ה', 'בכתובות (דף ז.)', False), ('גבי ברכת המזון', 'בברכות (דף ז.)', False),
+        ):
+            with self.subTest(clause=clause):
+                self.assertEqual(lb._paren_daf_work_named(clause.split(), address), owned)
 
 
 class OwnedRefTest(OwnerCase):
@@ -253,6 +305,8 @@ class OwnerInTheEngineTest(OwnerCase):
         self.assertEqual(self.links('כדאיתא בגמרא (שבת ז.) דמותר'), ['Shabbat 7a'])
         self.assertEqual(self.links('וכתב ה<b>ריטב"א</b> (שבת ז:) דמותר'), ['Ritva on Shabbat 7b'])
         self.assertEqual(self.links('וכתב החשוקי חמד (שבת ז:) דמותר'), [])
+        self.assertEqual(self.links('ועיין צאן קדשים (שבת ז:) דמותר'), [])
+        self.assertEqual(self.links('דהזכירה בברכת המזון (שבת ז:) היא'), ['Shabbat 7b'])
 
 
 if __name__ == '__main__':

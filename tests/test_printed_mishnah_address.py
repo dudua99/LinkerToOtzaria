@@ -92,6 +92,14 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual((cites or self.cites)(text), expected)
 
+    def test_the_first_mishnah_and_a_commentary_that_quotes(self):
+        self.check((
+            ('ובזה נבא לביאור משנה ראשונה (משנה, ערלה ב, יא)', [('משנה, ערלה ב, יא', 'Mishnah Orlah 2:11')]),
+            ('וכתב המשנה ראשונה (ערלה פ"ב מי"א)', []),
+            ('חסדי דוד (משנה, ערלה ב, יא)', []),
+            ('פירש המשנה ראשונה דהא תנן (ערלה פ"ב מי"א)', [('ערלה פ"ב מי"א', 'Mishnah Orlah 2:11')]),
+        ))
+
     def test_chapter_and_mishnah(self):
         self.check((
             ('שעורים (ערלה פ"ב מי"א)', [('ערלה פ"ב מי"א', "Mishnah Orlah 2:11")]),
