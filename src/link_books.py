@@ -2757,12 +2757,15 @@ def process_batch(
                 relative = has_raw_part_type(rr, "RELATIVE") and not avodah_zarah_misread_relative(
                     rr, content, heading_labels.get(line_index) if heading_labels else None)
                 if (history_restored is not False and dh_retry is None and has_raw_part_type(rr, "IBID")
-                        and (history_stopped or _BP_UNPLACED_DAF_RE.search(_fp_plain(
-                            content[history_restored[1]:rr.raw_entity.span.range[0]]
-                            if history_restored[0] == line_index else content[:rr.raw_entity.span.range[0]])))):
+                        and (history_stopped or _history_crosses_heading(previous, heading_line)
+                             or _BP_UNPLACED_DAF_RE.search(_fp_plain(
+                                 content[history_restored[1]:rr.raw_entity.span.range[0]]
+                                 if history_restored[0] == line_index else content[:rr.raw_entity.span.range[0]])))):
                     # ספר התשב"ץ 972: "(כ"ב ע"ב) ... (תניא) [תנן] התם (ק"ד ע"ב) ... (שם ק"ה ע"ב)":
                     # the restored history reaches no further than a printed address no
                     # citation placed; this "שם" is that unknown tractate, not Ketubot.
+                    # Nor past a heading: "(בראשית מח ח) / ויחי - ... / <h4>מחבר אחר</h4> /
+                    # (שם שם יג)" is the other author's, whatever was dropped before it.
                     last_ref, previous, recovered_citation, history_restored = None, None, None, False
                     history_stopped = False
                 ref = None if failed else _pick_ref(rr, last_ref)
@@ -2856,8 +2859,6 @@ def process_batch(
                     # a "שם" in it is not Sefaria's history, which the ibid guards below check.
                     named_work = sa_commentator_note_ref(
                         content, start, end, relative_source, context_ref_factory, citation_starts)
-                    if named_work is False:
-                        continue  # "סקי"ג": note 13 or 113, and nothing chooses
                     sa_note = named_work is not None
                 if misread_dropped and named_work is None:
                     continue
@@ -3144,14 +3145,14 @@ def process_batch(
                             # citation placed already ended the restored history; a second
                             # non-citation must not bring it back.
                             last_ref, previous, recovered_citation = None, None, None
+                        if _history_crosses_heading(previous, heading_line):
+                            # "<h4>מחבר אחר</h4> / ואמר (לך) [לי] / (שם שם יג)": the older history
+                            # belongs to another source; neither a dropped portion word nor an
+                            # emendation after the heading may bring it back.
+                            last_ref, previous, recovered_citation = None, None, None
                         history_restored = (line_index, end) if last_ref is not None or previous is not None else False
                         history_stopped = False
                         if bare_word:
-                            if (previous is not None and heading_line is not None
-                                    and previous[0] < heading_line):
-                                # The older history belongs to another source: no
-                                # "שם" after this word may reach back to it.
-                                last_ref, previous, recovered_citation = None, None, None
                             lemma_at_start = not _fp_plain(content[:start]).strip()
                             bare = _fp_plain(content[start:end]).strip(" ,.:;")
                             # "נח) (שם)": a numbered paragraph names no portion to continue.
@@ -13092,10 +13093,12 @@ def _sa_unnamed_heading_note(content, start, end, source_ref, ref_factory, start
 def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_factory, stop=None):
     """``candidate`` (note X) unless the siman also has note 100 + X; then the one the
     adjoining words (after the citation, or before it) prove while the other holds no
-    run of them. Undecided, the printed X stands ("עש"ך סקי"ב" in Netivot on 46 is
-    46:12, the Shakh's quoted words abbreviated past matching; four of five such
-    notes in a whole-library sample were X): None only when the words hold a run
-    of 100 + X and none of X."""
+    run of them, or the one whose authorities the writer says the note brings.
+    Undecided, the printed X stands ("עש"ך סקי"ב" in Netivot on 46 is 46:12, the
+    Shakh's quoted words abbreviated past matching; four of five such notes in a
+    whole-library sample were X), unless the words hold a run of 100 + X and none
+    of X: then 100 + X, the resolver's own reading of the letters ("הש"ך בח"מ סי'
+    ס"ו סקל"ד" in Avnei HaEfod is 66:134, "בשעת חופה")."""
     try:
         other = ref_factory(f"{title} {siman}:{100 + note}")
     except Exception as error:
@@ -13104,6 +13107,14 @@ def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_
         return candidate
     if list(getattr(other, "sections", ())) != [siman, 100 + note] or not target_has_text(other):
         return candidate
+    brought = _sa_brought_authorities(content, start)
+    if brought:
+        # "מדברי בעה"ת והרמב"ן שהובאו בש"ך חו"מ סי' ס"ו סקי"ג" (שו"ת מהרש"ם ב, 186): the
+        # writer says the note brings these authorities; 66:113 cites both, 66:13 neither.
+        found = {id(ref): _sa_note_names(ref, brought) for ref in (candidate, other)}
+        for chosen, rejected in ((candidate, other), (other, candidate)):
+            if found[id(chosen)] == len(brought) and found[id(rejected)] == 0:
+                return chosen
     after = quote_after_citation(content, end, stop)
     before = quote_before_citation(content, start)
     def proves(ref):
@@ -13114,8 +13125,49 @@ def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_
         if proves(chosen) and not holds(rejected):
             return chosen
     if holds(other) and not holds(candidate):
-        return None  # the words are note 100 + X's, short of proving it: nothing is linked
+        return other  # the words are note 100 + X's, short of proving it, as the resolver read it
     return candidate
+
+
+# "מדברי בעה"ת והרמב"ן שהובאו ב...": the authorities a writer says the cited note brings.
+_SA_BROUGHT_RE = re.compile(
+    r'(?<![א-ת])[מבו]{0,2}דברי\s+(?P<names>(?:[א-ת]+"[א-ת]+\s+){0,3}[א-ת]+"[א-ת]+)'
+    r'\s+(?:שהובאו|שהובא|שהובאה|הובאו|הובא|המובאים|המובא|המובאת|שהביא|שהביאו|שהביאם)\s*$')
+_SA_HONORIFICS = frozenset({'ז"ל', 'זצ"ל', 'נ"ע', 'זלה"ה'})
+
+
+def _sa_brought_authorities(content, start) -> tuple:
+    """The acronyms in "(מ)דברי X (ו)Y שהובאו" right before a cited note, else ()."""
+    before = _plain_quotes(_QUOTE_HTML_TAG_RE.sub(" ", content[max(0, start - 120):start]))
+    found = _SA_BROUGHT_RE.search(before)
+    if found is None:
+        return ()
+    names = []
+    for word in found["names"].split():
+        if word in _SA_HONORIFICS:
+            continue
+        word = word[1:] if word.startswith("ו") and len(word) > 3 else word
+        word = word[1:] if word.startswith("ה") and len(word) > 3 else word
+        names.append(word)
+    return tuple(names)
+
+
+def _sa_note_names(ref, names) -> int:
+    """How many of ``names`` (acronyms, without the article) the note's text holds."""
+    read = getattr(ref, "text", None)
+    if not callable(read):
+        return 0
+    try:
+        text = read("he").text
+    except Exception as error:
+        if not (_is_input_error(error) or isinstance(error, (ValueError, IndexError, AttributeError))):
+            raise
+        return 0
+    def flat(item):
+        return " ".join(flat(x) for x in item) if isinstance(item, list) else (item or "")
+    plain = _plain_quotes(_NIQQUD_RE.sub("", _QUOTE_HTML_TAG_RE.sub(" ", flat(text))))
+    return sum(1 for name in names
+               if re.search(r'(?<![א-ת"])[ובדהלמש]{0,3}' + re.escape(name) + r'(?![א-ת])', plain))
 
 
 def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts=()):
@@ -13127,8 +13179,7 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     printed (יו"ד / או"ח ...) or is the source commentary's single Shulchan Arukh
     section. A printed number's label ("סימן ט"ז ס"ק ג'") means ט"ז / ש"ך is a
     numeral. The se'if katan must exist with text. Otherwise None: the ordinary
-    paths decide. False: "סקי"ג" in a siman with both 13 and 113 whose
-    adjoining words hold a run of 113 and none of 13; nothing is linked.
+    paths decide.
     """
     if ref_factory is None:
         return None
@@ -13222,10 +13273,8 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     stop = next((at for at in starts if at >= new_end), None)
     if after["n3"] and len(note_letters) >= 2:
         # "סקי"ג" is note 13, or 113 written without its ק: when the siman has both,
-        # the quoted words may choose 113; words of 113 alone link nothing (False).
+        # the quoted words, or the authorities the note is said to bring, may choose 113.
         chosen = _sa_hundred_or_note(content, start, new_end, candidate, title, siman, note, ref_factory, stop)
-        if chosen is None:
-            return False
         if chosen is not candidate:
             return chosen, start, new_end  # the quotation chose note 100 + X
     neighbour = _sa_note_quoted_neighbour(content, new_end, candidate, title, siman, note, ref_factory,
@@ -14287,6 +14336,16 @@ _BP_HEADING_LINE_RE = re.compile(r"\s*<h[1-6][\s>]", re.I)
 # A bare daf address in parentheses: "(ק"ד ע"ב)", "התם (קט"ו:)", "(דף י ע"א)".
 _BP_UNPLACED_DAF_RE = re.compile(
     r"\(\s*(?:דף\s+|ד'\s+)?[א-ת]{1,3}[\"']?[א-ת]?\s*(?:ע\"[אב]|ע'\s*[אב]|עמוד\s+[אב]|[.:])\s*\)")
+
+
+def _history_crosses_heading(previous, heading_line) -> bool:
+    """Whether a restored "שם" history began before the last heading at or before this line.
+
+    ``previous`` is the restored history's citation, (line, end, ...). A heading
+    starts another source: the history a dropped portion word or emendation restores
+    never reaches back across it (nor does a history with no known line).
+    """
+    return heading_line is not None and (previous is None or previous[0] < heading_line)
 
 
 def bare_lemma_words(content: str, end: int) -> tuple:

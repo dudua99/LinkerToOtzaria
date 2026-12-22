@@ -76,6 +76,47 @@ def unplaced_book(same_line):
     return lines, docs
 
 
+def numbered_ibid(text):
+    return citation(text, "שם שם יג", [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יג")],
+                    [Verse("Genesis 48:13")])
+
+
+def portion_then_heading_book():
+    """A portion word dropped BEFORE a heading, then "(שם שם יג)" under the heading (PR #31 review 2)."""
+    lines, docs = portion_book()
+    lines[2:] = ["<h4>מחבר אחר</h4>", "ועוד בזה (שם שם יג)"]
+    docs[2:] = [[], [numbered_ibid(lines[3])]]
+    return lines, docs
+
+
+def emendation_after_heading_book(heading=True):
+    """An emendation "(לך) [לי]" AFTER a heading restores the history from before it."""
+    lines = ["וירא ישראל את בני יוסף (בראשית מח ח)",
+             "<h4>מחבר אחר</h4>" if heading else "ועוד דברים", "ואמר (לך) [לי]", "ועוד בזה (שם שם יג)"]
+    docs = [
+        [citation(lines[0], "בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")],
+                  [Verse("Genesis 48:8")])],
+        [],
+        [citation(lines[2], "לך", [("NAMED", "לך")], [Verse("Genesis 48:12")])],
+        [numbered_ibid(lines[3])],
+    ]
+    return lines, docs
+
+
+def history_after_heading_book():
+    """The heading comes first: the verse, the emendation and the "שם" are one author's."""
+    lines = ["<h4>מחבר אחר</h4>", "וירא ישראל את בני יוסף (בראשית מח ח)", "ואמר (לך) [לי]",
+             "ועוד בזה (שם שם יג)"]
+    docs = [
+        [],
+        [citation(lines[1], "בראשית מח ח", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")],
+                  [Verse("Genesis 48:8")])],
+        [citation(lines[2], "לך", [("NAMED", "לך")], [Verse("Genesis 48:12")])],
+        [numbered_ibid(lines[3])],
+    ]
+    return lines, docs
+
+
 class BatchBoundaryStateTest(QuoteFixtures, unittest.TestCase):
     def setUp(self):
         super().setUp()
@@ -97,7 +138,8 @@ class BatchBoundaryStateTest(QuoteFixtures, unittest.TestCase):
         return [(r.line_index, r.target_ref) for r in records]
 
     def test_every_batch_cut_links_a_book_like_one_batch(self):
-        for make in (portion_book, heading_book, lambda: unplaced_book(False)):
+        for make in (portion_book, heading_book, lambda: unplaced_book(False), portion_then_heading_book,
+                     emendation_after_heading_book):
             lines, docs = make()
             whole = self.book(lines, docs, 100)
             self.assertEqual(whole, [(0, "Genesis 48:8")], lines)
@@ -112,30 +154,45 @@ class BatchBoundaryStateTest(QuoteFixtures, unittest.TestCase):
         self.assertEqual(lb.heading_line_indices(rows), [1])
         self.assertEqual(self.book(lines, docs, 100), [(0, "Genesis 48:8")])
 
+    def test_no_restored_history_reaches_back_across_a_heading(self):
+        # Whatever restores it (a portion word dropped before the heading, an emendation
+        # after it), the history from before an author heading ends there.
+        self.assertEqual(self.book(*portion_then_heading_book(), 100), [(0, "Genesis 48:8")])
+        self.assertEqual(self.book(*emendation_after_heading_book(), 100), [(0, "Genesis 48:8")])
+        # Controls: without the heading, and with the heading before the whole run,
+        # the emendation stays transparent and the "שם" continues the verse.
+        self.assertEqual(self.book(*emendation_after_heading_book(heading=False), 100),
+                         [(0, "Genesis 48:8"), (3, "Genesis 48:13")])
+        lines, docs = history_after_heading_book()
+        for size in (100, 1, 2, 3):
+            self.assertEqual(self.book(lines, docs, size), [(1, "Genesis 48:8"), (3, "Genesis 48:13")], size)
+
     def test_an_address_on_a_line_between_stops_the_history_as_on_the_same_line(self):
         self.assertEqual(self.book(*unplaced_book(True), 100), [(0, "Genesis 48:8")])
         self.assertEqual(self.book(*unplaced_book(False), 100), [(0, "Genesis 48:8")])
 
     def test_the_state_survives_a_recycle_through_its_checkpoint(self):
         """Batch 1 resumed from batch 0's serialized state links as an unbroken run."""
-        for make in (portion_book, lambda: unplaced_book(False)):
+        for make in (portion_book, lambda: unplaced_book(False), portion_then_heading_book,
+                     emendation_after_heading_book, history_after_heading_book):
             lines, docs = make()
             rows = [(i, text, None) for i, text in enumerate(lines)]
             linker = self.linker(lines, docs)
             headings = lb.heading_line_indices(rows)
-            first = lb.IbidContext()
-            head = lb.process_batch(linker, BOOK, rows[:2], print, context_ref_factory=ref_factory,
-                                    ibid_context=first, heading_lines=headings)[0]
-            state = first.state(BOOK, 0, rows[:2], "d" * 64)
-            resumed = lb.IbidContext()
-            resumed.restore_state(state, ref_factory, BOOK, 0, rows[:2], "d" * 64)
-            for field in ("lemma_dropped", "history_restored", "history_stopped"):
-                self.assertEqual(getattr(resumed, field), getattr(first, field), field)
-            self.assertEqual(resumed.portion_context is None, first.portion_context is None)
-            tail = lb.process_batch(linker, BOOK, rows[2:], print, context_ref_factory=ref_factory,
-                                    ibid_context=resumed, heading_lines=headings)[0]
-            self.assertEqual([(r.line_index, r.target_ref) for r in head + tail],
-                             self.book(lines, docs, 100), lines)
+            for cut in range(1, len(rows)):
+                first = lb.IbidContext()
+                head = lb.process_batch(linker, BOOK, rows[:cut], print, context_ref_factory=ref_factory,
+                                        ibid_context=first, heading_lines=headings)[0]
+                state = first.state(BOOK, 0, rows[:cut], "d" * 64)
+                resumed = lb.IbidContext()
+                resumed.restore_state(state, ref_factory, BOOK, 0, rows[:cut], "d" * 64)
+                for field in ("lemma_dropped", "history_restored", "history_stopped"):
+                    self.assertEqual(getattr(resumed, field), getattr(first, field), field)
+                self.assertEqual(resumed.portion_context is None, first.portion_context is None)
+                tail = lb.process_batch(linker, BOOK, rows[cut:], print, context_ref_factory=ref_factory,
+                                        ibid_context=resumed, heading_lines=headings)[0]
+                self.assertEqual([(r.line_index, r.target_ref) for r in head + tail],
+                                 self.book(lines, docs, 100), (lines, cut))
 
     def test_a_malformed_portion_state_is_refused(self):
         rows = [(0, "שורה", None)]

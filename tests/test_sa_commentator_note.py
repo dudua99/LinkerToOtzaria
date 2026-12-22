@@ -221,9 +221,10 @@ class QaFollowUpTest(unittest.TestCase):
             proving.add(f'{SK_YD} 371:113')
             self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:113')
             proving.clear()
-            # The words hold a run of 113 and none of 13, short of proving it: nothing is linked.
+            # The words hold a run of 113 and none of 13, short of proving it: 113, as the
+            # resolver reads the letters (Avnei HaEfod, "סקל"ד" = Shakh CM 66:134).
             holding.add(f'{SK_YD} 371:113')
-            self.assertIs(find(text, anchor), False)
+            self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:113')
             holding.add(f'{SK_YD} 371:13')
             self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:13')
             holding.clear()
@@ -231,6 +232,37 @@ class QaFollowUpTest(unittest.TestCase):
             self.assertEqual(find("וכמ\"ש בש\"ך סקי\"ד דלוה", "בש\"ך סקי\"ד")[0].normal(), f'{SK_YD} 371:14')
             # A single letter stays as printed: "סק"ג" is 3.
         self.assertIsNotNone(find("וכמ\"ש בש\"ך ס\"ק ה' דלוה", "בש\"ך ס\"ק ה'"))
+
+    def test_the_authorities_the_writer_says_the_note_brings_choose_it(self):
+        # שו"ת מהרש"ם ב, 186: "מדברי בעה"ת והרמב"ן שהובאו בש"ך חו"מ סי' ס"ו סקי"ג": 66:113
+        # brings both (Sefaria's text, abridged), 66:13 neither; no quotation decides it.
+        sk_cm = 'Siftei Kohen on Shulchan Arukh, Choshen Mishpat'
+        notes = {f'{sk_cm} 66:13': "כיון שלא כתב כו'. כלומר שלא כתב לו וגם לא אמר לו כן בע\"פ וכן מוכרח לפרש "
+                                   "ל' תשוב' הרא\"ש בטור לקמן ס\"ס רמ\"ח ע\"ש וכ\"כ בסמ\"ע ס\"ק י\"ד",
+                 f'{sk_cm} 66:113': "ואם היה הלוה עני בשעת מכירה כו' בתשובת מבי\"ט ... וכן משמע להדיא בבעה\"ת "
+                                    "שער נ\"א חלק ו' ... שאלתי את פי הרמב\"ן ז\"ל וזה אשר השיב לי כו'"}
+        EXISTING.update(notes)
+        self.addCleanup(EXISTING.difference_update, notes)
+        texts = dict(notes)
+        mock.patch.object(NoteRef, 'text', lambda self, lang: NS(text=texts.get(self.value, "")),
+                          create=True).start()
+        self.addCleanup(mock.patch.stopall)
+        mock.patch.object(lb, 'quote_evidence', lambda tokens, ref, **_: NS(proves=False, score=0)).start()
+        mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: False).start()
+        anchor = "בש\"ך חו\"מ סי' ס\"ו סקי\"ג"
+        tail = " שדעת הרמב\"ן דכיון שהי' בידו לחקור על הדבר אינו בכלל מקח טעות"
+        text = "וגם יש לדין מדברי בעה\"ת והרמב\"ן שהובאו " + anchor + tail
+        self.assertEqual(find(text, anchor)[0].normal(), f'{sk_cm} 66:113')
+        # Without the writer's "שהובאו" nothing chooses: the printed 13 stands.
+        plain = "וגם יש לדין מדברי בעה\"ת והרמב\"ן ועיין " + anchor + tail
+        self.assertEqual(find(plain, anchor)[0].normal(), f'{sk_cm} 66:13')
+        # One of the named authorities is in neither note, or both notes bring them: no choice.
+        self.assertEqual(find(text.replace('בעה\"ת', 'הרשב\"א'), anchor)[0].normal(), f'{sk_cm} 66:13')
+        texts[f'{sk_cm} 66:13'] += " ובבעה\"ת והרמב\"ן"
+        self.assertEqual(find(text, anchor)[0].normal(), f'{sk_cm} 66:13')
+        # The names in the printed note alone keep it.
+        texts[f'{sk_cm} 66:113'] = "ואם היה הלוה עני בשעת מכירה כו'"
+        self.assertEqual(find(text, anchor)[0].normal(), f'{sk_cm} 66:13')
 
     def test_the_code_itself_is_left_to_its_commentator_path(self):
         code = NoteRef(f'{SK_YD} 66:6')
