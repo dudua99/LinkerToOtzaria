@@ -182,6 +182,17 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('במשובב נתיבות (סי\' ל"ח ס"ק ב) כתב',),
             ('הדב"ח (יו"ד סי\' ל\') כתב',),  # Divrei Chaim
             ('שו"ת הב"ח (יו"ד סי\' ל\') כתב',),
+            ('שהביא הש"ך ח"מ (סי\' ל\' ס"ק ב) דעד', "Siftei Kohen on Shulchan Arukh, Choshen Mishpat 30:2"),
+            ('כתב השערי משפט בח"מ (סי\' ל"ה) דעד',),
+            ('כדאיתא בש"ע (ח"מ סי\' ס"ו ס"ב) דעד', "Shulchan Arukh, Choshen Mishpat 66:2"),
+            ('כמבואר (ח"מ סי\' ס"ו) דעד',),
+            ('ובח"מ (סי\' ס"ו סעיף י"ז) דאם',),
+            ('וכתב הלח"מ (פ"ד מה\' אישות) דאשה', "Lechem Mishneh on Mishneh Torah, Marriage 4"),
+            ('כתב בשערי תשובה (רנ, ב) דהזיעה', "Sha'arei Teshuvah on Shulchan Arukh, Orach Chayim 250"),
+            ('וכתב הח"מ (סי\' ל"ה ס"ק ב) דאשה', "Chelkat Mechokek 35:2"),
+            ('כתב רבינו יונה בשערי תשובה (א\' ט\') לכל',),
+            ('ובתשובות הגאונים [שערי תשובה סימן רל"ט] כתבו',),
+            ('כתב השע"ת (סי\' ר"ה ס"ק ז\') דשומשמין', "Sha'arei Teshuvah on Shulchan Arukh, Orach Chayim 205"),
             ('כדאיתא סימן ט"ז (או"ח סי\' ל\') דכתב',),
         ])
 
