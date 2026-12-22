@@ -70,17 +70,41 @@ class PlaceTest(Case):
         ))
 
     def test_a_dalet_is_the_word_daf_or_the_number_four(self):
-        """"(ד' ב')" is daf 2 or daf 4b: the quotation decides, or "ריש"."""
+        """"(ד' ב')" is daf 4b, unless the quotation or "ריש" says daf 2."""
         text = "וכן הוא בשבת (ד' ב') כיצד הרגל"
         on = lambda *pages: mock.patch.object(
             lb, '_paren_daf_quoted', side_effect=lambda content, start, end, ref, stop: ref.normal() in pages)
-        for pages, expected in (((), []), (('Shabbat 2',), ['Shabbat 2']), (('Shabbat 4b',), ['Shabbat 4b']),
-                                (('Shabbat 2', 'Shabbat 4b'), [])):
+        for pages, expected in (((), 'Shabbat 4b'), (('Shabbat 2',), 'Shabbat 2'), (('Shabbat 4b',), 'Shabbat 4b')):
             with self.subTest(pages=pages), on(*pages):
-                self.assertEqual([target for _, target in self.cites(text)], expected)
+                self.assertEqual([target for _, target in self.cites(text)], [expected])
         with on():
             self.assertEqual([target for _, target in self.cites("כדאמרינן בריש שבת (ד' ב') הכי")], ['Shabbat 2'])
             self.assertEqual([target for _, target in self.cites("כדאמרינן בשבת (ד' ג') הכי")], ['Shabbat 3'])
+
+    def test_the_resolvers_whole_daf_two(self):
+        """Sefaria reads "ביצה ד' ב'" as the whole daf 2."""
+        mock.patch.object(lb, '_paren_daf_quoted', return_value=False).start()
+        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+
+        def read(text, anchor, ref='Shabbat 2'):
+            start = text.index(anchor)
+            found = lb.daf_four_b_ref(DafRef(ref), text, start, start + len(anchor), None, DafRef)
+            return found and found.normal()
+        for text, anchor, expected in (
+                ("כדאיתא שבת ד' ב' ועוד", "שבת ד' ב'", 'Shabbat 4b'),
+                ("כדאיתא (שבת ד׳ ב׳) ועוד", "שבת ד׳ ב׳", 'Shabbat 4b'),
+                ("כדאיתא בריש שבת (ד' ב') ועוד", "שבת (ד' ב'", 'Shabbat 2'),
+                ("כדאיתא שבת ד' ב' ע\"א ועוד", "שבת ד' ב'", None),  # daf 2, side 1
+                ("כדאיתא שבת ד' ב' וג' ועוד", "שבת ד' ב'", None),  # pages 2 and 3
+                ("כדאיתא שבת דף ב' ועוד", "שבת דף ב'", None)):
+            with self.subTest(text=text):
+                self.assertEqual(read(text, anchor), expected)
+        self.assertIsNone(read("כדאיתא שבת ד' ג' ועוד", "שבת ד' ג'", 'Shabbat 3'))
+        # A line whose other pages print "ד'" for "דף".
+        for other, expected in (('ד\' כ"ב ע"ב', 2), ("(ד' כז)", 2), ("(ד' ל')", 2),
+                                ("ד' על ד' אמות", '4b'), ("ד' אבות", '4b'), ('כ"ד ב\'', '4b')):
+            with self.subTest(other=other):
+                self.assertEqual(read(f"כדאיתא שבת ד' ב' ועיין {other} ועוד", "שבת ד' ב'"), f'Shabbat {expected}')
 
     def test_an_editors_corrections(self):
         self.each((
@@ -129,7 +153,7 @@ class PlaceTest(Case):
                 ('כדאמרינן בריש פירקין (דף ט"ז:) הכי', ['Ketubot 16b']),
                 ('כדאמר בהאי פירקין [דף ט"ז ע"א] הכי', ['Ketubot 16a']),
                 ('כדאמרינן בפרק קמא דמכילתין (ד\' ג\') הכי', ['Ketubot 3']),
-                ('כדאמרינן בפרק קמא דמכילתין (ד\' ב\') הכי', []),  # daf 2 or 4b
+                ('כדאמרינן בפרק קמא דמכילתין (ד\' ב\') הכי', ['Ketubot 4b']),
                 ('כדאמרינן בריש מכילתין (ד\' ב\') הכי', ['Ketubot 2']),
                 ('כדאמרינן בפ"ק (ד\' ג ע"ב) הכי', ['Ketubot 3b']),
                 ('כדאמרינן בפ"ק (דף ט"ז:) הכי', []),

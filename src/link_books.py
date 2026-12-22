@@ -3250,6 +3250,9 @@ def process_batch(
                 if ref is None and not relative:
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
+                four_b = daf_four_b_ref(ref, content, start, end, quote_stop, context_ref_factory)
+                if four_b is not None and four_b is not ref:
+                    ref, original_ref = four_b, four_b if ref is original_ref else original_ref
                 bavli_display = edition = None  # the Bavli chapter a Mishnah chapter reading is shown as
                 # The quoted words (or a printed commentator's note), not ibid history, proved this work.
                 quote_proven = sa_note
@@ -14176,8 +14179,43 @@ def _paren_daf_quoted(content, start, end, ref, stop) -> bool:
             or quote_evidence(quote_before_citation(content, start), ref, anchored="free").proves)
 
 
-# "(ד' ב')" is daf 2 ("דף ב'") or daf 4b, in Shabbat and in Beitzah alike.
-_PAREN_DAF_TWO_READINGS_RE = re.compile(r"[(\[][ \t]*ד['׳][ \t]*ב['׳]?[ \t]*[)\]]$")
+# "(ד' ב')": daf 4, side 2, and not "דף ב'", though Sefaria reads it so.
+_DAF_FOUR_B_RE = re.compile(r"(?<![א-ת\"'])ד'[ ,]*ב'?[ ]*[)\]]?$")
+_DAF_FOUR_B_GOES_ON_RE = re.compile(r"[ ,]*(?:-|ו?(?:ע\"|ע'|עמוד)|ו?[א-ת]'(?![א-ת]))")
+_DAF_TWO_EDGE_RE = re.compile(r"(?<![א-ת])ו?[שדכ]?ד?[בדמל]?(?:ריש|תחלת|תחילת)(?![א-ת])(?:[ ]+[א-ת\"']+){0,3}[ (\[]*$")
+
+# "ד' כ"ב ע"ב", "(ד' כז)", "(ד' ל')": this writer's "ד'" is the word "דף".
+_DAF_WORD_DALET_RE = re.compile(r"(?<![א-ת\"'])ד' ?(?P<daf>[א-ת]{1,2}\"[א-ת]|[ה-ת]'|[א-ת]{2}(?=[ ]*(?:[)\].:,]|ע\")))(?![א-ת\"'])")
+
+
+def daf_four_b_ref(ref, content, start, end, stop, ref_factory, *, first=False):
+    """The reading of a printed "ד' ב'" that was read as the whole daf 2, or None when it is no such place.
+
+    "ביצה (ד' ב')" is daf 4b. The words quoted beside it may prove daf 2; "בריש פסחים (ד' ב')" is the first
+    page unless they prove 4b, and so is "ד' ב'" on a line whose other pages print "ד'" for "דף" ("ד' כ"ב ע"ב").
+    ``ref``: of a tractate or of a commentary on its pages. ``first``: the lead names the beginning.
+    """
+    match = re.fullmatch(r"(.+) 2", ref.normal() if ref is not None else '')
+    index = getattr(ref, 'index', None)
+    if match is None or ref_factory is None or 'Bavli' not in (getattr(index, 'categories', None) or ()):
+        return None
+    text = _plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', content[start:end]))
+    printed = _DAF_FOUR_B_RE.search(text)
+    if printed is None or _DAF_FOUR_B_GOES_ON_RE.match(
+            _plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', content[end:end + 40]))):
+        return None
+    four = _amud_ref(match[1], 4, 'ב', ref_factory)
+    if four is None or getattr(four.index, 'title', None) != getattr(index, 'title', None) or not target_has_text(four):
+        return ref
+    proven = [reading for reading in (ref, four) if _paren_daf_quoted(content, start, end, reading, stop)]
+    if len(proven) == 1:
+        return proven[0]
+    lead = _plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', content[max(0, start - 40):start])) + ' ' + text[:printed.start()]
+    if first or _DAF_TWO_EDGE_RE.search(lead) or any(
+            _is_canonical_numeral(re.sub('[^א-ת]', '', word['daf']))
+            for word in _DAF_WORD_DALET_RE.finditer(_plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', content)))):
+        return ref
+    return four
 
 
 def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None):
@@ -14256,15 +14294,8 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         if ref is None:
             continue
         stop = starts[min(bisect.bisect_left(starts, end), len(starts) - 1)]
-        if side is None and _PAREN_DAF_TWO_READINGS_RE.search(address):
-            quoted = [reading for reading in (ref, _fused_daf_ref(title, 4, 'ב', ref_factory))
-                      if reading is not None and _paren_daf_quoted(content, start, end, reading, stop)]
-            if len(quoted) == 1:
-                ref = quoted[0]
-            elif quoted or edge != 'first' and not re.search(
-                    '(?<![א-ת])ו?ד?[בדמ]?ריש(?![א-ת])', ' '.join([*list(clause or ())[-2:], address])):
-                # "בריש פסחים (ד' ב')", "בריש מכילתין (ד' ב)" is its first page
-                continue
+        if side is None:
+            ref = daf_four_b_ref(ref, content, start, end, stop, ref_factory, first=edge == 'first') or ref
         chapters = chapters_of.get(title, ())
         if chapter_index is not None and not (
                 chapter_index < len(chapters) and chapters[chapter_index][0].overlaps(ref)):
