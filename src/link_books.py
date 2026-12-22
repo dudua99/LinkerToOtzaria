@@ -18105,6 +18105,9 @@ def _pa_tanakh_work_word(word):
         regex.fullmatch(word) for genre, regex in _PA_GENRE_RES if genre in ('midrash', 'zohar'))
 
 
+_PA_TANAKH_ALLUSION_RE = re.compile(r'[ ]*(?:ע"פ|עפ"י|על פי|ע"ד|עפ"ד|לשון|מלשון|כלשון) ')
+
+
 @functools.lru_cache(maxsize=1)
 def _pa_tanakh_phrases():
     """Names Scripture itself may be speaking with: "בניו יקראו על שבט הלוי (דה"א כג יג)"."""
@@ -18114,6 +18117,8 @@ def _pa_tanakh_phrases():
 def _pa_tanakh_owner(bracket):
     """Whoever stands right before the bracket and owns the address, or None."""
     words = bracket.lead_words
+    if _PA_TANAKH_ALLUSION_RE.match(bracket.text, bracket.open + 1, bracket.close):
+        return None  # "וכי אין לנו תורה תמימה (עפ"י תהלים יט, ח)": the words allude to the verse
     for i in range(len(words) - 1, max(-1, len(words) - 6), -1):
         if words[i] in _BP_POSITION_WORDS or _PA_TANAKH_NEUTRAL_RE.fullmatch(words[i]) or _PORTION_MARKER_RE.fullmatch(words[i]) or (
                 i and _PORTION_MARKER_RE.fullmatch(words[i - 1])):
@@ -18556,6 +18561,14 @@ def _pa_mishnah_daf(address, chapter, marked, unit, letter):
     return (chapter, side) if side and not letter else None
 
 
+def _pa_mishnah_commentary(words):
+    """Whether the clause is a commentary's: not "והקרבן עדה הביא עוד ראי' מתוספתא דכלים [...]"."""
+    text = ' '.join(words)
+    names = list(_PA_MISHNAH_COMMENTARY_RE.finditer(text))
+    return bool(names) and not any(_PA_BRINGS_RE.fullmatch(word) or _PA_TALMUD_SPEECH_RE.fullmatch(word)
+                                   for word in text[names[-1].end():].split())
+
+
 def _pa_mishnah_governor(bracket):
     """(work, owner) of the bracket: the nearest of a work named before it and a writer (_pa_owner)."""
     head = re.search(r"(?P<word>[א-ת]+'?)[ .:,\d]*$", bracket.text[max(0, bracket.open - 30):bracket.open])
@@ -18565,7 +18578,7 @@ def _pa_mishnah_governor(bracket):
             or any(_PA_MISHNAH_HILKHOT_RE.fullmatch(word) for word in words[-3:])
             or words and words[-1].endswith("ה'")):  # "במל"מ ה' ביכורים (פ"ב ה"ט)"
         return 'rambam', None
-    if _PA_MISHNAH_COMMENTARY_RE.search(' '.join(words)):
+    if _pa_mishnah_commentary(words):
         return None, owner or (0, words[-1])
     if owner is not None:
         said = words[:len(words) - owner[0]]
@@ -18676,8 +18689,8 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         work, owner = printed, None
         words = bracket.lead_words
         if words and (_PA_MISHNAH_ACRONYM_RE.fullmatch(words[-1])
-                      or _PA_MISHNAH_COMMENTARY_RE.search(' '.join(words[-3:]))):
-            return None  # "חסדי דוד (תוספתא תענית ב, ח)"
+                      or _pa_mishnah_commentary(words[-3:]) and words[-1] not in ('ראשונה', 'אחרונה')):
+            return None  # "חסדי דוד (תוספתא תענית ב, ח)"; "ביאור משנה ראשונה (משנה, יומא א, א)" is the first mishnah
     else:
         work, owner = _pa_mishnah_governor(bracket)
     if work == 'rambam':
