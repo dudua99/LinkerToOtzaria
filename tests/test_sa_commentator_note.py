@@ -52,9 +52,10 @@ def source(title="Nekudot HaKesef on Shulchan Arukh, Yoreh De'ah", base=("Shulch
               is_talmud=lambda: False, is_range=lambda: False, normal=lambda: f'{title} {siman}:1')
 
 
-def find(text, anchor, src=source()):
+def find(text, anchor, src=source(), resolver=None):
     start = text.index(anchor)
-    return lb.sa_commentator_note_ref(text, start, start + len(anchor), src, NoteRef)
+    return lb.sa_commentator_note_ref(text, start, start + len(anchor), src, NoteRef,
+                                      resolver_ref=None if resolver is None else NoteRef(resolver))
 
 
 class SaCommentatorNoteTest(unittest.TestCase):
@@ -221,12 +222,15 @@ class QaFollowUpTest(unittest.TestCase):
             proving.add(f'{SK_YD} 371:113')
             self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:113')
             proving.clear()
-            # The words hold a run of 113 and none of 13, short of proving it: 113, as the
-            # resolver reads the letters (Avnei HaEfod, "סקל"ד" = Shakh CM 66:134).
+            # The words hold a run of 113 and none of 13, short of proving it: 113 only as
+            # the resolver read the letters (Avnei HaEfod, "סקל"ד" = Shakh CM 66:134).
             holding.add(f'{SK_YD} 371:113')
-            self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:113')
-            holding.add(f'{SK_YD} 371:13')
+            self.assertEqual(find(text, anchor, resolver=f'{SK_YD} 371:113')[0].normal(), f'{SK_YD} 371:113')
+            # Such words never overturn the resolver's reading, nor decide without one.
+            self.assertEqual(find(text, anchor, resolver=f'{SK_YD} 371:13')[0].normal(), f'{SK_YD} 371:13')
             self.assertEqual(find(text, anchor)[0].normal(), f'{SK_YD} 371:13')
+            holding.add(f'{SK_YD} 371:13')
+            self.assertEqual(find(text, anchor, resolver=f'{SK_YD} 371:113')[0].normal(), f'{SK_YD} 371:13')
             holding.clear()
             # No note 114 in the siman: "סקי"ד" is 14.
             self.assertEqual(find("וכמ\"ש בש\"ך סקי\"ד דלוה", "בש\"ך סקי\"ד")[0].normal(), f'{SK_YD} 371:14')
@@ -263,6 +267,44 @@ class QaFollowUpTest(unittest.TestCase):
         # The names in the printed note alone keep it.
         texts[f'{sk_cm} 66:113'] = "ואם היה הלוה עני בשעת מכירה כו'"
         self.assertEqual(find(text, anchor)[0].normal(), f'{sk_cm} 66:13')
+
+    def test_short_words_confirm_the_resolvers_hundred_only_inside_the_citation(self):
+        # Shakh CM 66:34 and 66:134, Sefaria's text (abridged); the real quotation matcher.
+        sk_cm = 'Siftei Kohen on Shulchan Arukh, Choshen Mishpat'
+        notes = {f'{sk_cm} 66:34': "אם הודה לוי שפרעו כו'. בבעה\"ת שער נ\"א ח\"א כתב ע\"ז וז\"ל ומסתברא דוקא "
+                                   "דלא כתוב ביה נאמנות אבל אם יש בו נאמנות מוציא ממנו בעל כרחו",
+                 f'{sk_cm} 66:134': "ולכן בעל שסילק כו' דוקא בשעת חופה וכן מיירי במהרי\"ק שם ... בכותב לה "
+                                    "ועודה ארוסה א\"נ בכותב לה בשעת כניסה אבל אחר נישואי' לא מהני סילוק כו' "
+                                    "ומ\"ש בשעת כניסה לחופה מיירי בעודה ארוסה"}
+        EXISTING.update(notes)
+        self.addCleanup(EXISTING.difference_update, notes)
+        mock.patch.object(NoteRef, 'text', lambda self, lang: NS(text=notes.get(self.value, "")),
+                          create=True).start()
+        mock.patch.object(lb, 'quote_target_segments', lambda ref: [
+            (ref.normal(), lb.hebrew_quote_words(notes.get(ref.normal(), "")))]).start()
+        self.addCleanup(mock.patch.stopall)
+        self.addCleanup(lb._QE_TARGET_CACHE.clear)
+        lb._QE_TARGET_CACHE.clear()
+        low, high = f'{sk_cm} 66:34', f'{sk_cm} 66:134'
+        anchor = "הש\"ך בח\"מ סי' ס\"ו סקל\"ד"
+        # אבני האפוד על אה"ע: the sentence the citation closes is 66:134's, as the resolver read it.
+        avnei = ("ה' ברית אבות גופיה כתב שם דשנו ברואה דמרן לריבותא נקטיה אפי' משעת כניסה לחופה שכבר "
+                 "מקודשת והוי סמוך לנישואין ולא נימא דהוי כלאחר נישואין קמ\"ל וכן פירש " + anchor
+                 + " ומ\"מ מידי פלוגתא ל\"ן")
+        self.assertEqual(find(avnei, anchor, None, high)[0].normal(), high)
+        self.assertEqual(find(avnei, anchor, None, low)[0].normal(), low)
+        self.assertEqual(find(avnei, anchor, None)[0].normal(), low)
+        # The words that continue the citation in its sentence count as well.
+        own = "עיין " + anchor + " דבשעת כניסה לחופה מיירי"
+        self.assertEqual(find(own, anchor, None, high)[0].normal(), high)
+        # Not the writer's next sentence, nor his own voice in the same one.
+        for text in ("עיין " + anchor + ".", "עיין " + anchor + ". ולענ\"ד בשעת חופה יש לדון אחרת.",
+                     "עיין " + anchor + ": ובשעת כניסה לחופה יש לדון אחרת.",
+                     "עיין " + anchor + " ולענ\"ד בשעת כניסה לחופה יש לדון אחרת.",
+                     "(עיין " + anchor + ") ובשעת כניסה לחופה יש לדון אחרת."):
+            for resolver in (high, low, None):
+                with self.subTest(text=text, resolver=resolver):
+                    self.assertEqual(find(text, anchor, None, resolver)[0].normal(), low)
 
     def test_the_code_itself_is_left_to_its_commentator_path(self):
         code = NoteRef(f'{SK_YD} 66:6')
