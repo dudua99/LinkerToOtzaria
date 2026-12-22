@@ -3251,9 +3251,7 @@ def process_batch(
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
                 on_page = printed_page_ref(ref, content, start, end, context_ref_factory)
-                if on_page is False:
-                    continue
-                if on_page is not None:
+                if on_page:
                     ref, original_ref = on_page, on_page if ref is original_ref else original_ref
                 four_b = daf_four_b_ref(ref, content, start, end, quote_stop, context_ref_factory)
                 if four_b is not None and four_b is not ref:
@@ -3681,6 +3679,13 @@ def process_batch(
                 site = next((site for site in printed_sites
                              if site[0] <= start and end <= site[1] and end > site[2]), None)
                 site_span = None
+                if on_page is False and site is None:
+                    # Another number than the printed one, and no tractate printed beside it.
+                    if last_ref is history_ref:
+                        last_ref = None
+                    if recovered_citation is history_ref:
+                        recovered_citation = None
+                    continue
                 if site is not None:
                     # Its quotation ends where the line's next printed site or resolved citation
                     # begins (a failed NER entity inside the quotation, "ואמר רבא", does not).
@@ -3689,8 +3694,8 @@ def process_batch(
                                        if not getattr(other, "resolution_failed", False)
                                        and other.raw_entity.span.range[0] >= site[1]] + [len(content)])
                     decision = printed_tractate_decision(content, site, target_ref, context_ref_factory, site_stop)
-                    if decision != 'keep':
-                        if decision == 'drop' or heading_work_contradicts(
+                    if decision != 'keep' or on_page is False:
+                        if decision in ('drop', 'keep') or heading_work_contradicts(
                                 heading_labels.get(line_index) if heading_labels else None, decision,
                                 context_ref_factory):
                             if last_ref is history_ref:
@@ -14236,8 +14241,8 @@ def printed_page_ref(ref, content, start, end, ref_factory):
     """The printed page of a Gemara record that Sefaria opens at another daf; False when it cannot be placed.
 
     "פ"ב דגיטין [י"ט, ע"א]" was Gittin 59b, "[ד' ס"ז, ע"א]" the 37th daf of an older tractate. The page is
-    read in the tractate the record names; a bare page took its tractate from the history of the same
-    misreading, and is left to the passes that read the text. None: nothing to correct.
+    read in the tractate the record names; a bare page is linked only where a tractate or its chapter is
+    printed beside it (printed_bracket_sites). None: nothing to correct.
     """
     index = getattr(ref, 'index', None)
     if ref_factory is None or index is None or not _bavli_tractate_itself(index):
