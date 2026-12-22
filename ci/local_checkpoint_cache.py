@@ -248,6 +248,20 @@ def _snapshot_completed(source: Path, repo: Path, destination: Path, previous: P
     return entries
 
 
+def _finished_since(source: Path, path: Path) -> str | None:
+    """The claim id of a vanished shard's book, if that book finished meanwhile.
+
+    link_books marks a book done, its artifact already published, and only then deletes
+    its shards. Any other disappearance is lost progress and must stay an error.
+    """
+    if os.path.lexists(path):
+        return None
+    cid = path.relative_to(source).parts[1]
+    if (source / "done" / cid).is_file() and not (source / "failed" / cid).exists():
+        return cid
+    return None
+
+
 def save(args: argparse.Namespace) -> None:
     with _generation_lock(args):
         _save(args)
@@ -311,15 +325,26 @@ def _save(args: argparse.Namespace) -> None:
         # neither progress nor portable recovery state, and copying them would make
         # the strict member allow-list reject an otherwise valid checkpoint.
         (temporary / "checkpoints").mkdir()
+        finished = set()
         for path in checkpoints.rglob("*"):
             if path.is_symlink():
                 raise RuntimeError(f"checkpoint source must not be a symlink: {path}")
-            if not path.is_file():
-                continue
             relative = path.relative_to(source)
             if ".batch-locks" in relative.parts or path.name.endswith(".tmp"):
                 continue
-            _copy_immutable(path, temporary / relative, destination / relative)
+            if not path.is_file():
+                finished.add(_finished_since(source, path))
+                continue
+            try:
+                _copy_immutable(path, temporary / relative, destination / relative)
+            except FileNotFoundError:
+                cid = _finished_since(source, path)
+                if cid is None:
+                    raise
+                finished.add(cid)
+        # _snapshot_completed below stores these books whole; drop their partial shard sets.
+        for cid in finished - {None}:
+            shutil.rmtree(temporary / "checkpoints" / cid, ignore_errors=True)
         completed = _snapshot_completed(source, repo, temporary, destination)
         (temporary / "completed_books.json").write_text(
             json.dumps(completed, ensure_ascii=False, sort_keys=True, separators=(",", ":"))

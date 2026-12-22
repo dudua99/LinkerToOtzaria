@@ -951,9 +951,14 @@ jobs:
               "$RUN_DIR/perf/gunicorn.log" 2>/dev/null || true
             if [ "$TARGET" = local ] &&
                [ -f "$RUN_DIR/changed_books.json" ] && [ -d "$RUN_DIR/checkpoints" ]; then
+              # The checkpoint only shortens a later recovery. A finished computation
+              # goes on to publish without it; a failed one keeps its own exit code.
               save_local_checkpoint || {
-                  echo "::error::failed to persist the exact local Linker checkpoint"
-                  [ "$rc" -ne 0 ] || rc=1
+                  if [ "$rc" -eq 0 ]; then
+                    echo "::warning::failed to persist the exact local Linker checkpoint; the computation itself succeeded, so publishing continues without it"
+                  else
+                    echo "::error::failed to persist the exact local Linker checkpoint"
+                  fi
                 }
             fi
             # A failed NER command skips the normal dump below. Preserve its last
@@ -1327,12 +1332,19 @@ jobs:
           cache_dir="$LINKER_CACHE_DIR/artifact-store-releases/$payload_sha"
           cache_payload="$cache_dir/linker_links.zst"
           cache_tmp="$cache_payload.tmp-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          mkdir -p "$cache_dir"
-          cp linker_links.zst "$cache_tmp"
-          [ "$(sha256sum "$cache_tmp" | cut -d' ' -f1)" = "$payload_sha" ]
-          zstd -q -t "$cache_tmp"
-          mv -f "$cache_tmp" "$cache_payload"
-          echo "retained verified artifact-store payload sha256:$payload_sha"
+          trap 'rm -f "$cache_tmp"' EXIT
+          # Every reader of this copy falls back to the published release, so a full disk
+          # here must not stop the publish that follows. The payload itself, verified
+          # above, still fails the job.
+          if mkdir -p "$cache_dir" &&
+             cp linker_links.zst "$cache_tmp" &&
+             [ "$(sha256sum "$cache_tmp" | cut -d' ' -f1)" = "$payload_sha" ] &&
+             zstd -q -t "$cache_tmp" &&
+             mv -f "$cache_tmp" "$cache_payload"; then
+            echo "retained verified artifact-store payload sha256:$payload_sha"
+          else
+            echo "::warning::could not retain the local artifact-store copy of sha256:$payload_sha; the next run downloads the published release"
+          fi
 
       # Transfer compute output and baseline delta to a short ubuntu publisher without
       # consuming Actions artifact quota. The PAT publishes an immutable pre-release.
