@@ -23,6 +23,8 @@ def build_report(events, compute_summary, *, release_tag=None, outcomes=None,
     run_id, attempt, commit = (env.get(name) for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_SHA"))
     if any(not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,17}", value) for value in (run_id, attempt)):
         raise ValueError("publisher completion requires exact GitHub run/attempt")
+    # A publish-only re-run ships the summary of the attempt that computed it.
+    compute_attempt = env.get("HANDOFF_ATTEMPT") or attempt
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("publisher completion requires exact executed commit")
     if release_tag and not re.fullmatch(r"linker-release-sha256-[0-9a-f]{64}", release_tag):
@@ -43,7 +45,7 @@ def build_report(events, compute_summary, *, release_tag=None, outcomes=None,
             value = read_json(path)
             identity = value.get("identity", {})
             if (type(value.get("schema_version")) is not int or value["schema_version"] != 1
-                    or str(identity.get("run_id")) != run_id or str(identity.get("run_attempt")) != attempt
+                    or str(identity.get("run_id")) != run_id or str(identity.get("run_attempt")) != compute_attempt
                     or identity.get("linker_commit") != commit):
                 raise ValueError("compute summary belongs to another run/attempt/commit")
             descriptor = {"name": path.name, "size": path.stat().st_size, "sha256": sha256_file(path)}

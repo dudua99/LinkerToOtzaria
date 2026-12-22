@@ -245,6 +245,9 @@ jobs:
     outputs:
       raw_ner_release_tag: ${{ steps.pack_raw_handoff.outputs.release_tag }}
       raw_ner_producer_attempt: ${{ steps.pack_raw_handoff.outputs.producer_attempt }}
+      # "Re-run failed jobs" keeps a finished job's outputs, so a re-run publish still
+      # learns which attempt built the handoff it has to consume.
+      handoff_attempt: ${{ github.run_attempt }}
     permissions:
       contents: read
       actions: read
@@ -334,6 +337,12 @@ jobs:
           gh release view -R Otzaria/SefariaExport  --json tagName -q .tagName >/dev/null
           gh release view -R Otzaria/SeforimLibrary --json tagName -q .tagName >/dev/null
           echo "token OK (cross-repo release access verified)"
+
+      - name: Preflight — unused output pointer tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          RELINK_REQUEST_ID: ${{ inputs.relink_request_id }}
+        run: bash ci/check_output_tag.sh "$RELINK_REQUEST_ID" "$GITHUB_RUN_ATTEMPT"
 
       - name: Preflight — verified Kaggle runtime handoff
         if: inputs.target == 'kaggle'
@@ -1500,6 +1509,8 @@ jobs:
           (inputs.raw_ner_source_run_id != '' && needs.relink.result == 'skipped')
         )
       }}
+    outputs:
+      handoff_attempt: ${{ github.run_attempt }}
     permissions:
       contents: read
       actions: read
@@ -1584,6 +1595,12 @@ jobs:
             [[ "$SEF_TAG" =~ ^[A-Za-z0-9._-]{1,100}$ ]]
           fi
           echo "sefaria_tag=$SEF_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Preflight — unused output pointer tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          RELINK_REQUEST_ID: ${{ inputs.relink_request_id }}
+        run: bash ci/check_output_tag.sh "$RELINK_REQUEST_ID" "$GITHUB_RUN_ATTEMPT"
 
       - name: Validate exact raw-NER recovery source
         if: inputs.raw_ner_source_run_id != ''
@@ -1909,6 +1926,8 @@ jobs:
       queue: max
     env:
       GH_TOKEN: ${{ secrets.PIPELINE_TOKEN }}
+      # The attempt that built the handoff; lower than this one when only publish re-runs.
+      HANDOFF_ATTEMPT: ${{ needs.resolve.outputs.handoff_attempt || needs.relink.outputs.handoff_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -1917,8 +1936,11 @@ jobs:
       - name: Download and safely extract publisher handoff release
         run: |
           set -euo pipefail
+          [[ "$HANDOFF_ATTEMPT" =~ ^[1-9][0-9]*$ ]] && [ "$HANDOFF_ATTEMPT" -le "$GITHUB_RUN_ATTEMPT" ] || {
+            echo "::error::publisher handoff attempt '$HANDOFF_ATTEMPT' is not an attempt of this run"; exit 1;
+          }
           rm -rf handoff handoff-download && mkdir handoff-download
-          tag="linker-publisher-handoff-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          tag="linker-publisher-handoff-${GITHUB_RUN_ID}-${HANDOFF_ATTEMPT}"
           gh release download "$tag" -p publisher_handoff.tar -p publisher_handoff.tar.sha256 -D handoff-download
           python3 ci/unpack_publisher_handoff.py \
             handoff-download/publisher_handoff.tar handoff-download/publisher_handoff.tar.sha256 handoff
@@ -1942,7 +1964,7 @@ jobs:
           tag="$(jq -er .release_tag handoff/reuse.json)"
           python3 ci/validate_relink_manifest.py handoff/relink_manifest.json \
             --payload-sha256 "$payload" --linker-commit "$GITHUB_SHA" \
-            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$HANDOFF_ATTEMPT" \
             --request-id "$EXPECTED_REQUEST_ID" --parent-run-id "$EXPECTED_PARENT_RUN_ID" \
             --parent-run-attempt "$EXPECTED_PARENT_RUN_ATTEMPT"
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > "$RUNNER_TEMP/reuse-release.json"
@@ -1968,12 +1990,30 @@ jobs:
           [[ "$(sha256sum handoff/linker_links.zst | cut -d' ' -f1)" == "$expected" ]]
           python3 ci/validate_relink_manifest.py handoff/relink_manifest.json \
             --payload-sha256 "$expected" --linker-commit "$GITHUB_SHA" \
-            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$HANDOFF_ATTEMPT" \
             --request-id "$EXPECTED_REQUEST_ID" --parent-run-id "$EXPECTED_PARENT_RUN_ID" \
             --parent-run-attempt "$EXPECTED_PARENT_RUN_ATTEMPT"
           python3 ci/validate_relink_work.py handoff/relink_work.json \
-            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$HANDOFF_ATTEMPT" \
             --require-pool-accounting
+      # A resumed publish may start long after its compute job, outside the queue slot that
+      # serialized them. If another relink has committed a baseline since, publishing this
+      # one would move the latest release back behind it: stop before the first write.
+      - name: Refuse to resume a publish over a newer baseline
+        if: steps.shape.outputs.reuse != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$HANDOFF_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ] || exit 0
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" fetch --quiet origin main
+          ! git diff --quiet "$GITHUB_SHA" FETCH_HEAD -- baseline meta.json || exit 0
+          # An earlier attempt of this very publish may have pushed before it died.
+          mine="$(tr -d '\r\n' < handoff/linker_links.zst.sha256) $(sha256sum handoff/meta.json | cut -d' ' -f1)"
+          published="$(git show FETCH_HEAD:baseline/published_release.json | jq -r '.payload_sha256 + " " + .meta_sha256')"
+          [ "$published" = "$mine" ] || {
+            echo "::error::main carries a newer relink baseline than the one this run was computed from; dispatch a new relink instead of resuming this publish"; exit 1;
+          }
       - name: Publish content-addressed release without clobber
         id: release
         if: steps.shape.outputs.reuse != 'true'
@@ -2095,7 +2135,14 @@ jobs:
             '{schema_version:1,release_tag:$release_tag,payload_sha256:$payload_sha256,
               relink_request_id:$request_id,relink_run_id:$run_id,relink_run_attempt:$run_attempt}' \
             > output-pointer/linker_release_pointer.json
-          cp handoff/relink_manifest.json output-pointer/
+          # The waiting build requires the run's current attempt in both files. The release
+          # keeps the compute attempt; only this pointer's copy names the publishing one.
+          if [ "$HANDOFF_ATTEMPT" = "$GITHUB_RUN_ATTEMPT" ]; then
+            cp handoff/relink_manifest.json output-pointer/
+          else
+            jq -cS --argjson run_attempt "$GITHUB_RUN_ATTEMPT" '.relink_run_attempt=$run_attempt' \
+              handoff/relink_manifest.json > output-pointer/relink_manifest.json
+          fi
           bash ci/publish_release_handoff.sh \
             "linker-output-${RELINK_REQUEST_ID}-${GITHUB_RUN_ATTEMPT}" \
             "Immutable Linker output pointer ${RELINK_REQUEST_ID}:${GITHUB_RUN_ATTEMPT}" \
