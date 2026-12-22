@@ -333,7 +333,12 @@ def _save(args: argparse.Namespace) -> None:
             if ".batch-locks" in relative.parts or path.name.endswith(".tmp"):
                 continue
             if not path.is_file():
-                finished.add(_finished_since(source, path))
+                if path.is_dir():
+                    continue
+                cid = _finished_since(source, path)
+                if cid is None:
+                    raise FileNotFoundError(f"checkpoint source vanished or is not a regular file: {path}")
+                finished.add(cid)
                 continue
             try:
                 _copy_immutable(path, temporary / relative, destination / relative)

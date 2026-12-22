@@ -1332,7 +1332,7 @@ jobs:
           cache_dir="$LINKER_CACHE_DIR/artifact-store-releases/$payload_sha"
           cache_payload="$cache_dir/linker_links.zst"
           cache_tmp="$cache_payload.tmp-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          trap 'rm -f "$cache_tmp"' EXIT
+          trap 'rm -f "$cache_tmp" || true' EXIT
           # Every reader of this copy falls back to the published release, so a full disk
           # here must not stop the publish that follows. The payload itself, verified
           # above, still fails the job.

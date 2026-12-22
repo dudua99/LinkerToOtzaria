@@ -222,6 +222,20 @@ class LocalCheckpointCacheTest(unittest.TestCase):
         with self._finish_book_during_copy(marker=True, failed=True), self.assertRaises(FileNotFoundError):
             cache.save(self.args)
 
+    def test_vanished_shard_before_type_check_requires_a_completed_book(self):
+        shard = self.run / "checkpoints" / self.claim / "000000000000.jsonl"
+        (self.run / "done" / self.claim).unlink()
+        original = Path.is_file
+
+        def is_file(path):
+            if path == shard and path.exists():
+                path.unlink()
+            return original(path)
+
+        with mock.patch.object(Path, "is_file", is_file), self.assertRaises(FileNotFoundError):
+            cache.save(self.args)
+        self.assertFalse(cache.cache_path(self.args).exists())
+
     def test_new_committed_shards_are_added_on_the_next_save(self):
         cache.save(self.args)
         newer = self.run / "checkpoints" / self.claim / "000000000100.jsonl"
