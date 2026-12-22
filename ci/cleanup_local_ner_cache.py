@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import os
 from pathlib import Path
 import re
@@ -119,11 +120,13 @@ def main():
     args = parser.parse_args()
     if not HEX64.fullmatch(args.request_id):
         parser.error("--request-id must be 64 lowercase hexadecimal characters")
-    if args.max_age_days is not None and args.max_age_days < 1:
-        parser.error("--max-age-days must be at least 1")
+    if args.max_age_days is not None and (not math.isfinite(args.max_age_days) or args.max_age_days < 1):
+        parser.error("--max-age-days must be finite and at least 1")
     if args.payload_store is not None:
         if args.max_age_days is None or not HEX64.fullmatch(args.current_payload or ""):
             parser.error("--payload-store requires --max-age-days and a sha256 --current-payload")
+        if args.max_age_days <= 3:
+            parser.error("payload retention must exceed the waiting build's three-day timeout")
         if not Path(args.payload_store).is_absolute() or Path(args.payload_store) == Path("/"):
             parser.error("--payload-store must be a specific absolute directory")
     root = Path(args.cache_root)
