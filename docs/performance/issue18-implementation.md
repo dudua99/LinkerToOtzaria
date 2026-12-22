@@ -43,7 +43,8 @@ Sefaria metadata/tag, `recovery_mode=true`, and the attested previous
 `ner_checkpoint_source_engine_fingerprint`. Leave CPU source coordinates empty
 when only inference is being reused across revisions. Under the host lease the
 workflow first requires the existing raw checkpoint and preserves a hardlinked
-backup under `raw-ner-backups/<request>/before-<run>-<attempt>`. The producer then
+backup under `raw-ner-backups/<request>/before-<run>-<attempt>`, swept after 14 idle
+days like every other request's checkpoint, never before its source. The producer then
 validates its normal request/input/batch contracts before rebinding the engine;
 CPU resolution still runs under the new engine and strict release lineage.
 
