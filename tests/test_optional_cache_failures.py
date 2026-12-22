@@ -61,6 +61,13 @@ class OptionalCacheFailureTest(unittest.TestCase):
         self.assertIn("::warning::", result.stdout)
         self.assertEqual(list(store.iterdir()), [])
 
+    def test_failed_optional_cleanup_does_not_override_success(self):
+        self.stub("cp", 'printf pay > "${!#}"; exit 1')
+        self.stub("rm", 'echo "Permission denied" >&2; exit 1')
+        result, _store = self.retain()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("::warning::", result.stdout)
+
     def test_a_payload_that_differs_from_its_own_digest_still_fails(self):
         result, _store = self.retain(recorded="f" * 64)
         self.assertNotEqual(result.returncode, 0)
