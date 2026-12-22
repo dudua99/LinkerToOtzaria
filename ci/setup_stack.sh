@@ -305,16 +305,38 @@ if [ "$STACK_ROLE" != ner ]; then
       --pidfilepath "$MONGO_PIDFILE" --wiredTigerCacheSizeGB "$MONGO_CACHE_GB" \
       </dev/null >"$CACHE/mongod.out" 2>&1 &
     MONGO_LAUNCH_PID=$!
-    # What --fork's parent did: return only once connections are served, fail if it died.
     MONGO_DEADLINE=$((SECONDS + ${LINKER_MONGO_START_SECONDS:-300}))
+    # Bind ownership before waiting for readiness: cancellation during startup must
+    # leave the workflow's independent cleanup enough proof to stop this daemon.
+    until python3 "$PROCESS_SCOPE" record --state "$MONGO_SCOPE" --pid "$MONGO_LAUNCH_PID" \
+        --kind mongod --expect "--dbpath $CACHE/mongo-data" --mode 0600 2>/dev/null; do
+      if ! kill -0 "$MONGO_LAUNCH_PID" 2>/dev/null || [ "$SECONDS" -ge "$MONGO_DEADLINE" ]; then
+        echo "::error::mongod exited while starting or could not be bound to an ownership scope"
+        tail -n 20 "$CACHE/mongod.out" "$CACHE/mongod.log" || true
+        exit 1
+      fi
+      sleep 0.05
+    done
+    stop_starting_mongod() {
+      local rc=$?
+      trap - EXIT
+      if python3 "$PROCESS_SCOPE" terminate --state "$MONGO_SCOPE" \
+          --expect "--dbpath $CACHE/mongo-data" --grace 5 >/dev/null; then
+        wait "$MONGO_LAUNCH_PID" 2>/dev/null || true
+      fi
+      exit "$rc"
+    }
+    trap stop_starting_mongod EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    printf '%s' "$MONGO_OWNER" > "$MONGO_OWNER_FILE"
+    # What --fork's parent did: return only once connections are served, fail if it died.
     until timeout 30 mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1; do
       MONGO_FAILURE=
-      if ! kill -0 "$MONGO_LAUNCH_PID" 2>/dev/null; then
+      if ! python3 "$PROCESS_SCOPE" check --state "$MONGO_SCOPE" --expect "--dbpath $CACHE/mongo-data"; then
         MONGO_FAILURE="mongod exited while starting"
       elif [ "$SECONDS" -ge "$MONGO_DEADLINE" ]; then
         MONGO_FAILURE="mongod did not answer in time"
-        # Still our unreaped child, so the pid cannot have been reused.
-        kill -KILL "$MONGO_LAUNCH_PID" 2>/dev/null || true
       fi
       if [ -n "$MONGO_FAILURE" ]; then
         echo "::error::$MONGO_FAILURE"
@@ -323,6 +345,7 @@ if [ "$STACK_ROLE" != ner ]; then
       fi
       sleep 0.2
     done
+    trap - EXIT INT TERM
   fi
   MONGO_PID="$(cat "$MONGO_PIDFILE" 2>/dev/null || true)"
   if [[ "$MONGO_PID" =~ ^[1-9][0-9]*$ ]] && kill -0 "$MONGO_PID" 2>/dev/null &&
