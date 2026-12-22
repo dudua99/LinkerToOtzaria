@@ -272,7 +272,8 @@ class QaFollowUpTest(unittest.TestCase):
         # Shakh CM 66:34 and 66:134, Sefaria's text (abridged); the real quotation matcher.
         sk_cm = 'Siftei Kohen on Shulchan Arukh, Choshen Mishpat'
         notes = {f'{sk_cm} 66:34': "אם הודה לוי שפרעו כו'. בבעה\"ת שער נ\"א ח\"א כתב ע\"ז וז\"ל ומסתברא דוקא "
-                                   "דלא כתוב ביה נאמנות אבל אם יש בו נאמנות מוציא ממנו בעל כרחו",
+                                   "דלא כתוב ביה נאמנות אבל אם יש בו נאמנות מוציא ממנו בעל כרחו ואין הודאת המלוה "
+                                   "מועלת כלום",
                  f'{sk_cm} 66:134': "ולכן בעל שסילק כו' דוקא בשעת חופה וכן מיירי במהרי\"ק שם ... בכותב לה "
                                     "ועודה ארוסה א\"נ בכותב לה בשעת כניסה אבל אחר נישואי' לא מהני סילוק כו' "
                                     "ומ\"ש בשעת כניסה לחופה מיירי בעודה ארוסה"}
@@ -305,6 +306,14 @@ class QaFollowUpTest(unittest.TestCase):
             for resolver in (high, low, None):
                 with self.subTest(text=text, resolver=resolver):
                     self.assertEqual(find(text, anchor, None, resolver)[0].normal(), low)
+        # Not even words that prove one note: the next sentence neither chooses 134 ...
+        proving = "עיין " + anchor + ". ולענ\"ד ומ\"ש בשעת כניסה לחופה מיירי בעודה ארוסה."
+        self.assertTrue(lb.quote_evidence(lb.quote_after_citation(proving, proving.index(anchor) + len(anchor)),
+                                          NoteRef(high)).proves)
+        self.assertEqual(find(proving, anchor, None, low)[0].normal(), low)
+        # ... nor vetoes the citation's own sentence with 34's words.
+        vetoing = avnei + ". ולענ\"ד ואין הודאת המלוה מועלת כלום."
+        self.assertEqual(find(vetoing, anchor, None, high)[0].normal(), high)
 
     def test_the_code_itself_is_left_to_its_commentator_path(self):
         code = NoteRef(f'{SK_YD} 66:6')

@@ -6,6 +6,7 @@ work before a complete address. Each is read only under positive evidence and ne
 where a writer, another work, a self-reference, another tractate or an NER citation
 owns the words.
 """
+import re
 import sys
 import types
 import unittest
@@ -256,9 +257,34 @@ class ParenDafTest(unittest.TestCase):
 InputError = type('InputError', (ValueError,), {})
 
 
+class CommentaryRef:
+    """"Rashi on Yevamot 6a": a commentary on a Bavli amud."""
+
+    def __init__(self, text):
+        found = re.fullmatch(r'(Rashi) on (.+)', text)
+        if found is None:
+            raise ValueError(text)
+        base = DafRef(found[2])
+        self.index = NS(title=f'{found[1]} on {base.index.title}', categories=['Talmud', 'Bavli', 'Commentary'],
+                        dependence='Commentary', base_text_titles=[base.index.title])
+        self.sections, self.toSections, self.value = base.sections, base.toSections, f'{found[1]} on {base.value}'
+
+    def normal(self):
+        return self.value
+
+    def is_talmud(self):
+        return True
+
+    def is_empty(self):
+        return False
+
+    def is_range(self):
+        return False
+
+
 def sefaria_daf(text):
     try:
-        return DafRef(text)
+        return CommentaryRef(text) if text.startswith('Rashi on ') else DafRef(text)
     except ValueError as error:
         raise InputError(text) from error
 
@@ -328,6 +354,52 @@ class PrintedTractateHistoryTest(unittest.TestCase):
         # A chain of them, each read in the printed tractate.
         self.assert_book(*self.chain(('ו\' ע"א', '6a'), ('ז\' ע"ב', '7b')),
                          [(0, 'Ketubot 5a'), (1, 'Ketubot 6a'), (2, 'Ketubot 7b')])
+
+    def test_a_non_citation_between_keeps_the_correction(self):
+        # "(לך) [לי]" is transparent to the "שם" history, the correction with it.
+        line = self.FIRST + ' ואמר (לך) [לי] בזה'
+        lines = [line, 'ועוד שם (שם ו\' ע"א)']
+        docs = [[self.daf(line, 'דף ה\' ע"א', ['Yevamot 5a']),
+                 citation(line, 'לך', [('NAMED', 'לך')], [DafRef('Yevamot 50')])],
+                [self.daf(lines[1], 'שם ו\' ע"א', ['Yevamot 6a'], True)]]
+        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
+
+    def test_a_commentator_on_the_shem_follows_the_printed_tractate(self):
+        # "רש"י שם (דף ו' ע"א)" read by Sefaria's history as Rashi on the refuted Yevamot.
+        aliases = {'Yevamot': frozenset({'יבמות', 'מסכת יבמות'})}
+        mock.patch.object(lb, '_index_he_aliases', lambda title: aliases.get(title, frozenset())).start()
+        mock.patch.object(lb, '_prefix_stripped_names', lambda name: [name[i:] for i in (1, 2) if len(name) > i]).start()
+        lb._TARGET_TEXT_CACHE.clear()
+        for text, parts, expected in (
+            ('ועיין רש"י שם (דף ו\' ע"א)', [('NAMED', 'רש"י'), ('IBID', 'שם')], 'Rashi on Ketubot 6a'),
+            # Control: the refuted tractate printed again names its own Rashi.
+            ('ועיין רש"י ביבמות (דף ו\' ע"א)', [('NAMED', 'רש"י'), ('NAMED', 'ביבמות')], 'Rashi on Yevamot 6a'),
+        ):
+            lines = [self.FIRST, text]
+            anchor = text[text.index('רש"י'):text.index(')')]
+            rashi = citation(text, anchor, parts + [('NUMBERED', 'דף ו\' ע"א')],
+                             [CommentaryRef('Rashi on Yevamot 6a')])
+            docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])], [rashi]]
+            with self.subTest(text=text):
+                self.assertEqual(self.book(lines, docs), [(0, 'Ketubot 5a'), (1, expected)])
+
+    def test_a_failed_entity_inside_the_quotation_does_not_cut_it(self):
+        # The quotation after the site runs to the next resolved citation, not to a
+        # failed NER entity ("רבא") inside it.
+        def evidence(tokens, ref, **_):
+            found = any(t and 'טרוקו' in t[0] for t in tokens) and ref.normal().startswith('Shabbat')
+            return NS(proves=found, score=5 if found else 0, flipped=False)
+        mock.patch.object(lb, 'quote_evidence', evidence).start()
+        mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: evidence(tokens, ref).proves).start()
+        text = 'ואסור לעשות כן בשבת (דף ה\' ע"א) ואמר רבא טרוקו גלי'
+        site = [self.daf(text, 'דף ה\' ע"א', ['Yevamot 5a'])]
+        expected = [(0, 'Shabbat 5a')]
+        self.assertEqual(self.book([text], [site]), expected)
+        failed = citation(text, 'רבא', [('NAMED', 'רבא')], [], failed=True)
+        self.assertEqual(self.book([text], [site + [failed]]), expected)
+        # Control: a resolved citation there ends the quotation before "טרוקו".
+        resolved = citation(text, 'רבא', [('NAMED', 'רבא')], [DafRef('Yevamot 60a')])
+        self.assertNotIn((0, 'Shabbat 5a'), self.book([text], [site + [resolved]]))
 
     def test_controls_where_nothing_was_corrected(self):
         # Sefaria read the printed tractate itself.

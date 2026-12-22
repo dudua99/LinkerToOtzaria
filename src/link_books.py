@@ -2804,8 +2804,7 @@ def process_batch(
                 if (ref is not None and printed_correction is not None and dh_retry is None
                         and previous is not None and previous[4] is not None
                         and previous[4].normal() == printed_correction[1].normal()
-                        and _continues_history_untitled(rr)
-                        and getattr(getattr(ref, "index", None), "title", None) == printed_correction[0]):
+                        and _printed_correction_title(rr, ref, printed_correction) is not None):
                     if printed_sites is None:
                         printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
                                                               source_title=bk.canonical_he_title,
@@ -2813,19 +2812,20 @@ def process_batch(
                     raw = rr.raw_entity.span.range
                     if not any(site[0] <= raw[0] and raw[1] <= site[1] for site in printed_sites):
                         # "ובכתובות (דף ה' ע"א) ... שם (שם ו' ע"א)" after Sefaria read Yevamot 5a:
-                        # the "שם" (or a bare "(דף ו' ע"א)") continues the printed Ketubot, never
-                        # the refuted Yevamot. Its own printed address is read there (and must
+                        # the "שם" (or a bare "(דף ו' ע"א)", or "רש"י שם") continues the printed
+                        # Ketubot, never the refuted Yevamot. Its own printed address is read there (and must
                         # exist there, with text); every check below then judges that reading.
                         # No such address: no reading. A tractate printed at the citation itself
                         # governs it instead (its own site, below).
                         rebased_from = printed_correction[0]
-                        ref = quote_same_address(ref, printed_correction[1].index.title, context_ref_factory)
+                        ref = quote_same_address(ref, _printed_correction_title(rr, ref, printed_correction),
+                                                 context_ref_factory)
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
                     ref = None  # Sefaria's "שם" continued an older citation than the recovered one
                 # Restored when the "citation" proves to be no citation at all (an
                 # emendation's old reading, a bare word spelling a portion's name).
-                history_before = (last_ref, previous, recovered_citation)
+                history_before = (last_ref, previous, recovered_citation, printed_correction)
                 portion_continued = None
                 if portion_context is not None and dh_retry is None and not failed:
                     portion_continued = portion_ibid_ref(rr, *portion_context[:3])
@@ -3189,7 +3189,7 @@ def process_batch(
                     if emendation or bare_word:
                         # Not a citation: transparent to the "שם" history, so the next
                         # "(שם ...)" keeps the citation before it.
-                        last_ref, previous, recovered_citation = history_before
+                        last_ref, previous, recovered_citation, printed_correction = history_before
                         opened_at = rr.raw_entity.span.range[0]
                         if history_restored is not False and (history_stopped or _BP_UNPLACED_DAF_RE.search(_fp_plain(
                                 content[history_restored[1]:opened_at] if history_restored[0] == line_index
@@ -3463,9 +3463,12 @@ def process_batch(
                              if site[0] <= start and end <= site[1] and end > site[2]), None)
                 site_span = None
                 if site is not None:
-                    # Its quotation ends where the line's next citation or printed site begins.
+                    # Its quotation ends where the line's next printed site or resolved citation
+                    # begins (a failed NER entity inside the quotation, "ואמר רבא", does not).
                     site_stop = min([other[0] for other in printed_sites if other[0] >= site[1]]
-                                    + [at for at in citation_starts if at >= site[1]] + [len(content)])
+                                    + [other.raw_entity.span.range[0] for other in citations
+                                       if not getattr(other, "resolution_failed", False)
+                                       and other.raw_entity.span.range[0] >= site[1]] + [len(content)])
                     decision = printed_tractate_decision(content, site, target_ref, context_ref_factory, site_stop)
                     if decision != 'keep':
                         if decision == 'drop' or heading_work_contradicts(
@@ -13180,12 +13183,12 @@ def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_
     Shakh's quoted words abbreviated past matching; four of five such notes in a
     whole-library sample were X).
 
-    Short of proof, words may only confirm the resolver's own reading of the letters
+    The words are the citation's own: the sentence it closes ("משעת כניסה לחופה ...
+    וכן פירש הש"ך בח"מ סי' ס"ו סקל"ד" in Avnei HaEfod) or the words that continue it
+    (_sa_note_own_words), never the writer's next sentence ("סקל"ד. ולענ"ד ...").
+    Short of proof, they may only confirm the resolver's own reading of the letters
     (``resolver_ref``), never overturn it: 100 + X when the resolver read 100 + X and
-    the citation's own words hold a run of it and none of X. Its own words are the
-    sentence it closes ("משעת כניסה לחופה ... וכן פירש הש"ך בח"מ סי' ס"ו סקל"ד" in
-    Avnei HaEfod is 66:134) or the words that continue it (_sa_note_own_words), never
-    the writer's next sentence ("סקל"ד. ולענ"ד בשעת חופה ...")."""
+    they hold a run of it and none of X (Avnei HaEfod's 66:134)."""
     try:
         other = ref_factory(f"{title} {siman}:{100 + note}")
     except Exception as error:
@@ -13202,7 +13205,9 @@ def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_
         for chosen, rejected in ((candidate, other), (other, candidate)):
             if found[id(chosen)] == len(brought) and found[id(rejected)] == 0:
                 return chosen
-    after = quote_after_citation(content, end, stop)
+    # Words after the citation count only in its own sentence (_sa_note_own_words): never
+    # the writer's next sentence or his own voice ("סקל"ד. ולענ"ד ..."), to prove or to veto.
+    after = _sa_note_own_words(content, end, stop, heading)
     before = quote_before_citation(content, start)
     def proves(ref):
         return quote_evidence(after, ref).proves or quote_evidence(before, ref, anchored="free").proves
@@ -13214,9 +13219,7 @@ def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_
     if (resolver_ref is not None and getattr(getattr(resolver_ref, "index", None), "title", None) == title
             and list(getattr(resolver_ref, "sections", ())) == [siman, 100 + note]
             and list(getattr(resolver_ref, "toSections", ())) == [siman, 100 + note]
-            and (_qe_holds_run(_sa_note_own_words(content, end, stop, heading), other)
-                 or quote_evidence(before, other, anchored="free").score > 1)
-            and not holds(candidate)):
+            and holds(other) and not holds(candidate)):
         return other  # the citation's own words are note 100 + X's, as the resolver read it
     return candidate
 
@@ -15532,12 +15535,39 @@ def quote_same_address(ref, title, ref_factory):
     return other
 
 
-def _continues_history_untitled(rr) -> bool:
-    """Whether a citation prints neither a work nor a writer, only "שם" and numbers: "(שם ו' ע"א)",
-    "(דף ו' ע"א)". Its work is whatever Sefaria's history continued."""
-    types = {getattr(getattr(part, "type", None), "name", None)
-             for part in getattr(rr.raw_entity, "raw_ref_parts", ())}
-    return bool(types) and types <= {"IBID", "NUMBERED"}
+def _printed_correction_title(rr, ref, correction):
+    """The work ``ref`` is read in once a printed tractate refuted Sefaria's history, else None.
+
+    ``correction`` is process_batch's (refuted tractate, corrected Ref). Applies to a
+    citation whose tractate came from that history: it prints only "שם", numbers and
+    at most a writer ("(שם ו' ע"א)", "(דף ו' ע"א)", "רש"י שם"), never the refuted
+    tractate's own name, and Sefaria read it in the refuted tractate or in a
+    commentary on it ("Rashi on Yevamot 6a" is "Rashi on Ketubot 6a").
+    """
+    refuted, corrected = correction[0], correction[1].index.title
+    parts = list(getattr(rr.raw_entity, "raw_ref_parts", ()))
+    types = {getattr(getattr(part, "type", None), "name", None) for part in parts}
+    if not types or not types <= {"IBID", "NUMBERED", "NAMED"} or types == {"NAMED"}:
+        return None
+    title = getattr(getattr(ref, "index", None), "title", None) or ""
+    if title == refuted:
+        target = corrected
+    elif title.endswith(" on " + refuted) and refuted in (getattr(ref.index, "base_text_titles", None) or ()):
+        target = title[:-len(refuted)] + corrected
+    else:
+        return None
+    if "NAMED" in types:
+        try:
+            aliases = _index_he_aliases(refuted)
+            for part in parts:
+                if getattr(getattr(part, "type", None), "name", None) != "NAMED":
+                    continue
+                name = _alias_text(getattr(part, "text", ""))
+                if name in aliases or any(n in aliases for n in _prefix_stripped_names(name)):
+                    return None  # "ביבמות שם": the refuted tractate printed again
+        except ModuleNotFoundError:  # unit tests without Sefaria's library
+            return None
+    return target
 
 
 def quote_untitled_address(rr) -> bool:
