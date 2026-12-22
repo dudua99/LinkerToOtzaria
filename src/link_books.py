@@ -20432,7 +20432,7 @@ def _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart, listed
     _, outer, before, shared = _pa_halacha_before(bracket, _PA_HALACHA_WORK_OF)
     if part is None and before:
         part, weak = before, False
-    if outer == '':
+    if outer == '' and not (work and apart):
         return None
     if not work:
         work = outer
@@ -20440,7 +20440,7 @@ def _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart, listed
             work = 'sa'
         if work is None:
             return None
-    elif outer not in (None, work):
+    elif outer and outer != work:
         counts = _PA_HALACHA_WORKS[outer][2]
         if work in ('sa', 'tur') and not listed and (
                 counts == 'siman' and outer not in _PA_HALACHA_RESPONSA and outer != 'chinukh' and outer != 'tur'
