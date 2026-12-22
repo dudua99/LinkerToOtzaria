@@ -183,7 +183,7 @@ class SharedNamesTest(OwnerCase):
 
     def test_a_work_of_the_table_owns_the_address(self):
         for lead in ('ועיין בקהילות יעקב', 'כתב הקה"י', 'וכ"כ הכפו"ת', 'ובמל"מ', 'וכתב הכ"מ', 'של"ה', 'ילקוט יוסף', 'וע"ע חזון עובדיה',
-                     'וה<b>מקנה</b>', 'ועיין צאן קדשים', 'והקשה הבית יעקב', 'כתב רב האי', 'וכן בהלכותיו', 'ובמאירי', 'כתבו עתוס\''):
+                     'וה<b>מקנה</b>', 'ועיין צאן קדשים', 'והקשה הבית יעקב', '6. שמחת יו"ט', 'וההפלאה', 'כתב רב האי', 'וכן בהלכותיו', 'ובמאירי', 'כתבו עתוס\''):
             with self.subTest(lead=lead):
                 self.assertEqual(self.owner(f'{lead} (|שבת ז.)')[0], 0)
 
@@ -191,10 +191,12 @@ class SharedNamesTest(OwnerCase):
         for lead in ('הזכירה בברכת המזון', 'משום מראית העין', 'מדברי סופרים', 'תנא דבי אליהו', 'משנה היא בסדר טהרות', 'כדאי\' בכ"מ',
                      'אמרו ז"ל', 'אמרו חכמינו ז"ל', 'ואמרו רז"ל', 'כדתנן', 'וכן במשנה', 'כדאיתא בס"פ המצניע',
                      # A name that is also a phrase owns only the address right after it.
-                     'כפות תמרים כפת כתיב', 'פני משה כפני חמה', 'מוכרין צאן קדשים שנפל בה מום', 'הפלאה זו איני יודע מה היא'):
+                     'כפות תמרים כפת כתיב', 'פני משה כפני חמה', 'מוכרין צאן קדשים שנפל בה מום', 'הפלאה זו איני יודע מה היא', 'מדרבנן התירו משום שמחת יו"ט',
+                     'ועוד דן החזו"א בגמ\'', 'הנקרא עץ חיים על שם'):
             with self.subTest(lead=lead):
                 self.assertIsNone(self.owner(f'{lead} (|שבת ז.)'))
         self.assertIsNotNone(self.owner('וכתב הקרן אורה דמותר (|שבת ז.)'))  # no phrase: the clause is his
+        self.assertIsNotNone(self.owner('דהנה ההפלאה על (|שבת ז.)'))
         # A heading longer than the clause is still its writer's.
         self.assertIsNotNone(self.owner('תוס\' ד"ה וכי תימא בציר הוא כו\' והא בלבד קאמר בקונ\' (|שבת ז.)'))
 

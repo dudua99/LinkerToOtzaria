@@ -16633,6 +16633,8 @@ _PA_OWN_PLACES = frozenset({
 _PA_BRINGS_RE = re.compile(
     r"ו?[דשכ]?(?:הביא|הביאו|הבי'|מביא|מביאים|ציין|ציינו|הוכיח|הוכיחו|בשם|משם|הקשה|הקשו|ע\"פ|עפ\"י|עפ\"ד|דלא|עיין|עי'|ע'|וע\"ע|ע\"ע|ועי'|ראה)")
 
+# Words before a name that say it is the thing itself.
+_PA_REASON_RE = re.compile(r"ו?[דש]?(?:משום|מפני|בשביל|לצורך|מצות|דין)")
 _PA_SEE_RE = re.compile(r"ו?(?:עיין|עיי'|עי'|ע'|ע\"ע|ראה)")  # "ע' ר' שמואל (ב"מ כו:)": a writer; the Talmud's speakers are not looked up
 
 
@@ -16717,7 +16719,7 @@ _WORKS_ON_TALMUD = tuple((
     'פורת יוסף|עיני שמואל|טל תורה|מרומי שדה|מגיני שלמה|באר שמואל|אבי עזרי|קובץ שיעורים|קובץ שעורים|קוב"ש|'
     'קובץ הערות|קובץ ביאורים|קובץ שמועות|קובץ ענינים|קהלות יעקב|קהילות יעקב|קה"י|אור גדול|גבורת ארי|גבורות ארי|גבו"א|יד מלאכי|'
     'מצפה איתן|אילת השחר|איילת השחר|אהבת איתן|עצי ארזים|בית הבחירה|דרוש וחידוש|חכמת מנוח|חכמת שלמה|ים של שלמה|קיקיון דיונה|'
-    'רינת יצחק|מנחת חינוך|מנחת חנוך|הפלאה|ההפלאה|המקנה|כפות תמרים|כפו"ת|ברכת הזבח|פנים מאירות|מנחת אהרן|מנחת אברהם|'
+    'רינת יצחק|מנחת חינוך|מנחת חנוך|כפות תמרים|כפו"ת|ברכת הזבח|פנים מאירות|מנחת אהרן|מנחת אברהם|'
     'שערי חיים|שער חיים|מנחת אשר|משנת רבי אהרן|משנת ר\' אהרן|באר שבע|לב אריה|לב ארי\'|אורח מישור|נתיבות הקדש|נתיבות הקודש|נתיבות המשפט|'
     'ברכת אברהם|ברכת שמואל|ברכ"ש|עין יעקב|עיון יעקב|פרי מגדים|פרי חדש|אבני נזר|אבני מילואים|אבני מלואים|קצות החושן|קצות החשן|'
     'חזון איש|חזו"א|דברי יחזקאל|דברי מלכיאל|אמרי משה|זכר יצחק|שב שמעתתא|עמודי אש|עמודי אור|שיטה מקובצת|נחל יצחק|שלמי נדרים|שלמי חגיגה|ראשית ביכורים|ישרש יעקב|'
@@ -16741,7 +16743,7 @@ _WORKS_NAMED_BY_A_PHRASE = tuple((
     'משאת משה|מקראי קודש|אור חדש|תורת חיים|מנחת יעקב|ישועות מלכו|מכתם לדוד|אילת אהבים|אהל יוסף|'
     'שדה צופים|חיים ומלך|עצי ברושים|מאמר מרדכי|דברי חיים|שיח יצחק|שפתי חכמים|בן יהוידע|ענף יוסף|עץ יוסף|תורת האדם|ישר וטוב|לקח טוב|'
     'הר המור|ברכת משה|ברכת אהרן|ברכת יצחק|עולת תמיד|מחנה לוי|שפתי חיים|דעת יוסף|פני חיים|בכור שור|'
-    'אור גדול|ארחות חיים|באר שבע|בית הבחירה|דבר שאול|דברי יחזקאל|דברי מרדכי|דמשק אליעזר|דרך חיים|הלכותיו|המקנה|מקנה|הפלאה|'
+    'אור גדול|ארחות חיים|באר שבע|בית הבחירה|דבר שאול|דברי יחזקאל|דברי מרדכי|דמשק אליעזר|דרך חיים|הלכותיו|המקנה|מקנה|הפלאה|ההפלאה|'
     'הר המוריה|זבח תודה|חברותא|חזון נחום|חכמת שלמה|חסדי דוד|טיב גיטין|יד החזקה|יפה עינים|כפות תמרים|כפת תמרים|לחם שמים|מאור גדול|'
     'מהדורא בתרא|מהדורא קמא|מנחת בכורים|משכיל לדוד|משנה אחרונה|משנה ראשונה|נחלת אבות|עין הבדולח|'
     'עמק ברכה|עץ חיים|עצי ארזים|עצמות יוסף|פורת יוסף|פחד יצחק|פני משה|פתחי נדה|קיקיון דיונה|קצות החשן|פרי משה|ראש יוסף|רב האי|'
@@ -16862,6 +16864,8 @@ def _pa_gap(words):
 
     "תוס' בפרק הגוזל בתרא (ב"ק קיג.)", "רש"י ד"ה הכי גרסינן (...)", "הרמב"ם בפיה"מ (...)".
     """
+    if words[-2:] == ['על', 'שם']:
+        return False, ()  # "נקרא עץ חיים על שם (משלי ג, יח)": because of the verse
     words = [word for word in words if word not in _PA_HONORIFICS]
     caption = ()
     for i, word in enumerate(words):
@@ -16873,7 +16877,7 @@ def _pa_gap(words):
                      or len(words) > 1 and words[0][1:] in _pa_tractate_names() and words[0][0] in 'בד'):
         words = words[1:]
         # "רש"י על הפסוק (...)"; "שמביא רש"י הפסוק (שופטים יא כט)" is the verse.
-    if words[:1] == ['על'] and words[1:] in (['פסוק'], ['הפסוק'], ['התורה'], ['קרא'], ['המשנה'], ['המשניות']):
+    if words[:1] == ['על'] and words[1:] in ([], ['פסוק'], ['הפסוק'], ['התורה'], ['קרא'], ['המשנה'], ['המשניות']):
         words = []
     if words and words[0] in ('פרשת', 'בפרשת'):  # "רש"י בפרשת ויצא (בראשית כח, טו)"
         words = words[4:]
@@ -17010,6 +17014,10 @@ def _pa_read_lead(items):
             if kind == 'work' and not gap and (size > 1 and names[0] not in _pa_books()[0] or names[0] in _pa_books()[1]):
                 back += 1  # "אין יוצאין מידי ... בדק הבית" is no title there
                 continue
+            if names[:1] and names[0] in _pa_books()[1] and at + size < len(items) and not items[at + size][1] and (
+                    _PA_REASON_RE.fullmatch(items[at + size][0])):
+                back += 1  # "התירו משום שמחת יו"ט [ביצה ח.]"
+                continue
             clear = (gap and not apart and _pa_named_alone(items, at, size, prefix, names)
                      and not (back and _pa_name_word(word).lstrip('ושדבהלמכ') == 'ר"ח'))  # "של ר"ח בראש השנה (...)"
             return _PaOwner(back, word, kind, names, clear, caption), False
@@ -17020,9 +17028,10 @@ def _pa_read_lead(items):
             after = at + 1
             while after < len(items) and items[after][0] in _PA_HONORIFICS and not items[after][1]:
                 after += 1
-            # "רש"י בגמ' (...)" is Rashi on that Gemara; "הביאו מהגמ' (...)", "דבגמ' (...)" the Gemara.
-            if not (place['prefix'] in ('', 'ב') and after < len(items) and not items[after][1]
-                    and _pa_name_at(items, after)):
+            # "רש"י בגמ' (...)" is Rashi on that Gemara; "הביאו מהגמ' (...)", "דבגמ' (...)", "דן החזו"א
+            # בגמ' (...)" the Gemara.
+            named = _pa_name_at(items, after) if after < len(items) and not items[after][1] else None
+            if not (place['prefix'] in ('', 'ב') and named and named[3] == 'writer'):
                 return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), True
         elif _PA_TALMUD_SPEECH_RE.fullmatch(word):
             return (_PaOwner(verb[0], verb[1], 'verb') if verb else None), True
@@ -18114,8 +18123,8 @@ def _pa_tanakh_owner(bracket):
         if _pa_tanakh_work_word(words[i]):
             return back, words[i]
         owner = _pa_owner(bracket)
-        if owner is not None and owner[0] <= back and not (
-                owner[2:3] == ('work',) and frozenset(owner.names) & _pa_tanakh_phrases()):
+        if owner is not None and owner[0] <= back and not (  # but "ובבית הלוי עה"ת (בראשית ג, כב)"
+                owner[2:3] == ('work',) and frozenset(owner.names) & _pa_tanakh_phrases() and words[-1] != 'עה"ת'):
             return owner
         break
     for i in range(len(words) - 2, max(-1, len(words) - 6), -1):
