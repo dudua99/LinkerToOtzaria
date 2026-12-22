@@ -191,6 +191,7 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('ובב"י (בטור יו"ד סי\' קכ"ז) כתב', "Beit Yosef, Yoreh De'ah 127"),
             ('כתב הש"ך (בח"מ סי\' כ"ח ס"ק ג\') דגם', "Siftei Kohen on Shulchan Arukh, Choshen Mishpat 28:3"),
             ('כמו שכתב הפר"ח (הובא בקצוה"ח סי\' רמ"א ס"ק ד) דגבי', "Ketzot HaChoshen on Shulchan Arukh, Choshen Mishpat 241:4"),
+            ('וכן כתב בפרי חדש (בשו"ע אה"ע סי\' קכ"ד סעיף ח\') בישוב',),
             ('במשובב נתיבות (סי\' ל"ח ס"ק ב) כתב',),
             ('הדב"ח (יו"ד סי\' ל\') כתב',),  # Divrei Chaim
             ('שו"ת הב"ח (יו"ד סי\' ל\') כתב',),
