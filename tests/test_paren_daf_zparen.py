@@ -419,6 +419,13 @@ class PrintedTractateHistoryTest(unittest.TestCase):
     def test_an_address_the_printed_tractate_lacks_is_not_linked(self):
         # Ketubot ends at daf 112: "שם קכ"ב ע"א" is neither Ketubot nor the refuted Yevamot.
         self.assert_book(*self.chain(('קכ"ב ע"א', '122a')), [(0, 'Ketubot 5a')])
+        # A bare daf without "שם" that the printed tractate lacks is the writer's own
+        # tractate again, as Sefaria read it ("בזבחים בפרק דם חטאת [צ"ד ע"ב] ...
+        # כדאמרינן [קנ"ב ע"א]" in a Shabbat compilation).
+        lines = [self.FIRST, 'ועוד אמרו שם בזה [קכ"ב ע"א] הכי']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
+                [self.daf(lines[1], 'קכ"ב ע"א', ['Yevamot 122a'])]]
+        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Yevamot 122a')])
 
     def test_a_refuted_record_is_no_antecedent(self):
         # "בשבת" may be the day: the record is dropped, and no "שם" continues it.

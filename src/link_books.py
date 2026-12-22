@@ -2813,13 +2813,19 @@ def process_batch(
                     if not any(site[0] <= raw[0] and raw[1] <= site[1] for site in printed_sites):
                         # "ובכתובות (דף ה' ע"א) ... שם (שם ו' ע"א)" after Sefaria read Yevamot 5a:
                         # the "שם" (or a bare "(דף ו' ע"א)", or "רש"י שם") continues the printed
-                        # Ketubot, never the refuted Yevamot. Its own printed address is read there (and must
-                        # exist there, with text); every check below then judges that reading.
-                        # No such address: no reading. A tractate printed at the citation itself
-                        # governs it instead (its own site, below).
-                        rebased_from = printed_correction[0]
-                        ref = quote_same_address(ref, _printed_correction_title(rr, ref, printed_correction),
-                                                 context_ref_factory)
+                        # Ketubot, never the refuted Yevamot. Its own printed address is read
+                        # there (and must exist there, with text); every check below then
+                        # judges that reading. No such address: no reading for a "שם". A
+                        # tractate printed at the citation itself governs it instead (its own
+                        # site, below).
+                        rebased = quote_same_address(ref, _printed_correction_title(rr, ref, printed_correction),
+                                                     context_ref_factory)
+                        if rebased is not None or has_raw_part_type(rr, "IBID"):
+                            rebased_from, ref = printed_correction[0], rebased
+                        # else a bare daf the printed tractate lacks ("בזבחים בפרק דם חטאת
+                        # [צ"ד ע"ב] ... כדאמרינן [קנ"ב ע"א]" in a Shabbat compilation): no "שם"
+                        # sends it to that tractate, and the writer is back in his own one.
+                        # Sefaria's reading stands, with every check below.
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
                     ref = None  # Sefaria's "שם" continued an older citation than the recovered one
