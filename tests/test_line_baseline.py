@@ -190,7 +190,9 @@ class LineBaselineTest(unittest.TestCase):
                 self.assertTrue(requires_book_context([(0, text, "")]))
         self.assertFalse(requires_book_context([(0, "שְׁמָם", "")]))
         old_lines = ["(בראשית א א)", "א", "וְשָׁם (שָׁם ב)"]
-        new_lines = [old_lines[0], "(שמות ג ד)", *old_lines[1:]]
+        # Without a bracket only the NER can tell that it cites; with one it is never probed
+        # (moves_ibid_context, test_batch_boundary_state).
+        new_lines = [old_lines[0], "שמות ג ד", *old_lines[1:]]
 
         def old_gate(rows):  # the gate before pointing was read
             return any(line_baseline._IBID_TOKEN_RE.search(content or "") for _i, content, _c in rows)

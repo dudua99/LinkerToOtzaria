@@ -331,6 +331,9 @@ class ReportedLineTest(unittest.TestCase):
             records = link_books.process_batch(linker, link_books.BookKey("Sefaria", "תוספות על עירובין"),
                                                [(0, content, None)], lambda _line: None,
                                                context_ref_factory=_Daf)[0]
+        for cached in (link_books._fused_daf_books, link_books._pa_tractate_names, link_books._pa_bavli_names,
+                       link_books._paren_daf_pattern):
+            cached.cache_clear()  # read from this fixture's few tractates
         return [(r.target_ref, content[r.start:r.end]) for r in records]
 
     def test_the_address_is_linked(self):

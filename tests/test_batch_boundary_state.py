@@ -220,7 +220,11 @@ class IncrementalProbeTest(unittest.TestCase):
                      "(ק<small>\u05b4</small>\u05b4ד ע\"ב)"):
             if lb._BP_UNPLACED_DAF_RE.search(lb._fp_plain(text)) or lb.is_heading_line(text):
                 self.assertTrue(lbl.moves_ibid_context(text), text)
-        self.assertFalse(lbl.moves_ibid_context("ועוד בזה (שם שם יג)"))
+        # An address read from the text, "שם" too, is what the next "שם" goes on from.
+        for text in ("ועוד בזה (שם שם יג)", "כדאיתא [ברכות ה ע\"א]"):
+            self.assertTrue(lbl.moves_ibid_context(text), text)
+        self.assertFalse(lbl.moves_ibid_context("ועוד בזה שם שם יג"))
+
 
 class BothAmudimTest(unittest.TestCase):
     def test_both_amudim_with_a_geresh_do_not_crash(self):
