@@ -16682,7 +16682,7 @@ _PA_NOT_WORKS = frozenset((
     'מעשה רב|כתר מלכות|כתוב שם|תנא דבי אליהו|ידי משה|מתנות כהונה|אורים ותומים|הלכות שבת|תרומת הדשן|על אברהם|'
     'מחצית השקל|אור החמה|ישראל קדושים|תורת אמך|דרכה של תורה|דברי שלום ואמת|חמשה חומשי תורה|סדר אליהו זוטא|עולת ראיה|'
     'פרי עץ הדר|שיחת שדים|פרשת דרכים|בין המצרים|בית ישראל|בן סירא|שאילת שלום|הלכות שחיטה|סדר היום|שלח תשלח|'
-    'פתיל תכלת|אם למקרא|בדיקת הסכין|איזהו מקומן|עמו אנכי בצרה|כף אחת|בדק הבית|אגרא דכלה|על יוסף|מגילת תענית|תורת העולה|שמלה חדשה').split('|'))
+    'פתיל תכלת|אם למקרא|בדיקת הסכין|איזהו מקומן|עמו אנכי בצרה|כף אחת|בדק הבית|אגרא דכלה|על יוסף|מגילת תענית|תורת העולה|שמלה חדשה|בתי הנפש').split('|'))
 
 # The names of works as they are printed before an address: the library's own titles, and works
 # it cites and does not hold, that Sefaria lacks or spells otherwise. A name is here only if it
@@ -18285,8 +18285,10 @@ def _pa_tanakh_named_before(content, text, at, open_at):
             continue
         if (_paren_daf_owned_word(word) or _paren_daf_author_title(words, i) or _pa_tanakh_work_word(word)):
             return None
-    if not scripture and _paren_daf_work_named(words):
-        return None  # "ועיין בשפת אמת במדבר (ה, ו)"
+    named = _pa_name_at([(word, '') for word in reversed(words)], 0)
+    if not scripture and named and named[0] > 1 and (
+            named[3] == 'writer' or named[2][0] in _pa_books()[0] - _pa_books()[1]):
+        return None  # "ועיין עבד המלך יהושע (יב, ז)"; but "יבואו מקראי קודש בישעיה (מה, טז)"
     last = words[-1] if words else None
     placed = scripture or (boundary != 'comma' if last is None else
                            last in _PA_TANAKH_PLACE_LEADS or last.lstrip('ו') in _PA_TANAKH_PLACE_LEADS)
