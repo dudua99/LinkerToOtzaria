@@ -97,6 +97,9 @@ class PrintedHalachaAddressTest(unittest.TestCase):
              "Mishneh Torah, Repentance 3:2"),
             ('פסק הרמב"ם (פ"א מה\' אישות ה"ד ופט"ו מה\' מכירה ה"ה) דכל', "Mishneh Torah, Marriage 1:4",
              "Mishneh Torah, Sales 15:5"),
+            ('ועיין ברמב"ם (פ"ז מהל\' בכורות הל\' ז\' ח\') דהוי', "Mishneh Torah, Firstlings 7:7-8"),
+            ('וכן מבואר ברמב"ם (פ"א ה"א מהלכות חו"מ) לענין', "Mishneh Torah, Leavened and Unleavened Bread 1:1"),
+            ('דעת הרמב"ם (פ"ח מה\' תמורה הנ"ל) דהניח', "Mishneh Torah, Substitution 8"),
             ('כתב הרמב"ם (הל\' יו"ט פ"ו הי"ד-ט"ו) אבל היום', "Mishneh Torah, Rest on a Holiday 6:14-15"),
         ])
 
@@ -164,6 +167,7 @@ class PrintedHalachaAddressTest(unittest.TestCase):
              "Netivot HaMishpat, Beurim on Shulchan Arukh, Choshen Mishpat 363:3"),
             ('כמבואר (או"ח סי\' ש"ח במג"א סק"ה) דמותר', "Magen Avraham 308:5"),
             ('עיין (מג"א סי\' ש"ח ס"ק ה, ובמ"ב ס"ק י) דמותר', "Magen Avraham 308:5", "Mishnah Berurah 308:10"),
+            ('א"ר (סי\' ש"ו ס"ק ה\', "ונראה לי דמי שאוכל, מותר"), פוסקים', "Eliyah Rabbah on Shulchan Arukh, Orach Chayim 306:5"),
             ('כתב הש"ך ביו"ד (סי\' רנ"ח ס"ק י"ד) דהקדש', "Siftei Kohen on Shulchan Arukh, Yoreh De'ah 258:14"),
             # The code's se'if is not his note, and his note is not the code's se'if.
             ('כתב הב"ש (אה"ע סי\' ד\' סעיף ב) דכהן', "Beit Shmuel 4"),
@@ -179,6 +183,7 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('וכתב המג"א בשם הב"י (או"ח סי\' רמ"ח) דמותר',),
             ('והקשה על הט"ז (או"ח סי\' תפ"א ס"ק ב) דלמה', "Turei Zahav on Shulchan Arukh, Orach Chayim 481:2"),
             ('במחצית השקל (מג"א סי\' ב\' ס"ק ג) כתב',),
+            ('כבר כתב הנוב"י (מובא בפ"ת יו"ד סי\' קפ"ד סק"ג) דהיינו', "Pitchei Teshuva on Shulchan Arukh, Yoreh De'ah 184:3"),
             ('במשובב נתיבות (סי\' ל"ח ס"ק ב) כתב',),
             ('הדב"ח (יו"ד סי\' ל\') כתב',),  # Divrei Chaim
             ('שו"ת הב"ח (יו"ד סי\' ל\') כתב',),
@@ -209,6 +214,9 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('בשו"ת חת"ס (או"ח סי\' ק"פ) דייק', "Responsa Chatam Sofer, Orach Chayim 180"),
             ('נוב"ת (יו"ד סי\' נ"ו) - אם היה', "Noda BiYehudah II, Yoreh Deah 56"),
             ('בנוב"י (יו"ד סי\' נ"ו) כתב',),  # of its two series, which?
+            ('והנוב"י (מהדו"ק אה"ע סי\' ס"ב ד"ה ואחר) הביא', "Noda BiYehudah I, Even HaEzer 62"),
+            ('נוב"י (תניינא יו"ד סי\' נ"ז) - ואף', "Noda BiYehudah II, Yoreh Deah 57"),
+            ('חת"ס (תניינא יו"ד סי\' נ"ז) - ואף',),
         ])
 
     def test_numberings_a_quotation_must_settle(self):

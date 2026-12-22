@@ -17617,12 +17617,13 @@ _PA_JOIN_RE = re.compile(r"[ ]*(?:[;,.][ ]*|[ ](?=ו)|(?<=[.:])[ ]+)")
 _PA_SPACE_LISTS = frozenset({'tanakh'})
 _PA_SPACED_LISTS = frozenset({'bavli'})
 _PA_SPACE_JOIN_RE = re.compile(r"[ ]+")
-# "(או"ח סי' ג ד"ה כתב עוד)": after an address of these families the heading quoted ends the bracket.
+# "(או"ח סי' ג ד"ה כתב עוד)", "(סי' ש"ו ס"ק ה', "ונ"ל דמי שאוכל")": after an address of these families
+# a heading or words quoted from it end the bracket.
 _PA_CAPTIONED = frozenset({'halacha'})
-_PA_CAPTION_TAIL_RE = re.compile(r"[ ,]+[וב]{0,2}(?:סוף |ס)?ד\"ה .*")
+_PA_CAPTION_TAIL_RE = re.compile(r'[ ,]+[וב]{0,2}(?:סוף |ס)?ד"ה .*|[ ]*,[ ]*"[א-ת]+(?:["\'][א-ת]*)?[ ].*')
 _PA_TAIL_RE = re.compile(
     r"[ .,;:]*(?:(?:וש\"נ|והלאה|ואילך|ו?ראה ערכו|ו?ע\"ש|ו?עיי\"ש|ו?עיין שם|ועוד|וע\"ש היטב|וכו'|ובכ\"מ|"
-    r"וראה שם עוד|ו?שם|ב?(?:משנה|מתני'|גמ'|גמרא))[ .,;]*)?")
+    r"וראה שם עוד|הנ\"ל|לשונו מובא (?:לעיל|לקמן)|ו?שם|ב?(?:משנה|מתני'|גמ'|גמרא))[ .,;]*)?")
 
 
 class _PrintedBracket:
@@ -20113,6 +20114,8 @@ _PA_HALACHA_WORKS = {
     'chayei adam': ('חיי אדם|חיי-אדם|חיי"א|חי"א|ח"א', {'': 'Chayyei Adam'}, 'seif'),
     'chinukh': ('ספר החינוך|ספר החנוך|חינוך|חנוך|ס\' החינוך|ס\' החנוך|בעל החינוך', {'': 'Sefer HaChinukh'}, 'siman'),
     'minchat chinukh': ('מנחת חינוך|מנחת-חינוך|מנ"ח|מנח"ח|מנחת חנוך|מנחת החינוך|מנחת החנוך', {'': 'Minchat Chinukh'}, 'loose'),
+    # Two series; one has to be printed ("בנוב"י (מהדו"ת יו"ד סי' ב)").
+    'noda biyehudah': ('נוב"י|נו"ב|נודע ביהודה|נודע ביהודא', {}, ''),
     # Named like the works above, and not in the library.
     '': ('משובב נתיבות|משובב|חלקת יעקב|פרי מגדים|פמ"ג|חידושי בתרא|פתחי תשובה החדש', {}, ''),
     # Responsa numbered inside the sections of the code.
@@ -20227,6 +20230,10 @@ _PA_HALACHA_COUNTED = {
     'chinukh': re.compile(rf"[ב]?(?:מצוה|מצוות|מצות|מצ'|מ'|סי'|סימן)[ ]+(?P<num>{_PA_HALACHA_NUM})"),
     'chokhmat adam': re.compile(rf"[ב]?(?:כלל|כ')[ ]+(?P<num>{_PA_HALACHA_NUM})"),
 }
+_PA_HALACHA_SERIES_RE = re.compile(
+    r"(?:(?P<first>מהדו\"ק|מהד\"ק|מה\"ק|מ\"ק|מהדורא קמא|קמא|ק')|(?P<second>מהדו\"ת|מהד\"ת|מה\"ת|מ\"ת|מהדורא תניי?נא|תניי?נא|ת'))"
+    r"(?![א-ת\"'])[ ,]*")
+_PA_HALACHA_RULE_RE = re.compile(r"ב?(?:מצו|מצ'|מ'|כלל|כ')")
 _PA_HALACHA_COUNTED.update({'minchat chinukh': _PA_HALACHA_COUNTED['chinukh'],
                             'chayei adam': _PA_HALACHA_COUNTED['chokhmat adam']})
 # 270-275, 298, 304, 344 are written so as not to read as words.
@@ -20414,7 +20421,7 @@ def _pa_halacha_chayei_adam(bracket, rule, second):
     return proved[0] if len(proved) == 1 else None
 
 
-def _pa_halacha_code_ref(bracket, work, part, weak, siman, second):
+def _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart):
     if work == '' or work == 'shaarei teshuvah' and _PA_HALACHA_OTHER_GATES_RE.search(bracket.lead_text[-60:]):
         return None
     _, outer, before, shared = _pa_halacha_before(bracket, _PA_HALACHA_WORK_OF)
@@ -20431,7 +20438,7 @@ def _pa_halacha_code_ref(bracket, work, part, weak, siman, second):
     elif outer not in (None, work):
         if work in ('sa', 'tur') and _PA_HALACHA_WORKS[outer][2] in ('note', 'loose') and (second is None or second[0] == 'note'):
             work = outer  # "הט"ז (ש"ע או"ח סי' א' סק"ג)"
-        elif outer not in ('sa', 'tur'):
+        elif not apart and outer not in ('sa', 'tur') and not work.startswith(outer):
             return None  # "במחצית השקל (מג"א סי' ב ס"ק ג)"
     if (work == outer == 'chelkat mechokek' and part is None and not (second and second[0] == 'note')
             and re.search(r'(?<!ה)ח"מ[ ]*$', bracket.lead_text)):
@@ -20485,12 +20492,19 @@ def _pa_halacha_second(text, pos, close):
 def _pa_halacha_code(bracket, pos, prev):
     text, close = bracket.text, bracket.close
     prev = prev if prev and prev[0] == 'halacha' and prev[1] != 'rambam' and prev[2] in (None, '', *_SA_PARTS) else None
-    alone = prev is None and _PA_HALACHA_BEFORE_RE.search(text, max(0, bracket.open - 40), bracket.open) is not None
+    # "(סי' רנ"ג ס"ק נ"ח)", "(תצח, עז)", "(מצוה כ)" name neither work nor section: whose name stands before them?
+    first = _PA_HALACHA_SIMAN_RE.match(text, pos, close) if prev is None else None
+    alone = (prev is None and (_PA_HALACHA_RULE_RE.match(text, pos, close)
+                               or first is not None and (first['label'] or _pa_halacha_number(first['num'])))
+             and _PA_HALACHA_BEFORE_RE.search(text, max(0, bracket.open - 40), bracket.open) is not None)
     outer = _pa_halacha_before(bracket, _PA_HALACHA_WORK_OF).work if alone else None
+
+    # "הנוב"י (מובא בפ"ת יו"ד סי' ב)", "והנוב"י (חו"מ ק' א, וחת"ס או"ח יב)": not on the work before the bracket.
+    apart = prev is not None
 
     def reading(end, work, part, weak, siman, second):
         key = ('halacha', work, part, siman, *(second[:2] if second else ('', None)), weak)
-        return end, key, lambda: _pa_halacha_code_ref(bracket, work, part, weak, siman, second)
+        return end, key, lambda: _pa_halacha_code_ref(bracket, work, part, weak, siman, second, apart)
 
     def glossed(end):
         gloss = _PA_HALACHA_GLOSS_RE.match(text, end, close)
@@ -20500,6 +20514,11 @@ def _pa_halacha_code(bracket, pos, prev):
     name = _PA_HALACHA_WORK_RE.match(text, pos, close)
     if name is not None and _pa_halacha_prefixed(name['prefix'], name['work']):
         heads.append((_PA_HALACHA_WORK_OF[_pa_halacha_key(name['work'])], _PA_HALACHA_SEP_RE.match(text, name.end(), close).end()))
+        apart = apart or name['prefix'][-1:] in ('ב', 'מ')
+    if prev is None and (outer or _pa_halacha_before(bracket, _PA_HALACHA_WORK_OF).work if text[pos] in 'מקת' else None) == 'noda biyehudah':
+        series = _PA_HALACHA_SERIES_RE.match(text, pos, close)
+        if series is not None:
+            heads = [('noda biyehudah i' if series['first'] else 'noda biyehudah ii', series.end())]
     for work, at in heads:
         if work == 'chelkat mechokek' and name['work'] == 'ח"מ' and (outer or not _PA_HALACHA_NOTE_RE.search(text, at, close)):
             continue  # "בש"ע (ח"מ סי' ס"ו ס"ב)": Choshen Mishpat
@@ -20590,6 +20609,7 @@ _PA_HALACHA_LAW_RE = re.compile(
     rf"[וב]{{0,2}}(?:(?:סוף|ריש)[ ]+)?(?:(?:הלכות|הלכה|הלכ'|הל'|ה'|דין|דינים)[ ]*(?P<l1>{_PA_HALACHA_NUM})"
     rf"|הל?(?P<l2>\"[א-ת]|[א-ת]{{1,2}}\"[א-ת]){_PA_HALACHA_END})")
 _PA_HALACHA_LAWS_RE = re.compile(rf"[ ]*-[ ]*(?:ה\"(?=[א-ת]{_PA_HALACHA_END})|ה(?=[א-ת]\"[א-ת])|ה'[ ]*)?(?P<num>{_PA_HALACHA_NUM})")
+_PA_HALACHA_NEXT_RE = re.compile(rf"[ ]+(?P<num>{_PA_HALACHA_NUM})")
 # Also laid out by chapters in another code: the Shulchan Arukh HaRav's Hilkhot Talmud Torah.
 _PA_HALACHA_SHARED_HILKHOT = frozenset({'Torah Study'})
 
@@ -20605,6 +20625,9 @@ def _pa_halacha_law(text, pos, close):
     last = more and _pa_halacha_number(more['num'])
     if last and last > number:
         yield more.end(), number, last
+    more = _PA_HALACHA_NEXT_RE.match(text, law.end(), close)
+    if more and _pa_halacha_number(more['num']) == number + 1:
+        yield more.end(), number, number + 1  # "(פ"ז מהל' בכורות הל' ז' ח')"
 
 
 _PA_HALACHA_RAMBAM_SAID_RE = re.compile(r"(?<![א-ת\"'])[ושדכבלמה]{0,4}(?:רמב\"ם|ר\"מ|ר\"ם|מיימוני|מיימון|מימוני|מימון|רבינו|רבנו)(?![א-ת\"])")
@@ -20666,7 +20689,9 @@ def _pa_halacha_rambam(bracket, pos, prev):
     text, close = bracket.text, bracket.close
     single = prev is None
     # "(שבת פ"ב ה"ג)", without "הלכות", is his only beside his name.
-    beside = single and _PA_HALACHA_RAMBAM_BEFORE_RE.search(text, max(0, bracket.open - 40), bracket.open) is not None
+    beside = single and (
+        _PA_HALACHA_TITLE_RE.match(text, pos, close) or _PA_HALACHA_CHAPTER_RE.match(text, pos, close)
+    ) and _PA_HALACHA_RAMBAM_BEFORE_RE.search(text, max(0, bracket.open - 40), bracket.open) is not None
     prev = prev if prev and prev[0] == 'halacha' and prev[2] not in (None, '', *_SA_PARTS) else None
 
     def reading(end, work, hilkhot, chapter, law=None, last=None, bare=False):
@@ -20719,6 +20744,10 @@ def _pa_halacha_rambam(bracket, pos, prev):
             of = regex.match(text, gap, close) if not bare or work or beside or prev and prev[1] else None
             if of is not None and not (bare and (text[of.start()] != 'מ' or of.start() == of.start('name'))):
                 yield from with_laws(of.end(), keep, _PA_HALACHA_HILKHOT_OF[_pa_halacha_key(of['name'])], chapter, bare)
+        for stop, law, last in _pa_halacha_law(text, gap, close):
+            of = _PA_HALACHA_HILKHOT_RE.match(text, _PA_HALACHA_SEP_RE.match(text, stop, close).end(), close)
+            if of is not None and of['mark'][0] == 'מ':  # "(פ"ז ה"ז מהלכות חו"מ)"
+                yield reading(of.end(), keep, _PA_HALACHA_HILKHOT_OF[_pa_halacha_key(of['name'])], chapter, law, last)
         if prev and work is None:
             yield from with_laws(end, prev[1], prev[2], chapter, prev[6])  # "(הל' שבת פ"ב ה"ג, ופ"ד ה"ה)"
     if prev and prev[5]:
