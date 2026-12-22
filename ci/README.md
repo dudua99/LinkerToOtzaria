@@ -65,5 +65,9 @@ snapshot. After that every build uses the same-cycle serial contract above.
 - Resolver failed after raw NER upload: dispatch `relink.yml` in resolver-only recovery
   mode using the exact source run+attempt. This skips Kaggle and revalidates the source
   run, parent, commit, artifact, snapshot and engine fingerprint.
+- Only `publish` failed: "Re-run failed jobs" on the same run. It ships the handoff the
+  finished compute job already published; nothing is linked again.
+- The preflight says `linker-output-<request>-<attempt>` is taken: an earlier run of this
+  request already published. Re-run the same recovery run; its next attempt has its own tag.
 - A busy Oracle host is not an immediate loss of paid GPU work: resolver waits up to
   60 minutes on the real kernel lease, then fails loudly for bounded recovery.
