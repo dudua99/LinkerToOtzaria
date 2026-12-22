@@ -12,7 +12,7 @@ selected="$TMP_ROOT/release.json"
 payload="$TMP_ROOT/linker_links.zst"
 archive="$TMP_ROOT/linker_links.tar"
 
-gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/releases" -f per_page=100 \
+bash ci/gh_retry.sh gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/releases" -f per_page=100 \
   | jq -s 'add' > "$releases"
 jq -c '
   [.[]
@@ -28,8 +28,8 @@ remote_digest="$(jq -r '.assets[]|select(.name=="linker_links.zst")|.digest' "$s
 [[ "$asset_id" =~ ^[1-9][0-9]*$ ]]
 [[ "$remote_size" =~ ^[1-9][0-9]*$ ]]
 [[ "$remote_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-gh api -H 'Accept: application/octet-stream' \
-  "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" > "$payload"
+bash ci/gh_retry.sh --output "$payload" gh api -H 'Accept: application/octet-stream' \
+  "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
 [[ "$(stat -c %s "$payload")" == "$remote_size" ]]
 [[ "$(sha256sum "$payload" | cut -d' ' -f1)" == "${remote_digest#sha256:}" ]]
 zstd -q -t "$payload"

@@ -4,9 +4,9 @@ set -euo pipefail
 
 : "${SEF_TAG:?SEF_TAG is required}"
 mkdir -p inputs
-gh release download "$SEF_TAG" -R Otzaria/SefariaExport \
+bash ci/gh_retry.sh gh release download "$SEF_TAG" -R Otzaria/SefariaExport \
   -p changelog_diff.json -D inputs --clobber
-gh release download "$SEF_TAG" -R Otzaria/SefariaExport \
+bash ci/gh_retry.sh gh release download "$SEF_TAG" -R Otzaria/SefariaExport \
   -p release_metadata.json -D inputs --clobber
 if [ -n "${LIBRARY_RUN_ID:-}" ]; then
   [[ "${SEFARIA_METADATA_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]
@@ -21,14 +21,14 @@ if [ -n "${LIBRARY_RUN_ID:-}" ]; then
   [[ "${PARENT_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]]
   [[ "${SNAPSHOT_SHA256:-}" =~ ^[0-9a-f]{64}$ ]]
   SNAPSHOT_TAG="lines-snapshot-sha256-$SNAPSHOT_SHA256"
-  gh release download "$SNAPSHOT_TAG" -R Otzaria/SeforimLibrary \
+  bash ci/gh_retry.sh gh release download "$SNAPSHOT_TAG" -R Otzaria/SeforimLibrary \
     -p lines_snapshot.db.zst -D inputs --clobber
-  REMOTE_DIGEST="$(gh release view "$SNAPSHOT_TAG" -R Otzaria/SeforimLibrary --json assets \
+  REMOTE_DIGEST="$(bash ci/gh_retry.sh gh release view "$SNAPSHOT_TAG" -R Otzaria/SeforimLibrary --json assets \
     --jq '.assets[]|select(.name=="lines_snapshot.db.zst")|.digest')"
   [[ "$REMOTE_DIGEST" == "sha256:$SNAPSHOT_SHA256" ]]
   echo "$SNAPSHOT_SHA256  inputs/lines_snapshot.db.zst" | sha256sum -c -
 else
-  LIB_TAG="$(gh release view -R Otzaria/SeforimLibrary --json tagName -q .tagName)"
+  LIB_TAG="$(bash ci/gh_retry.sh gh release view -R Otzaria/SeforimLibrary --json tagName -q .tagName)"
   [[ "$LIB_TAG" =~ ^[A-Za-z0-9._-]{1,150}$ ]]
   # The DB release stopped carrying a second copy of lines_snapshot.db.zst (build
   # provenance schema_version 5 on) — the bytes only ever lived on the
@@ -38,7 +38,7 @@ else
   # there: the same fail-closed check serial mode makes above, and strictly
   # stronger than the old self-consistent descriptor compare.
   rm -f inputs/build_provenance.json
-  gh release download "$LIB_TAG" -R Otzaria/SeforimLibrary \
+  bash ci/gh_retry.sh gh release download "$LIB_TAG" -R Otzaria/SeforimLibrary \
     -p build_provenance.json -D inputs --clobber
   PROV_SNAPSHOT_SHA="$(jq -r '.snapshot_zst_sha256 // ""' inputs/build_provenance.json)"
   PROV_SNAPSHOT_TAG="$(jq -r '.snapshot_release_tag // ""' inputs/build_provenance.json)"
@@ -46,9 +46,9 @@ else
     [[ "$PROV_SNAPSHOT_TAG" == "lines-snapshot-sha256-$PROV_SNAPSHOT_SHA" ]] || {
       echo "::error::$LIB_TAG build_provenance.json snapshot tag does not match its snapshot digest" >&2; exit 1;
     }
-    gh release download "$PROV_SNAPSHOT_TAG" -R Otzaria/SeforimLibrary \
+    bash ci/gh_retry.sh gh release download "$PROV_SNAPSHOT_TAG" -R Otzaria/SeforimLibrary \
       -p lines_snapshot.db.zst -D inputs --clobber
-    REMOTE_DIGEST="$(gh release view "$PROV_SNAPSHOT_TAG" -R Otzaria/SeforimLibrary --json assets \
+    REMOTE_DIGEST="$(bash ci/gh_retry.sh gh release view "$PROV_SNAPSHOT_TAG" -R Otzaria/SeforimLibrary --json assets \
       --jq '.assets[]|select(.name=="lines_snapshot.db.zst")|.digest')"
     [[ "$REMOTE_DIGEST" == "sha256:$PROV_SNAPSHOT_SHA" ]]
     echo "$PROV_SNAPSHOT_SHA  inputs/lines_snapshot.db.zst" | sha256sum -c -
@@ -57,9 +57,9 @@ else
     # and their provenance (schema_version <= 4) names no pre-release. Keeps manual
     # mode working until the latest DB release carries snapshot_release_tag, i.e.
     # from v27 on — delete this branch then.
-    gh release download "$LIB_TAG" -R Otzaria/SeforimLibrary \
+    bash ci/gh_retry.sh gh release download "$LIB_TAG" -R Otzaria/SeforimLibrary \
       -p lines_snapshot.db.zst -D inputs --clobber
-    REMOTE_DIGEST="$(gh release view "$LIB_TAG" -R Otzaria/SeforimLibrary --json assets \
+    REMOTE_DIGEST="$(bash ci/gh_retry.sh gh release view "$LIB_TAG" -R Otzaria/SeforimLibrary --json assets \
       --jq '.assets[]|select(.name=="lines_snapshot.db.zst")|.digest')"
     [[ "$REMOTE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
     [[ "$(sha256sum inputs/lines_snapshot.db.zst | cut -d' ' -f1)" == "${REMOTE_DIGEST#sha256:}" ]]
