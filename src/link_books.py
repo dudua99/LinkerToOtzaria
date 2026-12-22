@@ -3709,8 +3709,9 @@ def process_batch(
         # The later passes read an address whose book stands before its bracket: "בירושלמי
         # דביצה (פ"ב ה"ד)", "בזוהר (ח"א צג ע"ב)", "בישעיה (א, ב)".
         for cites, blocked, more in (
-                # "בתוס' ב"ב (דף מט ע"ב ד"ה כדרב כהנא)": Tosafot, not the Gemara.
-                (writer_daf_citations, paren_daf_blocking_spans(doc.resolved_refs), {}),
+                # "בתוס' ב"ב (דף מט ע"ב ד"ה כדרב כהנא)": Tosafot, not the Gemara. The names printed
+                # prove it, so a reading of the model that was refused does not block it.
+                (writer_daf_citations, (), {}),
                 (printed_address_citations, (), {
                     'rejected': rejected, 'tagged': [rr.raw_entity.span.range for rr in doc.resolved_refs]}),
                 (mishnah_named_citations, (), {'rejected': rejected}),
@@ -14130,7 +14131,12 @@ def printed_bracket_sites(content, ref_factory, *, linker=None, source_title='',
     known = {(site[0], site[1]) for site in sites}
     sites += [(start, end, max(content.rfind('(', start, end), content.rfind('[', start, end)), ref.index.title, ref)
               for (start, end), ref in accepted.items() if (start, end) not in known]
-    return sites
+    # "כמ"ש התוס' בב"ק (דף י"א)": the writer's own page governs, not the Gemara's.
+    owned = [(start, end, max(content.rfind('(', start, end), content.rfind('[', start, end)), title, ref)
+             for start, end, ref in writer_daf_citations(content, [], ref_factory, linker=linker,
+                                                         source_title=source_title, source_ref=source_ref)
+             for title in (getattr(ref.index, 'base_text_titles', None) or ())[:1]]
+    return [site for site in sites if not any(site[0] < end and start < site[1] for start, end, *_ in owned)] + owned
 
 
 def _record_tractates(target_ref: str, ref_factory) -> set:
@@ -14148,7 +14154,9 @@ def printed_tractate_decision(content, site, target_ref, ref_factory, stop=None)
     """'keep', 'drop' or the Ref to re-target a record inside ``site`` to (see above)."""
     start, end, _open_at, title, new = site
     if title in _record_tractates(target_ref, ref_factory):
-        return 'keep'
+        if new is None or new.index.title == title or not re.match(rf'{re.escape(title)} \d', target_ref):
+            return 'keep'
+        return new  # the Gemara's page, where a writer's own text on it is cited
     tokens = quote_after_citation(content, end, stop)
     try:
         old = ref_factory(target_ref)

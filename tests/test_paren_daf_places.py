@@ -231,3 +231,21 @@ class WriterTest(Case):
         units = text.encode('utf-16-le')
         self.assertEqual(sorted((units[2 * r.start:2 * r.end].decode('utf-16-le'), r.target_ref) for r in records), [
             ('בכתובות (דף ז:)', 'Tosafot on Ketubot 7b:2'), ('בריש האשה שנתארמלה [דף ט"ז ע"ב]', 'Ketubot 16b')])
+
+    def test_a_record_of_the_gemara_moves_to_the_writers_page(self):
+        def links(text, anchor, parts, target):
+            cits = [citation(text, anchor, parts, [PageRef(target)])]
+            linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=cits)])
+            return [r.target_ref for r in lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'x'), [(5, text, None)],
+                                                           lambda *_: None, context_ref_factory=PageRef)[0]]
+        parts = [('NAMED', 'בכתובות'), ('NUMBERED', 'דף ז:')]
+        for text, target, expected in (
+            ('כתבו התוס\' בכתובות (דף ז:) דאין', 'Ketubot 7b', 'Tosafot on Ketubot 7b'),
+            ('כתבו התוס\' בכתובות (דף ז:) דאין', 'Tosafot on Ketubot 7b', 'Tosafot on Ketubot 7b'),
+            ('כתבו התוס\' בכתובות (דף ז:) דאין', 'Rashi on Ketubot 7b', 'Rashi on Ketubot 7b'),
+            ('כתבו התוס\' בכתובות (דף ז:) דאין', 'Shabbat 7b', 'Tosafot on Ketubot 7b'),
+            ('כדאמרינן הכא בכתובות (דף ז:) דאין', 'Ketubot 7b', 'Ketubot 7b'),
+            ('הקשו התוס\' מהא דתנן בכתובות (דף ז:) דאין', 'Ketubot 7b', 'Ketubot 7b'),
+        ):
+            with self.subTest(text=text, target=target):
+                self.assertEqual(links(text, 'בכתובות (דף ז:', parts, target), [expected])
