@@ -6,6 +6,7 @@ work before a complete address. Each is read only under positive evidence and ne
 where a writer, another work, a self-reference, another tractate or an NER citation
 owns the words.
 """
+import re
 import sys
 import types
 import unittest
@@ -250,6 +251,209 @@ class ParenDafTest(unittest.TestCase):
             with self.subTest(before=before, after=after):
                 self.assertEqual(self.cites(before + 'כדאמרינן בברכות (דף נא.) טרוקו' + after),
                                  [('בברכות (דף נא.)', 'Berakhot 51a')])
+
+
+# Sefaria raises its InputError for an address a tractate lacks ("Ketubot 122a").
+InputError = type('InputError', (ValueError,), {})
+
+
+class CommentaryRef:
+    """"Rashi on Yevamot 6a": a commentary on a Bavli amud."""
+
+    def __init__(self, text):
+        found = re.fullmatch(r'(Rashi) on (.+)', text)
+        if found is None:
+            raise ValueError(text)
+        base = DafRef(found[2])
+        self.index = NS(title=f'{found[1]} on {base.index.title}', categories=['Talmud', 'Bavli', 'Commentary'],
+                        dependence='Commentary', base_text_titles=[base.index.title])
+        self.sections, self.toSections, self.value = base.sections, base.toSections, f'{found[1]} on {base.value}'
+
+    def normal(self):
+        return self.value
+
+    def is_talmud(self):
+        return True
+
+    def is_empty(self):
+        return False
+
+    def is_range(self):
+        return False
+
+
+def sefaria_daf(text):
+    try:
+        return CommentaryRef(text) if text.startswith('Rashi on ') else DafRef(text)
+    except ValueError as error:
+        raise InputError(text) from error
+
+
+class PrintedTractateHistoryTest(unittest.TestCase):
+    """A record a printed tractate corrects is the "שם" antecedent in that tractate (PR #31 review 3)."""
+
+    setUp = ParenDafTest.setUp
+    FIRST = 'והכי אמרינן ובכתובות (דף ה\' ע"א) הכי'
+
+    @staticmethod
+    def daf(text, anchor, refs, ibid=False):
+        parts = ([('IBID', 'שם'), ('NUMBERED', anchor.split(' ', 1)[1])] if ibid
+                 else [('NUMBERED', anchor)])
+        return citation(text, anchor, parts, [DafRef(r) for r in refs], failed=not refs)
+
+    @staticmethod
+    def linker(lines, docs):
+        by_text = {text: NS(resolved_refs=refs) for text, refs in zip(lines, docs)}
+        resolver = NS(_ibid_history=NS(last_refs=[]), reset_ibid_history=lambda: None)
+        return NS(_ref_resolver=resolver, bulk_link=lambda texts, **_k: [by_text[t] for t in texts])
+
+    def book(self, lines, docs, size=100):
+        rows = [(i, text, None) for i, text in enumerate(lines)]
+        with mock.patch.object(lb, 'BATCH_LINES', size):
+            records = lb.process_book(self.linker(lines, docs), lb.BookKey('DictaToOtzaria', 'ספר'), rows,
+                                      self.fail, lambda: None, context_ref_factory=sefaria_daf)[0]
+        return [(r.line_index, r.target_ref) for r in records]
+
+    def assert_book(self, lines, docs, expected):
+        """Every batch cut, and every resume from a checkpoint, links as one batch."""
+        for size in (100, *range(1, len(lines))):
+            self.assertEqual(self.book(lines, docs, size), expected, (lines, size))
+        rows = [(i, text, None) for i, text in enumerate(lines)]
+        linker, book = self.linker(lines, docs), lb.BookKey('DictaToOtzaria', 'ספר')
+        headings = lb.heading_line_indices(rows)
+        for cut in range(1, len(rows)):
+            first = lb.IbidContext()
+            head = lb.process_batch(linker, book, rows[:cut], self.fail, context_ref_factory=sefaria_daf,
+                                    ibid_context=first, heading_lines=headings)[0]
+            resumed = lb.IbidContext()
+            resumed.restore_state(first.state(book, 0, rows[:cut], 'd' * 64), sefaria_daf, book, 0, rows[:cut], 'd' * 64)
+            tail = lb.process_batch(linker, book, rows[cut:], self.fail, context_ref_factory=sefaria_daf,
+                                    ibid_context=resumed, heading_lines=headings)[0]
+            self.assertEqual([(r.line_index, r.target_ref) for r in head + tail], expected, (lines, cut))
+
+    def chain(self, *rest, read='Yevamot'):
+        """The printed-tractate line, then "שם" lines; Sefaria reads all of them in ``read``."""
+        lines = [self.FIRST] + [f'ועוד שם (שם {address})' for address, _ in rest]
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', [f'{read} 5a'])]] + [
+            [self.daf(line, f'שם {address}', [f'{read} {daf}'], ibid=True)]
+            for line, (address, daf) in zip(lines[1:], rest)]
+        return lines, docs
+
+    def test_a_shem_after_the_corrected_record_continues_the_printed_tractate(self):
+        # Codex's reproduction: on the next line, and on the same line.
+        self.assert_book(*self.chain(('ו\' ע"א', '6a')), [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
+        line = self.FIRST + ' ועוד שם (שם ו\' ע"א)'
+        docs = [[self.daf(line, 'דף ה\' ע"א', ['Yevamot 5a']), self.daf(line, 'שם ו\' ע"א', ['Yevamot 6a'], True)]]
+        self.assertEqual(self.book([line], docs), [(0, 'Ketubot 5a'), (0, 'Ketubot 6a')])
+        # A bare "(דף ו' ע"א)" continues the same history as a "שם" (in a book whose "שם"
+        # keeps Sefaria's history across batches, requires_book_context).
+        lines = [self.FIRST, 'ועוד אמרו שם בזה (דף ו\' ע"א)']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
+                [self.daf(lines[1], 'דף ו\' ע"א', ['Yevamot 6a'])]]
+        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
+        # A chain of them, each read in the printed tractate.
+        self.assert_book(*self.chain(('ו\' ע"א', '6a'), ('ז\' ע"ב', '7b')),
+                         [(0, 'Ketubot 5a'), (1, 'Ketubot 6a'), (2, 'Ketubot 7b')])
+
+    def test_a_non_citation_between_keeps_the_correction(self):
+        # "(לך) [לי]" is transparent to the "שם" history, the correction with it.
+        line = self.FIRST + ' ואמר (לך) [לי] בזה'
+        lines = [line, 'ועוד שם (שם ו\' ע"א)']
+        docs = [[self.daf(line, 'דף ה\' ע"א', ['Yevamot 5a']),
+                 citation(line, 'לך', [('NAMED', 'לך')], [DafRef('Yevamot 50')])],
+                [self.daf(lines[1], 'שם ו\' ע"א', ['Yevamot 6a'], True)]]
+        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
+
+    def test_a_commentator_on_the_shem_follows_the_printed_tractate(self):
+        # "רש"י שם (דף ו' ע"א)" read by Sefaria's history as Rashi on the refuted Yevamot.
+        aliases = {'Yevamot': frozenset({'יבמות', 'מסכת יבמות'})}
+        mock.patch.object(lb, '_index_he_aliases', lambda title: aliases.get(title, frozenset())).start()
+        mock.patch.object(lb, '_prefix_stripped_names', lambda name: [name[i:] for i in (1, 2) if len(name) > i]).start()
+        lb._TARGET_TEXT_CACHE.clear()
+        for text, parts, expected in (
+            ('ועיין רש"י שם (דף ו\' ע"א)', [('NAMED', 'רש"י'), ('IBID', 'שם')], 'Rashi on Ketubot 6a'),
+            # Control: the refuted tractate printed again names its own Rashi.
+            ('ועיין רש"י ביבמות (דף ו\' ע"א)', [('NAMED', 'רש"י'), ('NAMED', 'ביבמות')], 'Rashi on Yevamot 6a'),
+        ):
+            lines = [self.FIRST, text]
+            anchor = text[text.index('רש"י'):text.index(')')]
+            rashi = citation(text, anchor, parts + [('NUMBERED', 'דף ו\' ע"א')],
+                             [CommentaryRef('Rashi on Yevamot 6a')])
+            docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])], [rashi]]
+            with self.subTest(text=text):
+                self.assertEqual(self.book(lines, docs), [(0, 'Ketubot 5a'), (1, expected)])
+
+    def test_a_failed_entity_inside_the_quotation_does_not_cut_it(self):
+        # The quotation after the site runs to the next resolved citation, not to a
+        # failed NER entity ("רבא") inside it.
+        def evidence(tokens, ref, **_):
+            found = any(t and 'טרוקו' in t[0] for t in tokens) and ref.normal().startswith('Shabbat')
+            return NS(proves=found, score=5 if found else 0, flipped=False)
+        mock.patch.object(lb, 'quote_evidence', evidence).start()
+        mock.patch.object(lb, '_qe_holds_run', lambda tokens, ref: evidence(tokens, ref).proves).start()
+        text = 'ואסור לעשות כן בשבת (דף ה\' ע"א) ואמר רבא טרוקו גלי'
+        site = [self.daf(text, 'דף ה\' ע"א', ['Yevamot 5a'])]
+        expected = [(0, 'Shabbat 5a')]
+        self.assertEqual(self.book([text], [site]), expected)
+        failed = citation(text, 'רבא', [('NAMED', 'רבא')], [], failed=True)
+        self.assertEqual(self.book([text], [site + [failed]]), expected)
+        # Control: a resolved citation there ends the quotation before "טרוקו".
+        resolved = citation(text, 'רבא', [('NAMED', 'רבא')], [DafRef('Yevamot 60a')])
+        self.assertNotIn((0, 'Shabbat 5a'), self.book([text], [site + [resolved]]))
+
+    def test_controls_where_nothing_was_corrected(self):
+        # Sefaria read the printed tractate itself.
+        self.assert_book(*self.chain(('ו\' ע"א', '6a'), read='Ketubot'), [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
+        # A citation in between names its own tractate: the "שם" after it is that one's.
+        lines = [self.FIRST, 'ועיין ביבמות (דף ח\' ע"א) הכי', 'ועוד שם (שם ט\' ע"א)']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
+                [self.daf(lines[1], 'דף ח\' ע"א', ['Yevamot 8a'])],
+                [self.daf(lines[2], 'שם ט\' ע"א', ['Yevamot 9a'], True)]]
+        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Yevamot 8a'), (2, 'Yevamot 9a')])
+        # The refuted tractate printed at the next citation itself governs it.
+        lines = [self.FIRST, 'ועיין ביבמות (דף ו\' ע"א) הכי']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
+                [self.daf(lines[1], 'דף ו\' ע"א', ['Yevamot 6a'])]]
+        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Yevamot 6a')])
+
+    def test_an_address_the_printed_tractate_lacks_is_not_linked(self):
+        # Ketubot ends at daf 112: "שם קכ"ב ע"א" is neither Ketubot nor the refuted Yevamot.
+        self.assert_book(*self.chain(('קכ"ב ע"א', '122a')), [(0, 'Ketubot 5a')])
+        # A bare daf without "שם" that the printed tractate lacks is the writer's own
+        # tractate again, as Sefaria read it ("בזבחים בפרק דם חטאת [צ"ד ע"ב] ...
+        # כדאמרינן [קנ"ב ע"א]" in a Shabbat compilation).
+        lines = [self.FIRST, 'ועוד אמרו שם בזה [קכ"ב ע"א] הכי']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
+                [self.daf(lines[1], 'קכ"ב ע"א', ['Yevamot 122a'])]]
+        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Yevamot 122a')])
+
+    def test_a_refuted_record_is_no_antecedent(self):
+        # "בשבת" may be the day: the record is dropped, and no "שם" continues it.
+        lines = ['ואסור לעשות כן בשבת (דף ה\' ע"א) הכי', 'ועוד שם (שם ו\' ע"א)']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
+                [self.daf(lines[1], 'שם ו\' ע"א', ['Yevamot 6a'], True)]]
+        self.assert_book(lines, docs, [])
+        # Control: no tractate printed, nothing refuted.
+        lines[0] = 'ואסור לעשות כן (דף ה\' ע"א) הכי'
+        docs[0] = [self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])]
+        self.assert_book(lines, docs, [(0, 'Yevamot 5a'), (1, 'Yevamot 6a')])
+
+    def test_the_correction_state_is_checked_on_restore(self):
+        rows = [(0, 'שורה', None)]
+        book = lb.BookKey('DictaToOtzaria', 'ספר')
+        context = lb.IbidContext()
+        context.printed_correction = ('Yevamot', DafRef('Ketubot 5a'))
+        state = context.state(book, 0, rows, 'd' * 64)
+        restored = lb.IbidContext()
+        restored.restore_state(state, DafRef, book, 0, rows, 'd' * 64)
+        self.assertEqual((restored.printed_correction[0], restored.printed_correction[1].normal()),
+                         ('Yevamot', 'Ketubot 5a'))
+        for broken in ({k: v for k, v in state.items() if k != 'printed_correction'},
+                       {**state, 'printed_correction': {'ref': 'Ketubot 5a'}},
+                       {**state, 'printed_correction': {'refuted': 1, 'ref': 'Ketubot 5a'}},
+                       {**state, 'schema': 6}):
+            with self.assertRaises(RuntimeError):
+                lb.IbidContext().restore_state(broken, DafRef, book, 0, rows, 'd' * 64)
 
 
 class _Part:

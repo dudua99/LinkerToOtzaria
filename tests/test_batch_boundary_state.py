@@ -117,6 +117,15 @@ def history_after_heading_book():
     return lines, docs
 
 
+def plain_heading_book(recurring=True):
+    """"משנה תורה:" under an anthology whose tagged "משנה תורה" heading recurs (PR #31 review 3)."""
+    lines, docs = portion_then_heading_book()
+    lines[2] = "משנה תורה:"
+    prefix = ["<h4>משנה תורה</h4>", "דברים", "<h4>משנה תורה</h4>", "דברים אחרים",
+              "<h4>משנה תורה</h4>" if recurring else "<h4>מחבר שלישי</h4>", "<h4>ילקוט ראובני</h4>"]
+    return prefix + lines, [[] for _ in prefix] + docs
+
+
 class BatchBoundaryStateTest(QuoteFixtures, unittest.TestCase):
     def setUp(self):
         super().setUp()
@@ -139,10 +148,11 @@ class BatchBoundaryStateTest(QuoteFixtures, unittest.TestCase):
 
     def test_every_batch_cut_links_a_book_like_one_batch(self):
         for make in (portion_book, heading_book, lambda: unplaced_book(False), portion_then_heading_book,
-                     emendation_after_heading_book):
+                     emendation_after_heading_book, plain_heading_book):
             lines, docs = make()
             whole = self.book(lines, docs, 100)
-            self.assertEqual(whole, [(0, "Genesis 48:8")], lines)
+            self.assertEqual(whole[1:], [], lines)
+            self.assertEqual(whole[0][1], "Genesis 48:8", lines)
             for size in range(1, len(lines)):
                 self.assertEqual(self.book(lines, docs, size), whole, (lines, size))
 
@@ -167,6 +177,26 @@ class BatchBoundaryStateTest(QuoteFixtures, unittest.TestCase):
         for size in (100, 1, 2, 3):
             self.assertEqual(self.book(lines, docs, size), [(1, "Genesis 48:8"), (3, "Genesis 48:13")], size)
 
+    def test_a_plain_heading_line_the_labels_read_is_a_boundary_too(self):
+        # "משנה תורה:" names the source of the lines under it once its tagged heading
+        # recurs: one reading of the book gives that label and the history boundary.
+        lines, docs = plain_heading_book()
+        rows = [(i, text, None) for i, text in enumerate(lines)]
+        self.assertEqual(lb.recurring_heading_labels(rows)[9], "משנה תורה")
+        self.assertIn(8, lb.heading_line_indices(rows))
+        for size in (100, 1, 2, 3):
+            self.assertEqual(self.book(lines, docs, size), [(6, "Genesis 48:8")], size)
+        # Its tagged spelling is the same boundary.
+        lines[8] = "<h4>משנה תורה</h4>"
+        self.assertEqual(self.book(lines, docs, 100), [(6, "Genesis 48:8")])
+        # Control: where the tagged heading does not recur, the plain line labels
+        # nothing and bounds nothing; the dropped portion word's history continues.
+        lines, docs = plain_heading_book(recurring=False)
+        rows = [(i, text, None) for i, text in enumerate(lines)]
+        self.assertNotIn(9, lb.recurring_heading_labels(rows))
+        self.assertNotIn(8, lb.heading_line_indices(rows))
+        self.assertEqual(self.book(lines, docs, 100), [(6, "Genesis 48:8"), (9, "Genesis 48:13")])
+
     def test_an_address_on_a_line_between_stops_the_history_as_on_the_same_line(self):
         self.assertEqual(self.book(*unplaced_book(True), 100), [(0, "Genesis 48:8")])
         self.assertEqual(self.book(*unplaced_book(False), 100), [(0, "Genesis 48:8")])
@@ -174,7 +204,7 @@ class BatchBoundaryStateTest(QuoteFixtures, unittest.TestCase):
     def test_the_state_survives_a_recycle_through_its_checkpoint(self):
         """Batch 1 resumed from batch 0's serialized state links as an unbroken run."""
         for make in (portion_book, lambda: unplaced_book(False), portion_then_heading_book,
-                     emendation_after_heading_book, history_after_heading_book):
+                     emendation_after_heading_book, history_after_heading_book, plain_heading_book):
             lines, docs = make()
             rows = [(i, text, None) for i, text in enumerate(lines)]
             linker = self.linker(lines, docs)
@@ -263,6 +293,16 @@ class IncrementalProbeTest(unittest.TestCase):
                                 ([heads[0], heads[2], heads[3]], heads, {0: True, 1: True, 2: True}),
                                 (heads, [heads[0], heads[2], heads[3]], {0: True, 1: False, 2: True, 3: True})):
             delta = self.delta(old, new, flags)
+            self.assertIsNone(delta.context_ranges, new)
+            self.assertEqual(delta.reuse, (), new)
+
+    def test_an_added_or_dropped_plain_heading_line_relinks_the_whole_book(self):
+        import line_baseline as lbl
+        lines = plain_heading_book()[0]
+        self.assertTrue(lbl.moves_ibid_context("משנה תורה:"))
+        without = lines[:8] + lines[9:]
+        for old, new, entities in ((without, lines, (6, 7, 8)), (lines, without, (6, 7, 9))):
+            delta = self.delta(old, new, {i: i in entities for i in range(len(old))})
             self.assertIsNone(delta.context_ranges, new)
             self.assertEqual(delta.reuse, (), new)
 

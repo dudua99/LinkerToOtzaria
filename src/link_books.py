@@ -45,7 +45,8 @@ from linker_artifact import (  # noqa: E402
     BookKey, LinkRecord, book_key_to_relpath, content_hash, local_heading_ref, remove_artifact, write_artifact,
 )
 from line_baseline import (  # noqa: E402
-    indices_from_ranges, placed_by_daf_headings, recurring_heading_labels, requires_book_context,
+    indices_from_ranges, placed_by_daf_headings, plain_section_heading_lines, recurring_heading_labels,
+    requires_book_context,
 )
 
 # Lines per bulk NER call. This is transport granularity: the explicit ibid context
@@ -169,9 +170,16 @@ def is_ner_eligible_line(content: str) -> bool:
 
 
 def heading_line_indices(lines) -> list[int]:
-    """The sorted indices of a book's <hN> rows, which transport_batches never sends."""
-    return sorted(line_index for line_index, content, _ in lines
-                  if is_heading_line(content) or _BP_HEADING_LINE_RE.match(content or ""))
+    """The sorted indices of a book's source boundaries: no "שם" reaches back across one.
+
+    Its <hN> rows, which transport_batches never sends, and the plain "<work>:" lines
+    that recurring_heading_labels reads as headings (plain_section_heading_lines), so
+    one reading of the book's structure gives both the label and the boundary.
+    """
+    lines = list(lines)
+    return sorted({line_index for line_index, content, _ in lines
+                   if is_heading_line(content) or _BP_HEADING_LINE_RE.match(content or "")}
+                  | set(plain_section_heading_lines(lines)))
 
 
 def transport_batches(lines, selected_indices=None):
@@ -1968,7 +1976,7 @@ class IbidContext:
     exposes the contract rather than silently making output batch-size dependent.
     """
 
-    IBID_STATE_SCHEMA = 6
+    IBID_STATE_SCHEMA = 7
 
     def __init__(self):
         self.initialized = False
@@ -1988,6 +1996,8 @@ class IbidContext:
         self.portion_context = None  # (portion Ref, word, lemma words, line)
         self.history_restored = False  # (line, end)
         self.history_stopped = False
+        # (refuted tractate title, corrected Ref): process_batch's printed_correction.
+        self.printed_correction = None
 
     def state(self, book_key, batch_start: int, batch, shard_sha256: str) -> dict:
         """The whole cross-batch state, as normalized ref strings.
@@ -2030,6 +2040,9 @@ class IbidContext:
             "history_restored": (None if self.history_restored is False
                                  else [int(self.history_restored[0]), int(self.history_restored[1])]),
             "history_stopped": bool(self.history_stopped),
+            "printed_correction": None if self.printed_correction is None else {
+                "refuted": self.printed_correction[0], "ref": self.printed_correction[1].normal(),
+            },
         }
 
     def restore_state(self, state, ref_factory, book_key, batch_start, batch, shard_sha256) -> None:
@@ -2098,6 +2111,14 @@ class IbidContext:
                 raise RuntimeError("malformed portion context state")
             portion = (ref_factory(portion["ref"]), portion["word"], tuple(portion["lemma_words"]),
                        portion["line"])
+        if "printed_correction" not in state:
+            raise RuntimeError("missing printed tractate correction state")
+        correction = state["printed_correction"]
+        if correction is not None:
+            if (not isinstance(correction, dict) or set(correction) != {"refuted", "ref"}
+                    or not isinstance(correction["refuted"], str) or not isinstance(correction["ref"], str)):
+                raise RuntimeError("malformed printed tractate correction state")
+            correction = (correction["refuted"], ref_factory(correction["ref"]))
         restored = state["history_restored"]
         if restored is None:
             restored = False
@@ -2114,6 +2135,7 @@ class IbidContext:
         self.portion_context = portion
         self.history_restored = restored
         self.history_stopped = history_stopped
+        self.printed_correction = correction
         self.initialized = True
 
     @staticmethod
@@ -2566,9 +2588,10 @@ def process_batch(
     ``heading_labels`` (from :func:`recurring_heading_labels`) names the work a
     line quotes, for recovered Tanakh citations and bare portion labels only.
     ``heading_lines`` (from :func:`heading_line_indices`, over the whole book) are
-    the <hN> rows: transport batches never carry them, yet no "שם" reaches back
-    across one. Production callers must pass it; without it only the headings
-    inside ``batch`` are seen (direct calls in tests).
+    the source boundaries: the <hN> rows, which transport batches never carry, and
+    the plain "<work>:" lines read as headings. No "שם" reaches back across one.
+    Production callers must pass it; without it only the <hN> rows inside ``batch``
+    are seen (direct calls in tests).
     """
     started = time.perf_counter()
     cpu_started = time.process_time()
@@ -2662,6 +2685,11 @@ def process_batch(
     # on that line or on any line after it (history_stopped).
     history_restored = getattr(ibid_context, "history_restored", False)
     history_stopped = getattr(ibid_context, "history_stopped", False)
+    # (refuted tractate, Ref): the preceding citation was printed as "ובכתובות (דף ה' ע"א)"
+    # and Sefaria's history read it in another tractate (printed_tractate_decision).
+    # While that corrected Ref is the "שם" antecedent, Sefaria's "שם" in the refuted
+    # tractate is read at the same address in the printed one.
+    printed_correction = getattr(ibid_context, "printed_correction", None)
     headings = sorted(set(heading_lines or ()).union(
         li for li, content, _ in batch if _BP_HEADING_LINE_RE.match(content or "")))
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
@@ -2691,6 +2719,8 @@ def process_batch(
         targum_leads = None  # lazily scan this line once, shared by its Torah citations
         emitted = {}  # id(citation) -> (index in records, code-point end) of its first record
         line_first_record = len(records)
+        printed_sites = None  # printed_bracket_sites, read once per line when first needed
+        site_spans = []  # (index in records, its own span) of a record shown over a printed site
         citations = list(recoverable_citations(linker, doc.resolved_refs, content, relative_source,
                                                context_ref_factory))
         citation_starts = sorted(rr.raw_entity.span.range[0] for rr in citations)
@@ -2769,12 +2799,39 @@ def process_batch(
                     last_ref, previous, recovered_citation, history_restored = None, None, None, False
                     history_stopped = False
                 ref = None if failed else _pick_ref(rr, last_ref)
+                resolver_reading = ref  # Sefaria's own reading, before any correction below
+                rebased_from = None
+                if (ref is not None and printed_correction is not None and dh_retry is None
+                        and previous is not None and previous[4] is not None
+                        and previous[4].normal() == printed_correction[1].normal()
+                        and _printed_correction_title(rr, ref, printed_correction) is not None):
+                    if printed_sites is None:
+                        printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+                                                              source_title=bk.canonical_he_title,
+                                                              source_ref=relative_source)
+                    raw = rr.raw_entity.span.range
+                    if not any(site[0] <= raw[0] and raw[1] <= site[1] for site in printed_sites):
+                        # "ובכתובות (דף ה' ע"א) ... שם (שם ו' ע"א)" after Sefaria read Yevamot 5a:
+                        # the "שם" (or a bare "(דף ו' ע"א)", or "רש"י שם") continues the printed
+                        # Ketubot, never the refuted Yevamot. Its own printed address is read
+                        # there (and must exist there, with text); every check below then
+                        # judges that reading. No such address: no reading for a "שם". A
+                        # tractate printed at the citation itself governs it instead (its own
+                        # site, below).
+                        rebased = quote_same_address(ref, _printed_correction_title(rr, ref, printed_correction),
+                                                     context_ref_factory)
+                        if rebased is not None or has_raw_part_type(rr, "IBID"):
+                            rebased_from, ref = printed_correction[0], rebased
+                        # else a bare daf the printed tractate lacks ("בזבחים בפרק דם חטאת
+                        # [צ"ד ע"ב] ... כדאמרינן [קנ"ב ע"א]" in a Shabbat compilation): no "שם"
+                        # sends it to that tractate, and the writer is back in his own one.
+                        # Sefaria's reading stands, with every check below.
                 if ref is not None and recovered_citation is not None and not continues_recovered_citation(
                         rr, ref, recovered_citation):
                     ref = None  # Sefaria's "שם" continued an older citation than the recovered one
                 # Restored when the "citation" proves to be no citation at all (an
                 # emendation's old reading, a bare word spelling a portion's name).
-                history_before = (last_ref, previous, recovered_citation)
+                history_before = (last_ref, previous, recovered_citation, printed_correction)
                 portion_continued = None
                 if portion_context is not None and dh_retry is None and not failed:
                     portion_continued = portion_ibid_ref(rr, *portion_context[:3])
@@ -2844,6 +2901,7 @@ def process_batch(
                     antecedent = portion_context[0]  # the dropped portion's book, proven above
                 if dh_retry is None:  # the retried citation's history is already recorded
                     previous = (line_index, end, failed, [] if failed else candidate_refs(rr), None)
+                    correction_before, printed_correction = printed_correction, None
                 # A named commentary's own address that the resolver dropped or misread:
                 # Yam shel Shelomoh perek/siman (its tractate is tagged NAMED), or a
                 # Rashi/Tosafot DH on a printed daf (retried after the ordinary paths).
@@ -2858,7 +2916,8 @@ def process_batch(
                     # Its writer and numbers are printed (or its siman is the source's own):
                     # a "שם" in it is not Sefaria's history, which the ibid guards below check.
                     named_work = sa_commentator_note_ref(
-                        content, start, end, relative_source, context_ref_factory, citation_starts)
+                        content, start, end, relative_source, context_ref_factory, citation_starts,
+                        resolver_ref=resolver_reading)
                     sa_note = named_work is not None
                 if misread_dropped and named_work is None:
                     continue
@@ -3136,7 +3195,7 @@ def process_batch(
                     if emendation or bare_word:
                         # Not a citation: transparent to the "שם" history, so the next
                         # "(שם ...)" keeps the citation before it.
-                        last_ref, previous, recovered_citation = history_before
+                        last_ref, previous, recovered_citation, printed_correction = history_before
                         opened_at = rr.raw_entity.span.range[0]
                         if history_restored is not False and (history_stopped or _BP_UNPLACED_DAF_RE.search(_fp_plain(
                                 content[history_restored[1]:opened_at] if history_restored[0] == line_index
@@ -3397,8 +3456,55 @@ def process_batch(
                         quote_before_citation(content, start), quote_after_closed(content, end, quote_stop))
                     if narrowed is not None:
                         target_ref = narrowed.normal()
+                # "ובסוכה (דף ה' ע"א)" read as Yoma 5a from Sefaria's history: the printed
+                # tractate governs its bracket (printed_tractate_decision). Decided here,
+                # before this record becomes the "שם" antecedent: a corrected record is
+                # the antecedent in the printed tractate, a refuted one is no antecedent.
+                correction = None
+                if printed_sites is None:
+                    printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+                                                          source_title=bk.canonical_he_title,
+                                                          source_ref=relative_source)
+                site = next((site for site in printed_sites
+                             if site[0] <= start and end <= site[1] and end > site[2]), None)
+                site_span = None
+                if site is not None:
+                    # Its quotation ends where the line's next printed site or resolved citation
+                    # begins (a failed NER entity inside the quotation, "ואמר רבא", does not).
+                    site_stop = min([other[0] for other in printed_sites if other[0] >= site[1]]
+                                    + [other.raw_entity.span.range[0] for other in citations
+                                       if not getattr(other, "resolution_failed", False)
+                                       and other.raw_entity.span.range[0] >= site[1]] + [len(content)])
+                    decision = printed_tractate_decision(content, site, target_ref, context_ref_factory, site_stop)
+                    if decision != 'keep':
+                        if decision == 'drop' or heading_work_contradicts(
+                                heading_labels.get(line_index) if heading_labels else None, decision,
+                                context_ref_factory):
+                            if last_ref is history_ref:
+                                last_ref = None
+                            if recovered_citation is history_ref:
+                                recovered_citation = None
+                            continue
+                        if dh_retry is None and history_ref is not None:
+                            refuted = _bavli_tractate_itself(getattr(history_ref, "index", None))
+                            if last_ref is history_ref:
+                                last_ref = decision
+                            if recovered_citation is history_ref:
+                                recovered_citation = decision
+                            history_ref = decision
+                            if refuted and _bavli_tractate_itself(decision.index) not in ([], refuted):
+                                correction = (refuted[0], decision)
+                        target_ref, relative_direction = decision.normal(), None
+                        site_span = (site[0], site[1])
+                if (correction is None and rebased_from is not None and history_ref is not None
+                        and correction_before is not None
+                        and history_ref.index.title == correction_before[1].index.title):
+                    correction = (rebased_from, history_ref)  # the next "שם" continues the printed tractate too
                 record_context = context_ref if relative_direction is not None else None
                 code_point_end = end  # the retry pass compares DH offsets in code points
+                if site_span is not None:
+                    site_spans.append((len(records), (u16_at[start], u16_at[end]) if has_non_bmp else (start, end)))
+                    start, end = site_span
                 if has_non_bmp:
                     start = u16_at[start]
                     end = u16_at[end]
@@ -3419,6 +3525,7 @@ def process_batch(
                 # antecedent; it must never seed a new commentary ibid chain.
                 if dh_retry is None:
                     previous = (*previous[:4], history_ref)
+                    printed_correction = correction
             except Exception as ce:
                 # A broken citation is OUR bug (resolver/normal()), not corpus noise —
                 # fail the book loudly (logged first) instead of silently losing a link.
@@ -3431,42 +3538,13 @@ def process_batch(
             # ends the restored history for every "שם" after it, as on its own line.
             history_stopped = bool(_BP_UNPLACED_DAF_RE.search(_fp_plain(
                 content[history_restored[1]:] if history_restored[0] == line_index else content)))
-        # "ובסוכה (דף ה' ע"א)" linked to Yoma 5a from Sefaria's history: the printed
-        # tractate governs its bracket (printed_tractate_decision). Display only; the
-        # records' "שם" history is left as it was.
-        if len(records) > line_first_record:
-            def u16(at):
-                return u16_at[at] if u16_at is not None else at
-            sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
-                                          source_title=bk.canonical_he_title, source_ref=relative_source)
-            kept = records[:line_first_record]
-            line_records = records[line_first_record:]
-            for at, record in enumerate(line_records):
-                site = next((site for site in sites if u16(site[0]) <= record.start
-                             and record.end <= u16(site[1]) and record.end > u16(site[2])), None)
-                if site is None:
-                    kept.append(record)
-                    continue
-                stop = min([u16(other[0]) for other in sites if other[0] >= site[1]]
-                           + [r.start for r in line_records if r.start >= u16(site[1])] + [u16(len(content))])
-                # quote_after_citation reads code points: map the stop back (rarely differs) to
-                # the first code point from the site's end whose UTF-16 offset reaches it.
-                if u16_at is None:
-                    stop_cp = min(max(stop, site[1]), len(content))
-                else:
-                    stop_cp = min(bisect.bisect_left(u16_at, stop, site[1]), len(content))
-                decision = printed_tractate_decision(content, site, record.target_ref, context_ref_factory, stop_cp)
-                if decision == 'keep':
-                    kept.append(record)
-                elif decision != 'drop' and not heading_work_contradicts(
-                        heading_labels.get(line_index) if heading_labels else None, decision, context_ref_factory):
-                    span = (u16(site[0]), u16(site[1]))
-                    if any(other is not record and other.start < span[1] and span[0] < other.end
-                           for other in line_records):
-                        span = (record.start, record.end)
-                    kept.append(dataclasses.replace(record, start=span[0], end=span[1],
-                                                    target_ref=decision.normal(), relative_direction=None))
-            records[:] = kept
+        # A record re-targeted by its printed tractate (above) is shown over the whole site,
+        # "ובכתובות (דף ה' ע"א)", unless another of the line's records lies in that span.
+        for at, own_span in site_spans:
+            record = records[at]
+            if any(other is not record and other.start < record.end and record.start < other.end
+                   for other in records[line_first_record:]):
+                records[at] = dataclasses.replace(record, start=own_span[0], end=own_span[1])
         # "(סימן שע"א בט"ז ס"ק ג') רוצה להוכיח ...": a comment's opening note address that
         # the model left untagged (Otzaria/otzaria#7642). Only where no citation of the
         # model touches it; it enters no "שם" history.
@@ -3527,6 +3605,7 @@ def process_batch(
         ibid_context.portion_context = portion_context
         ibid_context.history_restored = history_restored
         ibid_context.history_stopped = history_stopped
+        ibid_context.printed_correction = printed_correction
     if metrics is not None:
         finished = time.perf_counter()
         metrics.update({
@@ -12981,6 +13060,26 @@ def _sa_note_opens_lemma(content, end, candidate, within=None) -> bool:
                for k in range(len(words) - 1))
 
 
+def _sa_note_own_words(content, end, stop=None, heading=False):
+    """Tokens of the words that continue a cited note in its own sentence, else [].
+
+    Not past the sentence's end right after the citation ("סקל"ד. ולענ"ד ..."), not
+    after a bracketed source note ("... [ש"ך סק"ט] וזה שכתב": the writer goes on in
+    his own words; a comment's opening note is followed by its lemma, ``heading``),
+    and not into the writer's own voice ("... סק"ז והא ודאי דרבנו פסק ...", QA #7642)
+    or the line's next citation (``stop``).
+    """
+    lead = re.match(rf"(?:\s|{_QUOTE_HTML_TAG}|[)\],'\"])*", content[end:])
+    if re.match(r"[.:;(\[]", content[end + lead.end():end + lead.end() + 1] or "."):
+        return []  # the words after the citation are another sentence's
+    if not heading and re.search(r"[)\]]", _QUOTE_HTML_TAG_RE.sub("", lead.group())):
+        return []  # a bracketed source note: the words after it are the writer's own
+    voice = _SA_AUTHOR_VOICE_RE.search(content, end)
+    if voice is not None and (stop is None or voice.start() < stop):
+        stop = voice.start()
+    return quote_after_citation(content, end, stop)
+
+
 def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_factory, stop=None,
                               heading=False):
     """The se'if katan next to the printed one (at most two away) that the adjoining quotation proves.
@@ -12993,16 +13092,7 @@ def _sa_note_quoted_neighbour(content, end, candidate, title, siman, note, ref_f
     must hold no run of them, and exactly one neighbour must hold the proving run.
     Otherwise None: the printed note stands.
     """
-    lead = re.match(rf"(?:\s|{_QUOTE_HTML_TAG}|[)\],'\"])*", content[end:])
-    if re.match(r"[.:;(\[]", content[end + lead.end():end + lead.end() + 1] or "."):
-        return None  # the words after the citation are another sentence's
-    if not heading and re.search(r"[)\]]", _QUOTE_HTML_TAG_RE.sub("", lead.group())):
-        return None  # a bracketed source note: the words after it are the writer's own
-    # The writer's own voice is no quotation: "... סק"ז והא ודאי דרבנו פסק ..." (QA #7642).
-    voice = _SA_AUTHOR_VOICE_RE.search(content, end)
-    if voice is not None and (stop is None or voice.start() < stop):
-        stop = voice.start()
-    tokens = quote_after_citation(content, end, stop)
+    tokens = _sa_note_own_words(content, end, stop, heading)
     if not tokens or not _qe_may_prove(tokens) or _qe_holds_run(tokens, candidate) or _sa_note_opens_lemma(
             content, end, candidate):
         return None
@@ -13090,15 +13180,21 @@ def _sa_unnamed_heading_note(content, start, end, source_ref, ref_factory, start
     return proven[0], start, new_end
 
 
-def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_factory, stop=None):
+def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_factory, stop=None,
+                       resolver_ref=None, heading=False):
     """``candidate`` (note X) unless the siman also has note 100 + X; then the one the
     adjoining words (after the citation, or before it) prove while the other holds no
     run of them, or the one whose authorities the writer says the note brings.
     Undecided, the printed X stands ("עש"ך סקי"ב" in Netivot on 46 is 46:12, the
     Shakh's quoted words abbreviated past matching; four of five such notes in a
-    whole-library sample were X), unless the words hold a run of 100 + X and none
-    of X: then 100 + X, the resolver's own reading of the letters ("הש"ך בח"מ סי'
-    ס"ו סקל"ד" in Avnei HaEfod is 66:134, "בשעת חופה")."""
+    whole-library sample were X).
+
+    The words are the citation's own: the sentence it closes ("משעת כניסה לחופה ...
+    וכן פירש הש"ך בח"מ סי' ס"ו סקל"ד" in Avnei HaEfod) or the words that continue it
+    (_sa_note_own_words), never the writer's next sentence ("סקל"ד. ולענ"ד ...").
+    Short of proof, they may only confirm the resolver's own reading of the letters
+    (``resolver_ref``), never overturn it: 100 + X when the resolver read 100 + X and
+    they hold a run of it and none of X (Avnei HaEfod's 66:134)."""
     try:
         other = ref_factory(f"{title} {siman}:{100 + note}")
     except Exception as error:
@@ -13115,7 +13211,9 @@ def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_
         for chosen, rejected in ((candidate, other), (other, candidate)):
             if found[id(chosen)] == len(brought) and found[id(rejected)] == 0:
                 return chosen
-    after = quote_after_citation(content, end, stop)
+    # Words after the citation count only in its own sentence (_sa_note_own_words): never
+    # the writer's next sentence or his own voice ("סקל"ד. ולענ"ד ..."), to prove or to veto.
+    after = _sa_note_own_words(content, end, stop, heading)
     before = quote_before_citation(content, start)
     def proves(ref):
         return quote_evidence(after, ref).proves or quote_evidence(before, ref, anchored="free").proves
@@ -13124,8 +13222,11 @@ def _sa_hundred_or_note(content, start, end, candidate, title, siman, note, ref_
     for chosen, rejected in ((candidate, other), (other, candidate)):
         if proves(chosen) and not holds(rejected):
             return chosen
-    if holds(other) and not holds(candidate):
-        return other  # the words are note 100 + X's, short of proving it, as the resolver read it
+    if (resolver_ref is not None and getattr(getattr(resolver_ref, "index", None), "title", None) == title
+            and list(getattr(resolver_ref, "sections", ())) == [siman, 100 + note]
+            and list(getattr(resolver_ref, "toSections", ())) == [siman, 100 + note]
+            and holds(other) and not holds(candidate)):
+        return other  # the citation's own words are note 100 + X's, as the resolver read it
     return candidate
 
 
@@ -13170,7 +13271,7 @@ def _sa_note_names(ref, names) -> int:
                if re.search(r'(?<![א-ת"])[ובדהלמש]{0,3}' + re.escape(name) + r'(?![א-ת])', plain))
 
 
-def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts=()):
+def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts=(), resolver_ref=None):
     """(Ref, start, end) of a Taz/Shakh se'if katan cited with its siman and section.
 
     The siman is printed before ("סימן שע"א בט"ז ס"ק ג'") or after the writer
@@ -13179,7 +13280,8 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     printed (יו"ד / או"ח ...) or is the source commentary's single Shulchan Arukh
     section. A printed number's label ("סימן ט"ז ס"ק ג'") means ט"ז / ש"ך is a
     numeral. The se'if katan must exist with text. Otherwise None: the ordinary
-    paths decide.
+    paths decide. ``resolver_ref`` is the resolver's own reading of the citation, if any
+    (_sa_hundred_or_note).
     """
     if ref_factory is None:
         return None
@@ -13274,7 +13376,8 @@ def sa_commentator_note_ref(content, start, end, source_ref, ref_factory, starts
     if after["n3"] and len(note_letters) >= 2:
         # "סקי"ג" is note 13, or 113 written without its ק: when the siman has both,
         # the quoted words, or the authorities the note is said to bring, may choose 113.
-        chosen = _sa_hundred_or_note(content, start, new_end, candidate, title, siman, note, ref_factory, stop)
+        chosen = _sa_hundred_or_note(content, start, new_end, candidate, title, siman, note, ref_factory, stop,
+                                     resolver_ref, at_heading)
         if chosen is not candidate:
             return chosen, start, new_end  # the quotation chose note 100 + X
     neighbour = _sa_note_quoted_neighbour(content, new_end, candidate, title, siman, note, ref_factory,
@@ -15436,6 +15539,41 @@ def quote_same_address(ref, title, ref_factory):
             or list(other.toSections) != list(ref.toSections) or not target_has_text(other)):
         return None
     return other
+
+
+def _printed_correction_title(rr, ref, correction):
+    """The work ``ref`` is read in once a printed tractate refuted Sefaria's history, else None.
+
+    ``correction`` is process_batch's (refuted tractate, corrected Ref). Applies to a
+    citation whose tractate came from that history: it prints only "שם", numbers and
+    at most a writer ("(שם ו' ע"א)", "(דף ו' ע"א)", "רש"י שם"), never the refuted
+    tractate's own name, and Sefaria read it in the refuted tractate or in a
+    commentary on it ("Rashi on Yevamot 6a" is "Rashi on Ketubot 6a").
+    """
+    refuted, corrected = correction[0], correction[1].index.title
+    parts = list(getattr(rr.raw_entity, "raw_ref_parts", ()))
+    types = {getattr(getattr(part, "type", None), "name", None) for part in parts}
+    if not types or not types <= {"IBID", "NUMBERED", "NAMED"} or types == {"NAMED"}:
+        return None
+    title = getattr(getattr(ref, "index", None), "title", None) or ""
+    if title == refuted:
+        target = corrected
+    elif title.endswith(" on " + refuted) and refuted in (getattr(ref.index, "base_text_titles", None) or ()):
+        target = title[:-len(refuted)] + corrected
+    else:
+        return None
+    if "NAMED" in types:
+        try:
+            aliases = _index_he_aliases(refuted)
+            for part in parts:
+                if getattr(getattr(part, "type", None), "name", None) != "NAMED":
+                    continue
+                name = _alias_text(getattr(part, "text", ""))
+                if name in aliases or any(n in aliases for n in _prefix_stripped_names(name)):
+                    return None  # "ביבמות שם": the refuted tractate printed again
+        except ModuleNotFoundError:  # unit tests without Sefaria's library
+            return None
+    return target
 
 
 def quote_untitled_address(rr) -> bool:
