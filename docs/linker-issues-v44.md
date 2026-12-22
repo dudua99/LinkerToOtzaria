@@ -319,6 +319,36 @@ All counts are of the last full run (2,831,110 records).
   sermons), so the portion is linked only beside three words of its own.
 - `כי תצא אש` and `אחרי מות משה` are other verses, not portions.
 
+### "שם" after a printed address (`printed_ibid_citations`, `tests/test_printed_ibid.py`)
+- The line's citations are read once more in printed order, after every pass: each complete
+  address, whoever read it, is the *place* the next `שם` goes on from. The place, with what
+  is known against it, is kept in `IbidContext.printed_place` (state schema 7), so batch cuts
+  and checkpoints change nothing. The resolver's own history is not touched.
+- An existing `שם` link after an address the resolver never saw is read again from that
+  address, or dropped (`(שמואל א כח, יא) ... (שם י"ט)` was Psalms 19). After an address the
+  resolver did see, its `שם` links stay as they are.
+- A bracket that opens with `שם` and has no link is read by the printed-address families as if
+  the place stood in the same bracket: `(שם ו ע"ב)`, `(שם שם ב)`, `(שם פסוק ג)`, `(שם פ"ב מ"ג)`,
+  `[שם]`. `(שם ה)` after a verse is a chapter or a verse: the one that exists, or that the
+  quoted words are in. A bare `(שם)` after a verse is that verse, or the verse of its chapter
+  quoted there; with no quotation it is left alone.
+- What needs a proof (the quoted words, or a chapter of that tractate named before the
+  bracket): a writer or another work named on the way, a place that is a commentator's, a
+  bracket of several books, `דכתיב (שם)` after a page and `אמרו חז"ל (שם)` after a verse, a
+  bracket closing an extract that quotes a verse of its own, `[שם]` opening a gloss, and
+  an address after a citation that was not placed (`(שם)` alone there is that citation, and
+  stays unlinked). A heading ends the chain. A footnote has a
+  chain of its own.
+- `line_baseline.moves_ibid_context` flags every line with a bracket: such a line may move the
+  place even where the NER found nothing.
+
+### "לעיל", "לקמן" before a page (`relative_page_citations`, `tests/test_printed_ibid.py`)
+- `התוס' לקמן (דף ל"ח ע"א)` in a book on one tractate, at a line whose own page is known, when
+  the page is on the side the word names. A writer right before the word owns the page. A
+  writer, a book or another tractate named earlier in the sentence needs the quotation.
+  `בפירקין דלעיל (...)` keeps its own rules, `כמ"ש לקמן (...)` is the writer's own note, and a
+  book named `X על מסכת Y` stays unplaced (`talmud_positions`).
+
 ## Not fixed (open)
 
 - Verse quotations in the Talmud without an address (needs a QUOTATION
