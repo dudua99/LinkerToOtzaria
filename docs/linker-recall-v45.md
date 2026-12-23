@@ -76,7 +76,7 @@ read it as the whole daf 2. The quoted words decide; then `ריש`, which is the
 his other pages (`_daf_four_b_custom`): on the same line `ד' כ"ב ע"ב` or `(דף עב)` make it daf 2 and `(כ"ב ב')` makes it
 4b, and so does a book that prints bare sides throughout (`_DAF_BARE_SIDE_BOOKS`). With none of these it is not linked.
 `(דף ד' ב')` is 4b: there `ד'` cannot be the word `דף`.
-The custom is evidence: over the 601 such links of the library, where the quotation decides, it was 4b 146 times
+The custom is evidence: over such links of the library, where the quotation decides, it was 4b 146 times
 against 6 in books that print bare sides (101 against 3 with such a page on the line), and 15 against 34 in books
 whose `ד'` is the word `דף`.
 
@@ -242,6 +242,7 @@ All counts are of the last full run (2,831,110 records).
 - `(במדבר ה, ג) ... (מכות יג.) ... (שם ב)` is the verse cited before the page only where its own words, three or more, stand
   beside the bracket. So too the page of the tractate discussed, past another one cited on the way (`(שבועות מז.) ... (ב"מ צז:)
   ... (שם מח.)`), when the words quoted are not on the page of the last one; `(שם ע"ב)` is always the other side of the last page.
+  `(שם שם ב)` never goes back over the chapter cited last: the Gemara that expounds a verse holds its words too.
 - `(סוטה ז.) ... וכתב רש"י (שם ח.)`: a writer named right before the bracket is no other place on the way. The link is to his own text
   there, or there is none. None too where the line prints the same page with another tractate before it.
 - `(שם; רמ"א יו"ד רמב, טז)`, `(שם ט., סוטה ח.)`: each item between semicolons is read as if it stood in a bracket of its own,

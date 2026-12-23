@@ -24835,8 +24835,9 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             # "(במדבר ה, ג) לוקה (מכות יג.) אף על פי ... וישלחו מן המחנה (שם ב)": the verse quoted, past the Gemara.
             verse = _pi_links(bracket, walk.verse, 3)
             found = verse if verse and verse[0][2] is not None else found
-        elder, said = walk.elder, found and found[0][2]
+        elder, said, opening = walk.elder, found and found[0][2], _pi_opening(bracket)
         if elder is not None and elder.ref.index.title != walk.place.ref.index.title and not _pi_alone(bracket) and not (
+                opening is not None and opening['again'] or  # "(שבת פח:) ... (שמות כ, ב) ... (שם שם ב)": the chapter cited last
                 said and (_pi_proved(bracket, said) or (_pi_key(said) or ())[:3] == _pi_key(walk.place.ref)[:3])):  # "(כתובות צט.) ... (שם ע"ב)"
             # "בפ' כל הנשבעין (שבועות דף מז.) ... בפרק השואל (ב"מ דף צז:) ... ור"א פליג עליה (שם מח.) וקאמר יורשין נשבעין":
             # the tractate discussed, past one cited on the way.
@@ -24855,8 +24856,8 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
     def page_of_another(bracket):
         """Whether the line prints the page of "(שם צז.)" with another tractate before: "תוס' (ב"מ צז:) ... (כתובות יב:)
         ... תוס' (שם צז.)" may be either."""
-        words = re.findall(r'[א-ת]+', re.sub(r'["\']', '', bracket.text[_pi_opening(bracket).end():bracket.close]))
-        page = next((word for word in words if word != 'דף'), None)
+        words = re.findall(r'[א-ת]+', re.sub(r'["\']', '', bracket.text[bracket.open + 1:bracket.close]))
+        page = next((word for word in words if word not in ('שם', 'ושם', 'דף')), None)
         return any(page in re.findall(r'[א-ת]+', re.sub(r'["\']', '', one)) and any(
                        title != walk.place.ref.index.title for title, _ in _printed_tractates(one, _tractate_names()))
                    for one in re.findall(r'[(\[]([^()\[\]]*)[)\]]', _pa_view(content[:walk.read_to])[0]))

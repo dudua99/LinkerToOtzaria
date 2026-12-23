@@ -23,6 +23,7 @@ processes can search different books.
 import collections
 import contextlib
 import functools
+import itertools
 import json
 import os
 import random
@@ -913,6 +914,7 @@ class OwnedAddressTest(Library):
         '(רמב"ם הלכות דעות פ"ג)', '(כ"ב ע"ב)', '(כל זה)', '(טו כד)', '(בתמיה)', '(סוטה פ"ב)', 'עיין סוטה דף ט ע"א', 'עיין סוטה ט.',
         '(שם)', '({@שם=>Shabbat 31a})', '({@שם=>Rashi on Sotah 7a})', '(שם ח.)', '({@שם ח.=>Sotah 8a})', '({@שם ח.=>Rashi on Sotah 8a})',
         '(שם ע"ב)', '(שם ז)', '({@שם ז=>Genesis 6:7})', '(שם, ז)', '(שם פ"ב מ"ג)', '(שם; סוטה ח.)', '(שם ט., {סוטה ח.=>Sotah 8a})',
+        '{@שם (ח.)=>Shabbat 8a}', '{@שם (ח.)=>Sotah 8a}', 'רש"י {@שם (ח.)=>Shabbat 8a}', 'שם (ח.)', '(שם שם ז)', '({@שם שם ז=>Genesis 6:7})', '(שם, שם ח.)',
         '({@שם=>Shabbat 31a}; {סוטה ח.=>Sotah 8a})', '(שם ברש"י)', '(ושם פרק ב)', '[שם]', '(שם', 'שם)', 'רש"י', 'וכתב רש"י', 'הריטב"א שם', 'בתוס\'',
         'הרמב"ם', 'וה"ה', 'כסף משנה', '({תרומות ג ו=>Mishnah Terumot 3:6})', 'בגמ\'', 'במשנה', '<i class="footnote">', '</i>', 'ועוד אמרו בזה')
 
@@ -924,7 +926,7 @@ class OwnedAddressTest(Library):
         mock.patch.object(lb, '_pa_commentaries', lambda: (table, frozenset(), frozenset({'בראשית'}))).start()
         mock.patch.dict(PAGES, {f'Rashi on {title}': PAGES[title] for title in tractates}).start()
         quotes = [' '.join(words(unit).split()[1:6]) for unit in ('Shabbat 8a:1', 'Sotah 8a:1', 'Genesis 6:7', 'Shabbat 31b:1')]
-        chain = [piece for piece in self.PIECES if re.match(r'[(\[]\{?(?:@?שם|שבת|סוטה|רש"י סוטה)', piece)] + ['וכתב רש"י', 'פירש"י', 'וכן פירש"י']
+        chain = [piece for piece in self.PIECES if re.match(r'[(\[]\{?(?:@?שם|שבת|סוטה|רש"י סוטה)|^(?:רש"י )?\{@', piece)] + ['וכתב רש"י', 'פירש"י', 'וכן פירש"י']
         for seed in range(SEED, SEED + BOOKS):
             rng = random.Random(seed)
             lines = [' '.join(rng.choice(pieces) for _ in range(rng.randint(2, 9)))
@@ -947,6 +949,14 @@ class OwnedAddressTest(Library):
             ('וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}; {שם ז, ח=>Genesis 7:8})', 'Rashi on Genesis 6:6', 'Rashi on Genesis 7:8'),
             ('והמאירי [{ברכות ל ע"ב=>Berakhot 30b}] כתב', 'Meiri on Berakhot 30b'),
             ('שנאמר ({בראשית ו, ו=>Genesis 6:6})', 'Genesis 6:6'))
+
+    def test_two_shams_are_the_chapter_cited_last(self):
+        """The Gemara that expounds a verse holds its words too: "(שבת לא.) ... (בראשית ו, ו) ... (שם שם ב)"."""
+        for unit in ('Shabbat 31b:1', 'Genesis 6:2'):
+            for verse, more in itertools.product(('{בראשית ו, ו=>Genesis 6:6}', 'בראשית ו, ו'), ('', ' ועיין בסוטה')):
+                with self.subTest(unit=unit, verse=verse, more=more):
+                    self.assertEqual(self.targets(f'({{שבת לא ע"א=>Shabbat 31a}}) דבר מה כתיב ({verse}) דבר{more}, ועוד (שם שם ב) {words(unit)}')[2:],
+                                     ['Genesis 6:2'] * (unit[0] == 'G' or not more))
 
     def test_a_writer_right_before_the_sham_is_no_other_place(self):
         table = {title: {'רש"י': (f'Rashi on {title}',)} for title in ('Sotah', 'Shabbat')}
