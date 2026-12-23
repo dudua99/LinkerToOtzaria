@@ -195,6 +195,17 @@ class VerseChainTest(Fixture):
         ))
 
 
+    def test_after_a_book_that_the_printed_name_corrected(self):
+        """"בישעיה (יז, ה)" that the resolver read in Judges: its own next "שם" is in Judges too."""
+        lines = ['כמבואר בישעיה (יז, ה) דבר', 'סתם שורה', 'ועוד (שם ז) דבר']
+        mock.patch.object(lb, '_qe_holds_run', return_value=False).start()
+        first = (0, '(יז, ה)', [('NUMBERED', 'יז'), ('NUMBERED', 'ה')], ['Judges 17:8'])
+        for ner in ([first], [first, (2, '(שם ז)', [('IBID', 'שם'), ('NUMBERED', 'ז')], ['Judges 17:7'])]):
+            for size in (100, 1):
+                with self.subTest(ner=len(ner), size=size):
+                    self.assertEqual([target for _, _, target in self.book(lines, ner, size)], ['Isaiah 17:5', 'Isaiah 17:7'])
+
+
 class UnitChainTest(unittest.TestCase):
     """After the Mishnah, the Yerushalmi and the Tosefta."""
 

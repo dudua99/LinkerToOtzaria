@@ -558,6 +558,20 @@ class PrintedTractateHistoryTest(unittest.TestCase):
             for line, (address, daf) in zip(lines[1:], rest)]
         return lines, docs
 
+    def test_every_print_of_a_side_is_governed_by_the_tractate(self):
+        """"(דף ה עמוד א)" and "(ה ע''א)" are "(דף ה' ע"א)"."""
+        for address in ('דף ה עמוד א', "דף ה' עמוד א'", 'דף ה, עמוד א', "ה ע''א", 'ה ע׳׳א'):
+            line = f'והכי אמרינן ובכתובות ({address}) הכי'
+            for read in ([], ['Yevamot 5a'], ['Ketubot 5a']):
+                with self.subTest(address=address, read=read):
+                    self.assertEqual(self.book([line], [[self.daf(line, address, read)]] if read else [[]]), [(0, 'Ketubot 5a')])
+        # Which page "(ד' ע"ב)" is stays in doubt, but not whose; "(דף ד עמוד ב)" is 4b.
+        line = 'והכי אמרינן ובכתובות (ד\' ע"ב) הכי'
+        self.assertEqual(self.book([line], [[self.daf(line, 'ד\' ע"ב', ['Yevamot 4b'])]]), [])
+        self.assertEqual(self.book([line], [[self.daf(line, 'ד\' ע"ב', ['Ketubot 4b'])]]), [(0, 'Ketubot 4b')])
+        line = 'והכי אמרינן ובכתובות (ד עמוד ב) הכי'
+        self.assertEqual(self.book([line], [[]]), [(0, 'Ketubot 4b')])
+
     def test_a_shem_after_the_corrected_record_continues_the_printed_tractate(self):
         # Codex's reproduction: on the next line, and on the same line.
         self.assert_book(*self.chain(('ו\' ע"א', '6a')), [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])

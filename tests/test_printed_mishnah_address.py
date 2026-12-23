@@ -238,6 +238,13 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             ('[כלים פ"א מ"ח] בין האולם ולמזבח מקודש ממנה, שאין בעלי מומין', [('כלים פ"א מ"ח', "Mishnah Kelim 1:9")]),
         ))
 
+    def test_the_words_of_the_address_before_do_not_move_the_unit(self):
+        words = 'דיני ממונות מחזירין בין לזכות בין לחובה דיני נפשות מחזירין לזכות'
+        for before, expected in (('מ"א', "Mishnah Sanhedrin 4:5"), ('מ"ב', "Mishnah Sanhedrin 4:1")):  # the words are 4:1
+            with self.subTest(before=before):
+                self.assertEqual(self.named(f'(סנהדרין פ"ד {before}) {words} בסנהדרין (פ"ד מ"ה)'),
+                                 [('בסנהדרין (פ"ד מ"ה)', expected)])
+
     def test_a_writer_or_a_book_on_the_work_owns_the_address(self):
         for text in ('הרמב"ם (כלים פ"א מ"ב)', 'תוי"ט (כלים פ"א מ"ב)', 'עי\' רע"ב (שבת פ"ו מ"ט)',
                      'משנה אחרונה (אהלות פ"ז מ"ג)', 'תפארת ישראל (אהלות פ"ז מ"ג)', 'בפירוש המשנה (אבות פ"א מ"א)',
@@ -354,6 +361,31 @@ class PrintedMishnahAddressTest(unittest.TestCase):
                 context_ref_factory=Ref, **kwargs)[0]]
         self.assertEqual(links(), [('ערלה פ"ב מי"א', "Mishnah Orlah 2:11"),
                                    ('ובמסכת בכורים (פ"א מ"ד)', "Mishnah Bikkurim 1:4")])
+
+    def test_the_tractate_before_the_bracket_governs_the_models_numbers(self):
+        """"בנגעים (פ"ב מ"ה)", of which the model tagged "(פ"ב מ"ה)" and the resolver read it in the tractate cited last."""
+        def links(text, *refs):
+            anchor = text[text.index("("):text.index(")") + 1]
+            cited = citation(text, anchor, [("NUMBERED", part) for part in anchor.strip("()").split()], refs)
+            linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=[cited])])
+            return [(text[r.start:r.end], r.target_ref) for r in lb.process_batch(
+                linker, lb.BookKey("DictaToOtzaria", "x"), [(5, text, None)], lambda *_: None,
+                context_ref_factory=Ref)[0]]
+        nedarim = Ref("Mishnah Nedarim 2:5")
+        self.assertEqual(links('תנן בנגעים (פ"ב מ"ה) כל הנגעים', nedarim), [('בנגעים (פ"ב מ"ה)', "Mishnah Negaim 2:5")])
+        self.assertEqual(links('בתוספתא דנגעים (פ"ב) דבר', Ref("Mishnah Nedarim 2")),
+                         [('דנגעים (פ"ב)', "Tosefta Negaim 2")])
+        self.assertEqual(links('בירושלמי דנדרים (פ"ב ה"ה) דבר', nedarim),
+                         [('דנדרים (פ"ב ה"ה)', "Jerusalem Talmud Nedarim 2:5")])
+        # The same work: "פירוש המשנה" may be the meaning of the mishnah.
+        self.assertEqual(links('נראה שזה פירוש המשנה בנדרים (פ"ב מ"ה) דבר', nedarim), [('(פ"ב מ"ה)', "Mishnah Nedarim 2:5")])
+        # The rule abstains on a chapter alone, but the tractate still governs: the Mishnah's or the Gemara's is kept.
+        self.assertEqual(links('כדאיתא בזבחים (פ"ה) דבר', Ref("Mishnah Nedarim 5")), [])
+        self.assertEqual(links('כדאיתא בזבחים (פ"ה) דבר', Ref("Zevachim 85b")), [('(פ"ה)', "Zevachim 85b")])
+        self.assertEqual(links('כדאיתא בזבחים (פ"ה) דבר', Ref("Mishnah Zevachim 5")), [('(פ"ה)', "Mishnah Zevachim 5")])
+        # The words quoted are at the resolver's place.
+        text = 'בנגעים (פ"א מ"ט) בין האולם ולמזבח מקודש ממנה שאין בעלי מומין'
+        self.assertEqual(links(text, Ref("Mishnah Kelim 1:9")), [('(פ"א מ"ט)', "Mishnah Kelim 1:9")])
 
     def test_a_place_that_does_not_exist_rejects_nothing(self):
         text = "והקנאה (אבות ד, כב) יפה שעה אחת בתשובה ומעשים טובים"
