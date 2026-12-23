@@ -44,9 +44,13 @@ commentary on the Mishnah where that is named beside it (`בפיה"מ`, `פיר�
 mishnah (`מ"ד`), where the quotation is the commentary's, or where there are no such hilkhot (`אהלות`). A chapter
 alone is either, and is not linked.
 
-`ביצה (ד' ב')` is daf 4b (`daf_four_b_ref`), also where Sefaria read it as the whole daf 2: of 601 such links in the
-library 472 move. It stays daf 2 when the quotation proves it, after `ריש`, and on a line whose other pages print `ד'`
-for `דף` (`ד' כ"ב ע"ב`) or no side (`(דף עב)`).
+`ביצה (ד' ב')` is daf 4b or `דף ב'` (`daf_four_b_ref`, and `_pa_bavli_resolve` inside a bracket), also where Sefaria
+read it as the whole daf 2. The quoted words decide; then `ריש`, which is the first page; then the way the writer prints
+his other pages (`_daf_four_b_custom`): on the same line `ד' כ"ב ע"ב` or `(דף עב)` make it daf 2 and `(כ"ב ב')` makes it
+4b, and so does a book that prints bare sides throughout (`_DAF_BARE_SIDE_BOOKS`). With none of these it is not linked.
+The custom is evidence: over the 601 such links of the library, where the quotation decides, it was 4b 146 times
+against 6 in books that print bare sides (101 against 3 with such a page on the line), and 15 against 34 in books
+whose `ד'` is the word `דף`.
 
 `פ"ב דגיטין [י"ט, ע"א]` was Gittin 59b: a Gemara record whose words end in a page and a side opens at that page
 (`printed_page_ref`). A bare `[ד' ס"ז, ע"א]` that Sefaria read as another number is dropped, since its tractate is
@@ -142,8 +146,10 @@ All counts are of the last full run (2,831,110 records).
   address, whoever read it, is the *place* the next `שם` goes on from. The place, with what
   is known against it, is kept in `IbidContext.printed_place` (state schema 8), so batch cuts
   and checkpoints change nothing. The resolver's own history is not touched.
-- An existing `שם` link after an address the resolver never saw is read again from that
-  address, or dropped (`(שמואל א כח, יא) ... (שם י"ט)` was Psalms 19). After an address the
+- After an address the resolver never saw, an existing `שם` link is read again from that
+  address as if the bracket had no link: the same reading and the same proofs, so it is
+  confirmed, corrected or dropped (`(שמואל א כח, יא) ... (שם י"ט)` was Psalms 19). Every link
+  of the bracket is read, each from the place the one before it left. After an address the
   resolver did see, its `שם` links stay as they are.
 - A bracket that opens with `שם` and has no link is read by the printed-address families as if
   the place stood in the same bracket: `(שם ו ע"ב)`, `(שם שם ב)`, `(שם פסוק ג)`, `(שם פ"ב מ"ג)`,
@@ -157,8 +163,11 @@ All counts are of the last full run (2,831,110 records).
   an address after a citation that was not placed (`(שם)` alone there is that citation, and
   stays unlinked). A heading ends the chain. A footnote has a
   chain of its own.
-- `line_baseline.moves_ibid_context` flags every line with a bracket: such a line may move the
-  place even where the NER found nothing. So does a line with a page printed onto its `ד`
+- A line with no bracket and no citation that names another work puts the place in doubt for
+  the lines after it (`names_another_work`).
+- `line_baseline.moves_ibid_context` flags every line with a bracket, and every line that names
+  another work (the same `names_another_work`): such a line may move the place, or put it in
+  doubt, even where the NER found nothing. So does a line with a page printed onto its `ד`
   (`בסוטה דל"ג ע"ב`), which `fused_daf_citations` reads without a bracket.
 
 ### "לעיל", "לקמן" before a page (`relative_page_citations`, `tests/test_printed_ibid.py`)
