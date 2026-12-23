@@ -23387,8 +23387,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         if linked:
             several = len(linked) > 1 or _pi_more_places(text, at, open_at, close_at, linked)
             titles, fresh = set(), True  # ``fresh``: nothing of the bracket has been read yet
-            for mark in inside:
-                part = None
+            for mark in linked:
                 if mark.start < raw_open:
                     # "שם (ח.)", with the word before the bracket, goes on from the place like "(שם ח.)".
                     if mark.ibid and _PI_SHAM_RE.match(_pa_view(content[mark.start:raw_open])[0].lstrip()) is None:
