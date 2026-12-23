@@ -24846,7 +24846,7 @@ class _PrintedWalk:
         if seen and _pi_key(self.place.ref) is None:
             return None  # it only stood for the works of an address the resolver had not seen
         beyond = () if seen else (ref.index.title, *(getattr(ref.index, 'base_text_titles', None) or ()))
-        return self.place._replace(doubt=3, unseen=not seen, beyond=beyond)
+        return self.place._replace(doubt=3, unseen=not seen, beyond=beyond, unplaced=False)
 
     def doubt(self, content, stop):
         """The place's doubt at ``stop``: another work named on the way raises it."""

@@ -478,6 +478,16 @@ class OlderCitationTest(Fixture):
                 self.assertEqual(self.walked(f'ועוד {between} דבר ועוד (שם) דבר', ('(שם)', 'Shabbat 31a', True))[0],
                                  [] if kept else [('(שם)', None)])
 
+    def test_a_lone_ibid_goes_on_from_a_siman_the_resolver_read(self):
+        """The unplaced address before the siman does not matter after it."""
+        siman = NS(index=NS(title='Shulchan Arukh, Orach Chayim', categories=['Halakhah'], base_text_titles=[]),
+                   sections=[25], toSections=[25], normal=lambda: 'Shulchan Arukh, Orach Chayim 25')
+        text = 'ועוד (כ"ב ע"ב) דבר ועוד (סי\' כה) דבר ודעת השואל (שם) דבר'
+        marks = [lb._PrintedMark(text.index(printed), text.index(printed) + len(printed), siman, False, True, ibid)
+                 for printed, ibid in (("(סי' כה)", False), ('(שם)', True))]
+        place = lb._PrintedPlace(0, ref_factory('Shabbat 31a'), False, 0, None)
+        self.assertEqual(lb.printed_ibid_citations(text, marks, place, ref_factory, line_index=0)[0], [])
+
     def test_nothing_goes_on_from_a_dropped_link(self):
         self.assertEqual(self.walked('ועוד (שם מו:יא) דבר ועוד (שם) דבר ועוד (שם ע"ב) דבר', ('שם מו:יא', 'Shabbat 46a', True),
                                      ('שם', 'Shabbat 46a', True), ('שם ע"ב', 'Shabbat 46b', True)),
