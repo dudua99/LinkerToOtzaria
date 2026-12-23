@@ -13532,8 +13532,10 @@ def fused_daf_citations(content, taken, ref_factory):
 # or relative word in the clause; a chapter phrase before it must contain the daf;
 # no caption or writer right after the bracket. The bracket must print the page
 # ("דף"/"ד'") or an amud; a bare "(ז)" may be a note marker.
-_PAREN_DAF_NUMERAL = rf'(?:[א-ת]{{1,2}}[{_FUSED_DAF_QUOTE}][א-ת]|[א-ת]{{1,3}}[\'׳]?)'
-_PAREN_DAF_AMUD = (rf'[ \t]{{0,8}}[.:]|[ \t]{{0,8}},?[ \t]{{0,8}}[רס]?ע[{_FUSED_DAF_QUOTE}][אב]'
+_PAREN_DAF_GERSHAYIM = rf"(?:[{_FUSED_DAF_QUOTE}]|''|׳׳)"
+_PAREN_DAF_NUMERAL = rf'(?:[א-ת]{{1,2}}{_PAREN_DAF_GERSHAYIM}[א-ת]|[א-ת]{{1,3}}[\'׳]?)'
+_PAREN_DAF_AMUD = (rf'[ \t]{{0,8}}[.:]|[ \t]{{0,8}},?[ \t]{{0,8}}[רס]?ע{_PAREN_DAF_GERSHAYIM}[אב]'
+                   rf'|(?:[ \t]{{1,8}}|[ \t]{{0,8}},[ \t]{{0,8}})עמוד[ \t]{{1,8}}[אב][\'׳]?'
                    rf'|[ \t]{{0,8}},[ \t]{{0,8}}[אב][\'׳]?|[ \t]{{1,8}}[אב](?:[\'׳]|(?=[ \t]{{0,8}}[)\]]))')
 # "נזירות" is the vow; two-letter abbreviations ("יב'", "עי'") are ordinary words.
 _PAREN_DAF_SKIPPED_ALIASES = frozenset({'נזירות'})
@@ -14397,7 +14399,7 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         if rif_paged and not (home is not None and home.sections[0] > 20 and home.sections[0] <= 2 * daf
                               and 10 * daf > 4 * home.toSections[0]) or yerushalmi and not _PAREN_DAF_BAVLI_MARK_RE.search(_plain_quotes(' '.join(clause))):
             doubt = True  # a Yerushalmi commentary's daf may be the Yerushalmi's own
-        if mishnah and side and not re.search(r'דף|ד[\'׳]|[.:][ \t]*[)\]]|ע["״]', address):
+        if mishnah and side and not re.search(r'דף|ד[\'׳]|[.:][ \t]*[)\]]|ע(?:["״]|\'\'|׳׳|מוד)', address):
             doubt = True  # "(ו, ב)" in a Mishnah commentary: perhaps chapter and mishnah
         ref = _fused_daf_ref(title, daf, side, ref_factory)
         if ref is None:
@@ -14579,7 +14581,7 @@ def _paren_daf_address(match, *, page_needed=True):
     letters = re.sub(r'[^א-ת]', '', match['num'])
     if not _is_canonical_numeral(letters):
         return None
-    if (letters == 'ד' and not page and amud and 'ע' in amud
+    if (letters == 'ד' and not page and amud and 'ע' in amud and 'עמוד' not in amud
             or page and page.strip() != 'דף' and letters in ('עא', 'עב')):
         return None  # "(ד' ע"ב)": daf 4b or daf 72
     side = None
