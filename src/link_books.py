@@ -12035,7 +12035,7 @@ def listed_number_ref(rr, ref, content: str, start: int, end: int, ref_factory):
 _CODE_PART = (r"(?:או\"ח|א\"ח|יו\"ד|י\"ד|יור\"ד|אה\"ע|אבה\"ע|אהע\"ז|א\"ה|אע\"ז|חו\"מ|ח\"מ"
               r"|אורח חיים|יורה דעה|אבן העזר|חושן משפט|חשן משפט)")
 _CODE_PART_ANCHOR_RE = re.compile(rf"[\s(\[]*[בד]?{_CODE_PART}(?![א-ת\"'])")
-# Responsa whose parts are named after the Shulchan Arukh's but number their own simanim.
+# Responsa, and the Chazon Ish, whose parts are named after the Shulchan Arukh's but number their own simanim.
 # Commentators who follow its simanim (Beit Meir, Kenesset HaGedolah, Arukh HaShulchan,
 # R. Akiva Eiger's glosses) are not here: their siman is the code's.
 _RESPONSA_NAMES = (
@@ -12043,7 +12043,7 @@ _RESPONSA_NAMES = (
     r"|מוהרשד\"ם|ה?רשד\"ם|ה?אבנ\"ז|ה?שו\"מ|ה?דב\"ח|חק\"ל|ה?בי\"ש|אג\"מ|ה?חתם סופר|ה?כתב סופר|שבט סופר"
     r"|ה?נודע ביהוד[הא]|לך שלמה|השיב משה|אגרות משה|מלמד להועיל|הלל אומר|צמח צדק|דברי יציב|בית שלמה"
     r"|בית אפרים|יהוד[הא] יעלה|בנין עולם|משיב כהלכה|דרכי נועם|דברי חיים|אבני נזר|אבני צדק|חלקת יעקב|חלקת יואב"
-    r"|שלמת חיים|קרן לדוד|חמדת שלמה|אמרי א\"?ש|שם ארי'|חסד לאברהם|מהר\"י אסאד|יביע אומר")
+    r"|שלמת חיים|קרן לדוד|חמדת שלמה|אמרי א\"?ש|שם ארי'|חסד לאברהם|מהר\"י אסאד|יביע אומר|ה?חזו\"א|ה?חזון איש")
 _AFTER_NAME = (r"(?:\s+(?:ז\"ל|זצ\"ל|זי\"ע|זלה\"ה|הנ\"ל|תניי?נא|קמא|בתרא|החדש|מהדו\"[קת]|מה\"[קת]|מ\"[קת]"
                r"|ח\"[א-י]|ח[א-י]'|ב?חלק))*")
 _RESPONSA_OWNER_RE = re.compile(rf"(?:^|[\s(\[,.:;])ו?[בכדלמשה]{{0,3}}(?:{_RESPONSA_NAMES}){_AFTER_NAME}$")
