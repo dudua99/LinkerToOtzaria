@@ -271,5 +271,63 @@ class CitationOnlyBuilderTest(unittest.TestCase):
                     lb.process_book_checkpointed(*args, ibid_context=lb.IbidContext(), **kwargs)
 
 
+class TextReadingCacheTest(unittest.TestCase):
+    """What the mapping stage keeps between questions is a pure reading of text: it equals a plain computation."""
+
+    WORDS = ('לא', 'אין', 'שנים', 'עשר', 'עשרים', 'וארבעה', 'נימא', 'משתבחין', 'הסכין', 'והמזוזה', 'א', 'דתנן', 'מבואה')
+
+    def test_quote_target_keys_match_a_word_by_word_index(self):
+        rng = random.Random(5)
+        for _ in range(300):
+            segments = [(f'Page:{k}', tuple(rng.choices(self.WORDS, k=rng.randint(0, 9)))) for k in range(rng.randint(1, 6))]
+            target = lb._QuoteTarget(segments)
+            places, seg_of, negations = {}, [], set()
+            for k, (_, words) in enumerate(segments):
+                for word in lb._qe_merge_numerals(words):
+                    for form in lb._qe_target_forms(word):
+                        places.setdefault(form, set()).add(len(seg_of))
+                    if word in lb._QE_NEGATIONS:
+                        negations.add(len(seg_of))
+                    seg_of.append(k)
+            self.assertEqual((target.seg_of, target.size, target.negations), (seg_of, len(seg_of), negations))
+            forms = [*places, 'missing']
+            for asked in ([form] for form in forms):
+                self.assertEqual(target.places(asked), sorted(places.get(asked[0], ())))
+            self.assertEqual(target.places(forms), list(range(len(seg_of))))
+
+    def test_only_a_vocalized_object_pronoun_is_respelled(self):
+        for text, words in (('אֹתָם', ('אותם',)), ('אַתֶּם', ('אתם',)), ('וְאֹתוֹ אֹתוֹ', ('ואתו', 'אותו')), ('אֹתוֹתֵיכֶם', ('אתותיכם',)),
+                            ('<b>א</b>ֹתָהּ', ('א', 'תה')), ('אֹ֖תָהּ־אֹתָן', ('אותה', 'אותן')), ('אהל אֹהֶל', ('אהל', 'אהל'))):
+            with self.subTest(text=text):
+                self.assertEqual(lb.hebrew_quote_words(text), words)
+
+    def test_line_view_keeps_every_offset(self):
+        rng = random.Random(6)
+        pieces = ('א', 'ב ', '<b>', '</b>', '<br>', '&nbsp;', '&quot;', "''", '\u05b8', '\u200f', '\u05be', '😀', '(', ')', '<', '&')
+        for _ in range(300):
+            content = ''.join(rng.choices(pieces, k=rng.randint(0, 25)))
+            text, at = lb._pa_view(content)
+            self.assertEqual(len(text), len(at))
+            self.assertEqual(at, sorted(at))
+            for mark, offset in zip(text, at):
+                if 'א' <= mark <= 'ת' or mark in '()😀':
+                    self.assertEqual(content[offset], mark)
+
+    def test_a_caller_cannot_change_what_the_next_one_reads(self):
+        content = 'כמו שכתבו התוספות בברכות (ד ע"א) ד"ה וכי'
+        start = content.index('בברכות')
+        for read in (lambda: lb.clause_before(content, start), lambda: lb._attribution_tokens(content),
+                     lambda: lb._attribution_scope(content[:start])):
+            first = read()
+            kept = list(first)
+            first.clear()
+            self.assertEqual(read(), kept)
+        after, native_after = lb.citation_postfix_words(content, start, start + 6)
+        kept = list(after), list(native_after)
+        after.clear()
+        native_after.clear()
+        self.assertEqual(lb.citation_postfix_words(content, start, start + 6), kept)
+
+
 if __name__ == '__main__':
     unittest.main()

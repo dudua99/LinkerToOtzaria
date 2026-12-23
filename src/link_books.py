@@ -2857,7 +2857,7 @@ def process_batch(
         # spaCy spans are Python code-point offsets; the Kotlin consumer indexes the
         # SAME content string in UTF-16 units. They diverge only past a non-BMP char
         # (each adds one extra UTF-16 unit) — convert exactly, on the rare lines only.
-        has_non_bmp = any(ord(c) > 0xFFFF for c in content)
+        has_non_bmp = max(content, default='') > '\uffff'
         # code point -> UTF-16 offset, built once per line (never a prefix rescan per record)
         u16_at = list(itertools.accumulate((2 if ord(c) > 0xFFFF else 1 for c in content),
                                            initial=0)) if has_non_bmp else None
@@ -6629,6 +6629,24 @@ def candidate_refs(rr) -> list:
     return [ref for ref in found if ref is not None]
 
 
+def _asked_again(read):
+    """``read``, a pure reading of text into words, with its last answers kept.
+
+    The rules that judge one citation ask for the same words around it one after another.
+    Each caller gets a list of its own.
+    """
+    @functools.lru_cache(maxsize=8)  # a line may carry a picture of a million characters
+    def words(*text):
+        return tuple(read(*text))
+
+    @functools.wraps(read)
+    def again(*text):
+        return list(words(*text))
+    again.cache_clear = words.cache_clear
+    return again
+
+
+@_asked_again
 def clause_before(content: str, start: int) -> list[str]:
     """The last words before an anchor, back to its clause's start; its own "(" is skipped."""
     text = _plain_quotes(content[:start]).rstrip(" ([")
@@ -6855,6 +6873,7 @@ _POSTFIX_SELF_WRITING_RE = re.compile(
     r'הבאתי|הבאנו|הוכחתי|הוכחנו|אמרתי|אמרנו|אפרש|נרחיב)')
 
 
+@functools.lru_cache(maxsize=8192)
 def is_self_writing(word):
     return bool(_SELF_WRITING_RE.fullmatch(
         _NIQQUD_RE.sub('', _plain_quotes(word)).strip('(),;:.[]')))
@@ -6922,6 +6941,7 @@ def self_locator_gap_is_clear(words, *, target=None):
     return False
 
 
+@_asked_again
 def _attribution_tokens(text):
     return [word.strip('(),;:.[]') for word in
             _NIQQUD_RE.sub('', _plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', text))).split()]
@@ -6952,7 +6972,14 @@ def own_chapters_postfix_self_writing(anchor, words):
 
 def citation_postfix_words(content, start, end):
     """Visible, immediately attached writer words shared by scope and upgrades."""
-    tail = _QUOTE_HTML_TAG_RE.sub(' ', content[end:]).lstrip(' )]')
+    after, native_after = _postfix_words(content[end:], content[start:end].rstrip().endswith('('))
+    return list(after), list(native_after)
+
+
+@functools.lru_cache(maxsize=8)
+def _postfix_words(following, opened):
+    """citation_postfix_words of the text after a citation that ends inside an ``opened`` bracket, or not."""
+    tail = _QUOTE_HTML_TAG_RE.sub(' ', following).lstrip(' )]')
     # A cut-off mark may precede the closing parenthesis. Sentence punctuation
     # without that close must not lend the next sentence's writer to this one.
     tail = re.sub(r'^[.:]\s*[)\]]\s*', '', tail)
@@ -6966,7 +6993,7 @@ def citation_postfix_words(content, start, end):
     # A chapter entity can end before its separate numeric parenthesis. Only
     # the immediately attached parenthesis may extend the citation for scope.
     attached = re.match(r'^\([^()]{1,80}\)\s*', tail)
-    if attached is None and content[start:end].rstrip().endswith('('):
+    if attached is None and opened:
         closing_location = re.match(r'^[^()]{1,80}\)\s*', tail)
         if closing_location and re.search(_DAF_ADDRESS, _plain_quotes(closing_location[0])):
             attached = closing_location
@@ -7036,6 +7063,19 @@ def citation_prefix_commentary(content, start, end, *, target=None):
     return None
 
 
+@_asked_again
+def _attribution_scope(prefix):
+    """The words of the clause before a citation, for its writer: citation_local_attribution."""
+    # Printed locations do not end a coordinated writing list. Editorial
+    # brackets retain their visible words (e.g. [כדכתבינן]).
+    def location(match):
+        body = _NIQQUD_RE.sub('', _plain_quotes(match[1])).strip()
+        return ' ' if re.match(_DAF_ADDRESS, body) else ' ' + match[1] + ' '
+    visible = _QUOTE_HTML_TAG_RE.sub(' ', prefix)
+    scope = re.sub(r'\(([^()]*)\)', location, visible).replace('[', ' ').replace(']', ' ')
+    return [word.strip('(),;:.[]') for word in clause_before(scope, len(scope))]
+
+
 def citation_local_attribution(content, start, end, *, target=None):
     """Identify the writer governing this citation, not a word elsewhere in prose.
 
@@ -7070,14 +7110,7 @@ def citation_local_attribution(content, start, end, *, target=None):
 
     if citation_prefix_commentary(content, start, end, target=target) is not None:
         return 'other'
-    visible_prefix = _QUOTE_HTML_TAG_RE.sub(' ', content[:start])
-    # Printed locations do not end a coordinated writing list. Editorial
-    # brackets retain their visible words (e.g. [כדכתבינן]).
-    def location(match):
-        body = _NIQQUD_RE.sub('', _plain_quotes(match[1])).strip()
-        return ' ' if re.match(_DAF_ADDRESS, body) else ' ' + match[1] + ' '
-    scope_prefix = re.sub(r'\(([^()]*)\)', location, visible_prefix).replace('[', ' ').replace(']', ' ')
-    before = [word.strip('(),;:.[]') for word in clause_before(scope_prefix, len(scope_prefix))]
+    before = _attribution_scope(content[:start])
     lead = tokens(_QUOTE_HTML_TAG_RE.sub(' ', content[start:end]).split('(', 1)[0])
     words = before + lead
     own = [i for i, word in enumerate(words) if is_self_writing(word)]
@@ -9458,6 +9491,7 @@ def _divine_word(word):
     return _ELOKIM_RE.sub(r"\1אלה", _DIVINE_NAME_WORDS.get(word, word))
 
 
+@functools.lru_cache(maxsize=65_536)
 def _skeleton_word(word):
     """A word without its inner vowel letters: "הרואה" and "הראה" are one quotation."""
     word = _divine_word(word)
@@ -9491,7 +9525,6 @@ def _tanakh_ref_words(normal: str) -> tuple[str, ...]:
 
 def _verse_quote_length(target, before, after):
     """Exact words touching the parenthesis, in order in the verse ("ה'" spells the Name)."""
-@functools.lru_cache(maxsize=65_536)
     verse_words = [_divine_word(word) for word in _tanakh_ref_words(target.normal())]
     if not verse_words:
         return 0
@@ -9748,6 +9781,8 @@ class _SkeletonIndex:
         self._rare = math.log(total)
         self.weights = {word: math.log(total / count) for word, count in counts.items()}
         self._with_word = {}
+        # Whether a run (" a b ") occurs, for the last runs: each check of a citation asks again.
+        self.holds = functools.lru_cache(maxsize=4096)(self.corpus.__contains__)
 
     def weight(self, word):
         return self.weights.get(word, self._rare)
@@ -9781,8 +9816,6 @@ class _SkeletonIndex:
         self._with_word[word] = found
         return found
 
-        # Whether a run (" a b ") occurs, for the last runs: each check of a citation asks again.
-        self.holds = functools.lru_cache(maxsize=4096)(self.corpus.__contains__)
     def verses_with(self, run):
         """(normal, text) of each verse that holds the run whole (" a b "), in corpus order."""
         found, at = [], self.corpus.find(run)
@@ -14060,6 +14093,8 @@ def paren_daf_misnumbered(content, end, ref, chapter, ref_factory, stop=None) ->
         return False
     first, last = ref.sections[0], ref.toSections[0]
     lo, hi = max(chapter.sections[0], first - 1), min(chapter.toSections[0], last + 1)
+    if lo <= first and last <= hi and _qe_holds_run(tokens, ref):
+        return False  # a run on the page is a run in the wider window as well: no need to read that
     try:
         window = ref_factory(f"{ref.index.title} {_paren_daf_amud_label(lo)}-{_paren_daf_amud_label(hi)}"
                              if lo != hi else f"{ref.index.title} {_paren_daf_amud_label(lo)}")
@@ -14093,8 +14128,6 @@ def clause_names_a_work(linker, words, tractate=None) -> bool:
     """
     if not _has_title_trie(linker):
         return False
-    if lo <= first and last <= hi and _qe_holds_run(tokens, ref):
-        return False  # a run on the page is a run in the wider window as well: no need to read that
     from sefaria.model.linker.ref_part import LEAF_TRIE_ENTRY
 
     trie = linker._ref_resolver.get_ref_part_title_trie()
@@ -17265,6 +17298,22 @@ def _qe_is_negation(token) -> bool:
     return token is not None and bool(token[0] & _QE_NEGATION_FORMS)
 
 
+@functools.lru_cache(maxsize=4096)
+def _qe_segment_keys(words):
+    """(number of words, {comparison key: its places}, places of negations) of one segment's words.
+
+    A page is read alone, with its neighbours and inside its chapter: its segments are keyed once.
+    """
+    places, negations = collections.defaultdict(list), []
+    words = _qe_merge_numerals(words)
+    for at, word in enumerate(words):
+        for form in _qe_target_forms(word):
+            places[form].append(at)
+        if word in _QE_NEGATIONS:
+            negations.append(at)
+    return len(words), {form: tuple(found) for form, found in places.items()}, tuple(negations)
+
+
 class _QuoteTarget:
     """One target's words, their segment, and where each comparison key occurs."""
 
@@ -17283,6 +17332,10 @@ class _QuoteTarget:
         self.size = at
         self.negations = frozenset(negations)
 
+    def places(self, forms):
+        """Where a word of any of ``forms`` stands, in order."""
+        return sorted({at + i for at, places in self._keys for form in forms if form in places for i in places[form]})
+
 
 def _qe_strings(item):
     if isinstance(item, str):
@@ -17294,22 +17347,6 @@ def _qe_strings(item):
 
 def _qe_nested(text, path):
     for index in path:
-@functools.lru_cache(maxsize=4096)
-def _qe_segment_keys(words):
-    """(number of words, {comparison key: its places}, places of negations) of one segment's words.
-
-    A page is read alone, with its neighbours and inside its chapter: its segments are keyed once.
-    """
-    places, negations = collections.defaultdict(list), []
-    words = _qe_merge_numerals(words)
-    for at, word in enumerate(words):
-        for form in _qe_target_forms(word):
-            places[form].append(at)
-        if word in _QE_NEGATIONS:
-            negations.append(at)
-    return len(words), {form: tuple(found) for form, found in places.items()}, tuple(negations)
-
-
         if not isinstance(text, list) or not 0 <= index < len(text):
             return ""
         text = text[index]
@@ -17331,10 +17368,6 @@ def _qe_top_text(top):
         _QE_TOP_TEXT_CACHE.popitem(last=False)
     return text
 
-
-    def places(self, forms):
-        """Where a word of any of ``forms`` stands, in order."""
-        return sorted({at + i for at, places in self._keys for form in forms if form in places for i in places[form]})
 
 @functools.lru_cache(maxsize=8192)
 def _qe_segment_words(text):
@@ -18310,9 +18343,8 @@ def _pa_view(content):
     """
     out, at, pos = [], [], 0
     for piece in _PA_PIECE_RE.finditer(content):
-        for i in range(pos, piece.start()):
-            out.append(content[i])
-            at.append(i)
+        out.append(content[pos:piece.start()])
+        at.extend(range(pos, piece.start()))
         pos = piece.end()
         kind = piece.lastgroup
         value = (' ' if kind == 'tag' and re.match(r'</?(?:br|p|div|h\d)\b', piece[0], re.I) else
@@ -18320,9 +18352,8 @@ def _pa_view(content):
         if value:
             out.append(value)
             at.append(piece.start())
-    for i in range(pos, len(content)):
-        out.append(content[i])
-        at.append(i)
+    out.append(content[pos:])
+    at.extend(range(pos, len(content)))
     return ''.join(out).translate(_PA_CHARS), at
 
 
@@ -21803,9 +21834,10 @@ def zohar_name_citations(content, taken, ref_factory, *, linker=None, source_tit
     The contract of printed_address_citations; the name, volume or portion before the
     bracket completes the addresses in it.
     """
-    if ref_factory is None or not _PA_ZOHAR_PREFILTER_RE.search(content):
+    if (ref_factory is None or not _PA_PREFILTER_RE.search(content)
+            or not _PA_ZOHAR_PREFILTER_RE.search(content)):
         return []
-    text, at = _pa_view(content)
+    text, at = _pa_line_view(content)
     result = []
     for open_at, close_at in _pa_brackets(text):
         before = _PA_ZOHAR_BEFORE_RE.search(text, max(0, open_at - 70), open_at)
@@ -23338,7 +23370,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
     events.sort(key=lambda event: event[0])
     walk = _PrintedWalk(place)
     notes = _pi_notes(content)
-    last_letter = max((match.start() for match in re.finditer(r'[א-ת]', text)), default=0)
+    last_letter = next((i for i in range(len(text) - 1, -1, -1) if 'א' <= text[i] <= 'ת'), 0)
 
     def bracket_at(open_at, close_at, raw_open):
         return _PrintedBracket(text, open_at, close_at, content, raw_open, at[close_at], ref_factory, linker,
