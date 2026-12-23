@@ -217,6 +217,23 @@ class PrintedMishnahAddressTest(unittest.TestCase):
         # "תניא בתוספתא [ב"ב פ"ג]" in a commentary on Kelim is its own Batra.
         self.assertEqual(self.cites('תניא בתוספתא [ב"ב פ"ג]', title='ר"ש משאנץ על משנה כלים'), [])
 
+    def test_vessels_in_the_sentence_are_no_tractate(self):
+        """The Tosefta's Kelim has a Kamma, Metzia and Batra of its own; it must be named as a tractate."""
+        for text, expected in (
+                ('בשכר בהמה וכלים (תוספתא ב"מ פ"א)', "Tosefta Bava Metzia 1"), ('כולם אוכלים כדתניא בתוספתא (ב"מ פ"א)', "Tosefta Bava Metzia 1"),
+                ('(כלים פ"א מ"א; תוספתא ב"מ פ"א)', "Tosefta Bava Metzia 1"), ('בתוספתא דכלים (ב"מ פ"א)', "Tosefta Kelim Metzia 1"),
+                ('בתוספתא דמסכת כלים (ב"מ פ"א)', "Tosefta Kelim Metzia 1"),
+                ('דבתוספתא במ\' כלים (ב"מ פ"א)', "Tosefta Kelim Metzia 1")):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text)[-1][1], expected)
+
+    def test_a_word_that_ends_in_he_names_no_hilkhot(self):
+        for lead in ("ונקראת 'אמה של משה'", "דתנן במשנה ה'", "לזכרון בהיכל ה'"):
+            with self.subTest(lead=lead):
+                self.assertEqual(self.cites(lead + ' [כלים פי"ז מ"ב]'), [('כלים פי"ז מ"ב', "Mishnah Kelim 17:2")])
+        self.assertEqual(self.cites('במל"מ ה\' (ביכורים פ"ב ה"ט)'), [])
+        self.assertEqual(self.cites("כתב בה' (ביכורים ב ג)"), [])
+
     def test_a_daf_is_not_a_chapter(self):
         quote = " הנרבע והמוקצה והנעבד והאתנן והמחיר מטמאין בגדים"
         self.check((

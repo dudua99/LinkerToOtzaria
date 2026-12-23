@@ -12,8 +12,9 @@ the line, where no link stands yet.
 
 A bracket is linked when its **whole** content is a list of complete addresses. Where it is not, each part between
 semicolons that names its own work is read by itself (`_pa_separate_parts`): `(ראה ערך הדחה; חולין ח ב)`. Nothing
-goes on from one such part to the next, so numbers alone, `ע"ז` that may be 77, and a tractate after a code
-(`(רמב"ם גזרות פ"ב; שבת ל ב)`) stay unlinked. Each family is a generator over the
+goes on from one such part to the next, so these stay unlinked: numbers alone; `ע"ז` that may be 77 (`ט"ז יו"ד סי' ב`,
+with a section or a label after the name, is the Taz); and, after a code, a name that is also that of hilkhot
+(`(רמב"ם גזרות פ"ב; שבת ל ב)`). Every other part after a code is read. Each family is a generator over the
 normalized text (`_pa_view`: no tags or niqqud, one spelling of quotes and dashes, offsets
 kept); two families that read the same words as different places cancel each other. The target
 must exist and have text.
@@ -43,14 +44,26 @@ owns only the address right after it.
 
 Some works number their own simanim beside a tractate's name, or follow Mishneh Torah (`_PA_OWN_NUMBERS`): `חזו"א (ב"ק י ח)`,
 `קוב"ש (כתובות נד)`, `אור שמח (תרומות ד ב)` are no page and no mishnah, and an existing link there is dropped, unless a
-page or a mishnah is printed as such (`דף`, `ע"א`, `טז.`, `מ"ג`). An existing link to a page also stays where the library
+page or a mishnah is printed as such (`דף`, `ע"א`, `מ"ג`) in that very address, or the bracket holds a lone `טז.` (`בכורות כה. ה.` is siman and
+sub-siman). An existing link to a page also stays where the library
 lacks another owner's text on it. `חזו"א (יו"ד סי' פ"א)` is not the Shulchan Arukh.
 
 `הרמב"ם (שבת ח. ד.)` is Mishneh Torah, Hilkhot Shabbat 8:4 (`_pa_rambam_halakhah`): the bare name with a chapter
 and a number is the code, whenever a tractate's name is also that of hilkhot and the code holds the place. It is the
 commentary on the Mishnah where that is named beside it (`בפיה"מ`, `פירש הרמב"ם`), where the number is marked as a
 mishnah (`מ"ד`), where the quotation is the commentary's, or where there are no such hilkhot (`אהלות`). A chapter
-alone is either, and is not linked.
+alone is either, and is not linked. Right after `בפיה"מ`, `(שבת פ"ג)` is never the code, unless `הל'` is printed in the bracket.
+
+Whose numbers they are, further:
+
+- `(ירושלמי שבת ב ב, ובבלי שם ג א)`: a Gemara named inside the list goes on with the tractate and not with the work.
+- `מיקרופדיה תלמודית` cites a mishnah by its page: `(משנה יומא ב א, שם ח ב)` is Yoma 2a and 8b, for a new link and for
+  the resolver's Mishnah Yoma 2:1 (`mishnah_page_ref`). `פ"ב מ"א`, and a number that is no page of the Gemara (`תמיד ד ב`), are read as elsewhere.
+- `(שערי תשובה ש"ב אות יז)` is R. Yonah's second gate; `סי' ש"ב` or `ש"ב ס"ק יז` is the commentary on siman 302.
+- `(חו"מ סי' שס"ג סק"ג, הובא בסימן ב' אות ו')`: the last is a place in the citing book, and ends the list.
+- `בפ"ח (מה' עבדים ה' י"ג)` is chapter 8, halakhah 13: a chapter printed right before the bracket is the bracket's.
+- The Tosefta's `ב"ק`, `ב"מ` and `ב"ב` are those of Kelim only where Kelim is named as the tractate, not in `בהמה וכלים`.
+- `סע"א` after a siman is se'if 1, not 71; `פ"י מ"ב [סי' ז']` is no Mishnah Berurah.
 
 `ביצה (ד' ב')` is daf 4b or `דף ב'` (`daf_four_b_ref`, and `_pa_bavli_resolve` inside a bracket), also where Sefaria
 read it as the whole daf 2. The quoted words decide; then `ריש`, which is the first page; then the way the writer prints
