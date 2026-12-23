@@ -2882,6 +2882,7 @@ def process_batch(
         bases = {}  # (start, end, target) of a record -> (citation, its base address, whether it links a commentary there)
         no_citations = set()  # id of a "citation" that proved to be none
         misread_sides = set()  # id of a "(שם ע"ב)" read as page 72: the bracket is read again below
+        refused_pages = set()  # id of a citation whose printed page was weighed and left without a link
         printed_sites = None  # printed_bracket_sites, read once per line when first needed
         site_spans = []  # (index in records, its own span) of a record shown over a printed site
         citations = list(recoverable_citations(linker, doc.resolved_refs, content, relative_source,
@@ -3267,6 +3268,7 @@ def process_batch(
                 four_b = daf_four_b_ref(ref, content, start, end, quote_stop, context_ref_factory,
                                         source_title=bk.canonical_he_title, unknown=False)
                 if four_b is False:
+                    refused_pages.add(id(rr))
                     continue  # "ביצה (ד' ב')": daf 4b or 2, and nothing shows which
                 if four_b is not None and four_b is not ref:
                     ref, original_ref = four_b, four_b if ref is original_ref else original_ref
@@ -3720,6 +3722,7 @@ def process_batch(
                                 last_ref = None
                             if recovered_citation is history_ref:
                                 recovered_citation = None
+                            refused_pages.add(id(rr))
                             continue
                         if dh_retry is None and history_ref is not None:
                             refuted = _bavli_tractate_itself(getattr(history_ref, "index", None))
@@ -3823,14 +3826,17 @@ def process_batch(
                 book_key=bk, line_index=line_index, start=start, end=end,
                 target_ref=ref.normal(), source_hash=src_hash))
         # "כדאמרינן בברכות (דף נא.)", "בפרק מפנין (דף קכ"ח)": a daf-only bracket after its
-        # tractate or a Bavli chapter's own name. A failed NER citation does not block it
-        # (its parts are re-read from the text); it stays out of the "שם" history.
+        # tractate or a Bavli chapter's own name. An NER citation that failed, or whose reading a
+        # rule above dropped for another reason than this page, does not block it (its parts are
+        # re-read from the text); it stays out of the "שם" history.
         # "בפ' יוצא דופן [מ"ז ע"א]" linked to the whole chapter becomes that page.
         chapters_on = {id(rr): (at, title) for rr in doc.resolved_refs if id(rr) in emitted
                        for at, stop in [emitted[id(rr)]]
                        for title in [chapter_before_bracket(records[at].target_ref, content[stop:])] if title}
         for start, end, ref in paren_daf_citations(
-                content, paren_daf_blocking_spans([rr for rr in doc.resolved_refs if id(rr) not in chapters_on]),
+                content, paren_daf_blocking_spans([
+                    rr for rr in doc.resolved_refs
+                    if id(rr) in refused_pages or id(rr) in emitted and id(rr) not in chapters_on]),
                 context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
                 source_ref=relative_source):
             if heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,

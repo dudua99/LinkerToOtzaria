@@ -273,6 +273,37 @@ class PageRef:
         return NS(as_string=lambda: self.heading)
 
 
+class DroppedCitationTest(Case):
+    """A reading that a rule drops does not hide the page printed there, unless that page itself was refused."""
+
+    def links(self, text, anchor, target):
+        cits = [citation(text, anchor, [('NAMED', anchor)], [DafRef(target)])]
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=cits)])
+        records = lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'x'), [(5, text, None)],
+                                   lambda *_: None, context_ref_factory=DafRef)[0]
+        return [(text[r.start:r.end], r.target_ref) for r in records]
+
+    def setUp(self):
+        super().setUp()
+        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+
+    def test_a_dropped_reading(self):
+        text, anchor, page = 'כדאמרינן בכתובות (דף ז.) דאין', 'בכתובות (דף ז.', [('בכתובות (דף ז.)', 'Ketubot 7a')]
+        for rule in ('hundred_note_misread', 'other_work_ref'):
+            with self.subTest(rule=rule), mock.patch.object(lb, rule, return_value=False):
+                self.assertEqual(self.links(text, anchor, 'Sotah 7a'), page)
+        with mock.patch.object(lb, 'is_implausible_citation_target', return_value=True):
+            self.assertEqual(self.links(text, anchor, 'Sotah 7a'), page)
+            self.assertEqual(self.links('וראיתי בכתובות (ז) דאין', 'בכתובות (ז', 'Sotah 7a'), [])  # read by no pass
+
+    def test_a_refused_page(self):
+        text, anchor = 'כדאמרינן בכתובות (דף ז.) דאין', 'בכתובות (דף ז.'
+        with mock.patch.object(lb, 'printed_tractate_decision', return_value='drop'):
+            self.assertEqual(self.links(text, anchor, 'Sotah 7a'), [])
+        with mock.patch.object(lb, 'daf_four_b_ref', return_value=False):
+            self.assertEqual(self.links("כדאמרינן בכתובות (ד' ב') דאין", "בכתובות (ד' ב'", 'Ketubot 2'), [])
+
+
 class PlacedChapter(Chapter):
     """A chapter as Sefaria gives it: a Ref over its amudim."""
     dependence, categories, base_text_titles = None, ['Talmud', 'Bavli', 'Seder Moed'], []
