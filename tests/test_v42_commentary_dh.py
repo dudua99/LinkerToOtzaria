@@ -302,6 +302,31 @@ class CommentaryDhTest(unittest.TestCase):
                                            ('DH', 'ד"ה שליא')], refs=['Tosafot on Niddah 18a:2:1'])
         self.assertEqual(rows, [('Tosafot on Niddah 18a:2:1', anchor)])
 
+    def test_a_caption_is_read_on_the_page_printed_before_it(self):
+        def read(anchor, ref):
+            ref = Ref(ref)
+            ref.index.categories = ['Talmud', 'Bavli']
+            text = f'ועיין {anchor} בבית ועוד'
+            found = lb.caption_page_citation(ref, text, 6, 6 + len(anchor), Ref)
+            return None if found is None else (found[0].normal(), text[found[1]:found[2]])
+
+        for address in ('י"ח.', 'י"ח', '(דף י"ח ע"א)'):
+            anchor = f'תוס\' נדה {address} ד"ה שליא'
+            for ref in ('Tosafot on Niddah 28a:2:1', 'Niddah 28a'):
+                self.assertEqual(read(anchor, ref), ('Tosafot on Niddah 18a:2:1', anchor + ' בבית'), (address, ref))
+        # Several of its captions open so, or it is the number of a chapter.
+        with mock.patch.dict(SEGMENTS, {'Tosafot on Niddah 18b': ['שליא בזוית. פירוש']}):
+            self.assertEqual(read('תוס\' נדה (י"ח ד"ה שליא)', 'Tosafot on Niddah 28a:2:1'),
+                             ('Tosafot on Niddah 18', 'תוס\' נדה (י"ח ד"ה שליא)'))
+        with mock.patch.dict(SEGMENTS, {'Tosafot on Niddah 82a': ['שליא בזוית', 'שליא בקרקע']}):
+            self.assertIsNone(read('תוס\' נדה (פ"ב ד"ה שליא)', 'Tosafot on Niddah 28a:2:1'))
+        for anchor, ref in (
+                ('תוס\' נדה י"ח. ד"ה שליא', 'Tosafot on Niddah 18a:1:1'),  # already on that page
+                ('תוס\' נדה י"ח. ד"ה ואבע"א', 'Tosafot on Niddah 28a:2:1'),  # not a caption of it
+                ('תוס\' נדה י"ח. ד"ה שליא', 'Rashi on Niddah 28a:2:1')):  # another commentary was read
+            with self.subTest(anchor=anchor, ref=ref):
+                self.assertIsNone(read(anchor, ref))
+
     def test_a_narrowed_record_keeps_what_is_known_of_it(self):
         """The "שם" pass finds the citation behind a record that its caption narrowed."""
         text = 'ועיין בפ"ב דנדה (דף י"ח ע"א) בתוס\' ד"ה שליא בבית ודו"ק'

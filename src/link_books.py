@@ -3326,7 +3326,13 @@ def process_batch(
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
                 on_page = printed_page_ref(ref, content, start, end, context_ref_factory)
-                if on_page is None and ref is not None:
+                captioned = (None if ref is None or named_work is not None or 'ד"ה' not in _plain_quotes(content) else
+                             caption_page_citation(ref, content, start, end, context_ref_factory))
+                if captioned is not None:
+                    on_page, start, end = captioned
+                    if end > rr.raw_entity.span.range[1]:
+                        covered = (line_index, end)
+                elif on_page is None:
                     on_page = whole_page_ref(ref, content, start, end, quote_stop, context_ref_factory)
                 if on_page:
                     ref, original_ref = on_page, on_page if ref is original_ref else original_ref
@@ -8655,7 +8661,7 @@ def _dh_prefix_owner(text):
     return 'unnamed', None
 
 
-def commentary_dh_citation(content, start, end, ref_factory):
+def commentary_dh_citation(content, start, end, ref_factory, *, or_page=False):
     """(Ref, start, end, own writer+DH part start or None) of a failed "<writer> <tractate> <daf> ד"ה <words>".
 
     The writer is Rashi or Tosafot: printed in the DH mark (תוד"ה / רד"ה), next to
@@ -8665,7 +8671,8 @@ def commentary_dh_citation(content, start, end, ref_factory):
     and abbreviations match word prefixes. Without any named writer, link only
     when exactly one of Rashi/Tosafot has such a unique segment, the other none,
     and the clause names no other writer (a Rashi/Tosafot mention earlier in it
-    must agree). Never a guess: every other case stays unlinked.
+    must agree). Never a guess: every other case stays unlinked. ``or_page``: the
+    printed daf of the named writer where several of its segments open so.
     """
     if ref_factory is None or ('ד"ה' not in content and 'ד״ה' not in content):
         return None
@@ -8720,7 +8727,12 @@ def commentary_dh_citation(content, start, end, ref_factory):
         found[family] = _dh_segment_matches(f'{family} on {tractate}', daf, sides,
                                             cited, closed, ref_factory)
     if explicit:
-        segment, best, _ = found[families[0]]
+        segment, best, opened = found[families[0]]
+        if segment is None and opened and or_page and (side or not match['daf'].startswith('פ"')):  # "פ"ב ד"ה": a chapter
+            try:
+                segment = ref_factory(f"{families[0]} on {tractate} {daf}{'ab'[side == 'ב'] if side else ''}")
+            except Exception:
+                return None
     else:
         hits = [family for family in families if found[family][2]]
         if len(hits) != 1 or found[hits[0]][0] is None:
@@ -8732,7 +8744,6 @@ def commentary_dh_citation(content, start, end, ref_factory):
         segment, best, _ = found[hits[0]]
     if segment is None or not target_has_text(segment):
         return None
-    used = _dh_prefix_length(cited, _dh_tokens(segment.text('he').as_string()))
     # The anchor is this citation only: from its writer (or tractate) to its DH
     # words, even when the model's span also held a neighbouring citation.
     lead = re.search(rf'(?<![א-ת"\'])(?:{_DH_WRITERS})(?:\s+(?:{"|".join(map(re.escape, _DH_GAP_WORDS))}))*'
@@ -8741,7 +8752,7 @@ def commentary_dh_citation(content, start, end, ref_factory):
     # Its own "<writer> ד"ה" / "תוד"ה" part, when the writer is printed there.
     tail = (offsets[match.start('w2')] if match['w2'] else offsets[match.start('dhmark')]
             if mark.startswith(('ת', 'ר')) else None)
-    return segment, max(start, offsets[first]), offsets[spans[used - 1][1] - 1] + 1, tail
+    return segment, max(start, offsets[first]), offsets[spans[best - 1][1] - 1] + 1, tail
 
 
 # --- Rashi/Tosafot at a relative daf of the source's own tractate (Otzaria/otzaria#7643) ---
@@ -14643,6 +14654,25 @@ def whole_page_ref(ref, content, start, end, stop, ref_factory, names=None):
         if segment is not None:  # "תוס' ב': ד"ה לפי": the caption is on that page
             return segment
     return moved if sure or moved is not False and _paren_daf_quoted(content, start, end, moved, stop) else False
+
+
+def caption_page_citation(ref, content, start, end, ref_factory):
+    """(Ref, start, end) of a caption on the page printed before it, when Sefaria opens another page, or None.
+
+    "תוס' גיטין ב: ד"ה עד" was Tosafot on Gittin 17b, "ב"ב פ"א: ד"ה אלא" the first page of the chapter.
+    """
+    target = _PAGED_TARGET_RE.fullmatch(ref.normal())
+    if target is None or 'Bavli' not in (getattr(getattr(ref, 'index', None), 'categories', None) or ()):
+        return None
+    pages = range(int(target['first']), int(target['last'] or target['first']) + 1)
+    printed = [re.sub('[^א-ת]', '', word) for word in _fp_plain(content[start:end]).split('ד"ה')[0].split()]
+    if any(_numeral(word) in pages for letters in printed for word in (letters, letters[1:]) if _is_canonical_numeral(word)):
+        return None
+    found = commentary_dh_citation(content, start, end, ref_factory, or_page=True)
+    if found is None or ' on ' in target['work'] and (
+            found[0].index.title.split(' on ')[0] != target['work'].split(' on ')[0]):
+        return None
+    return found[0], found[1], max(end, found[2])
 
 
 def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None):
