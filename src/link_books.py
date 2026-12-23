@@ -20511,7 +20511,9 @@ def _pa_mishnah_governor(bracket):
                     and not _PA_MISHNAH_SAGES_RE.fullmatch(words[i - 1])  # "אמרו רז"ל במתני'"
                     and _paren_daf_owned_word(words[i - 1])  # "בש"ק לירושלמי", "רש"ש במשניות"
                     or words[i - 1] in ('ליקוטים', 'בליקוטים', 'גדול', 'סדר'))  # "אור גדול במשניות"
-                or word.endswith('משנת') and i + 1 < len(words) and words[i + 1] != 'חסידים'  # Avot
+                # "משנת חסידים" is Avot, and a book when the address is elsewhere: "במשנת חסידים (שבת פ"ט מ"ד)".
+                or word.endswith('משנת') and i + 1 < len(words)
+                and not (words[i + 1] == 'חסידים' and 'אבות' in bracket.text[bracket.open:bracket.close])
                 and not _PA_MISHNAH_LOCATION_RE.fullmatch(words[i + 1])):  # "משנת רב יוסף"
             return None, owner or (back, words[i])
         return work, None
