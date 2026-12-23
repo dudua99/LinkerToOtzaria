@@ -2438,6 +2438,22 @@ def _part_kinds(parts) -> list:
 _MIDRASH_LEAD_RE = re.compile(r"(?<![א-ת\"״])[ובכלשד]{0,2}(?:מדרש|מד['׳]|מ['׳])\s*$")
 
 
+def _dashed_pair(raw):
+    """(title parts, first number, last number) of a citation that is titles and one range of numbers, or None.
+
+    "(במדבר ט' א'-ט"ו)" is tagged with "ט' א'" as one number: its chapter is printed, and "א'-ט"ו" are verses.
+    """
+    parts = list(getattr(raw, "raw_ref_parts", None) or ())
+    kinds = _part_kinds(parts)
+    if len(parts) < 2 or kinds[-1] != "RANGE" or set(kinds[:-1]) != {"NAMED"}:
+        return None
+    ends = [list(getattr(parts[-1], name, None) or ()) for name in ("sections", "toSections")]
+    if any(len(end) != 1 or len(re.findall(r"[א-ת][א-ת\"'״׳]*", re.sub(
+            r"^\W*(?:פרק|פ['׳]|פסוק|פס['׳])\s+", "", _NIQQUD_RE.sub("", end[0].text)))) > 1 for end in ends):
+        return None
+    return parts[:-1], ends[0][0], ends[1][0]
+
+
 def dashed_chapter_verse(raw):
     """``raw`` with "כג-יט" read as chapter 23, verse 19, or None.
 
@@ -2445,21 +2461,16 @@ def dashed_chapter_verse(raw):
     chapters. Only titles followed by one such pair qualify; the caller accepts it only
     when the pair cannot be a range (see :func:`_dash_is_no_range`).
     """
-    parts = list(getattr(raw, "raw_ref_parts", None) or ())
-    kinds = _part_kinds(parts)
-    if len(parts) < 2 or kinds[-1] != "RANGE" or set(kinds[:-1]) != {"NAMED"}:
+    pair = _dashed_pair(raw)
+    if pair is None:
         return None
-    sections = list(getattr(parts[-1], "sections", None) or ())
-    to_sections = list(getattr(parts[-1], "toSections", None) or ())
-    if len(sections) != 1 or len(to_sections) != 1:
-        return None
+    titles, first, last = pair
     text = raw.span.doc.text
     if _MIDRASH_LEAD_RE.search(text[max(0, raw.span.range[0] - 12):raw.span.range[0]]):
         return None
     from sefaria.model.linker.ref_part import RawRef
 
-    return RawRef(raw.span, raw.lang, [part.clone(span=part.span) for part in
-                                       (*parts[:-1], sections[0], to_sections[0])])
+    return RawRef(raw.span, raw.lang, [part.clone(span=part.span) for part in (*titles, first, last)])
 
 
 @functools.lru_cache(maxsize=4096)
@@ -9530,17 +9541,12 @@ def dashed_verse_misread(rr, ref, content: str, start: int, end: int, ref_factor
     of those chapters shares in a longer run. A commentator's citation is judged by the
     verse he explains and stays his.
     """
-    parts = list(rr.raw_entity.raw_ref_parts or ())
-    kinds = _part_kinds(parts)
-    if (ref_factory is None or len(parts) < 2 or kinds[-1] != "RANGE" or set(kinds[:-1]) != {"NAMED"}
+    pair = _dashed_pair(rr.raw_entity)
+    if (ref_factory is None or pair is None
             or len(ref.sections) != 1 or len(ref.toSections) != 1 or not _is_chapter_verse_tanakh(ref)
             or _MIDRASH_LEAD_RE.search(content[max(0, start - 12):start])):
         return None
-    sections = list(getattr(parts[-1], "sections", None) or ())
-    to_sections = list(getattr(parts[-1], "toSections", None) or ())
-    if len(sections) != 1 or len(to_sections) != 1:
-        return None
-    verses = _printed_section_values(to_sections[0].text, False)
+    verses = _printed_section_values(pair[2].text, False)
     index = ref.index
     books = [index.title] if _is_tanakh_book(index) else list(getattr(index, "base_text_titles", None) or ())
     if len(verses) != 1 or len(books) != 1:
@@ -9556,7 +9562,7 @@ def dashed_verse_misread(rr, ref, content: str, start: int, end: int, ref_factor
         return max([len(found) for found in runs if any(len(word) > 2 for word in found)], default=0)
 
     proven = []
-    for chapter in _printed_section_values(sections[0].text, True):
+    for chapter in _printed_section_values(pair[1].text, True):
         target = _tanakh_verse(books[0], chapter, verse, ref_factory)
         if target is None:
             continue
