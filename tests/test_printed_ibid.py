@@ -198,6 +198,14 @@ class VerseChainTest(Fixture):
             ('כדכתיב (ויקרא כו, כג) והלכתם, וכתיב (שם כה-כז) דבר אחר', 'Leviticus 26:23'),
         ))
 
+    def test_a_number_after_a_chapter_alone_is_a_chapter_unless_its_verse_is_quoted(self):
+        self.check((
+            ('כדכתיב (ישעיה יז) והיה כאסף, וכתיב (שם ו) ונשאר בו עוללת', 'Isaiah 17; Isaiah 17:6'),
+            ('כדכתיב (ישעיה יז) והיה כאסף, וכתיב (שם י) בגוי חנף אשלחנו', 'Isaiah 17; Isaiah 10'),
+            ('כדכתיב (ישעיה יז) והיה כאסף, וכתיב (שם י) דבר אחר', 'Isaiah 17; Isaiah 10'),
+            ('כדכתיב (ישעיה יז) והיה כאסף, וכתיב (שם פרק ו) ונשאר בו עוללת', 'Isaiah 17'),  # not the verse
+        ))
+
     def test_after_a_book_that_the_printed_name_corrected(self):
         """"בישעיה (יז, ה)" that the resolver read in Judges: its own next "שם" is in Judges too."""
         lines = ['כמבואר בישעיה (יז, ה) דבר', 'סתם שורה', 'ועוד (שם ז) דבר']

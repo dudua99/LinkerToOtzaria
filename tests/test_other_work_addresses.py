@@ -311,6 +311,15 @@ class UntitledAddressTest(OtherWorkCase):
         self.assertIs(self.verse('נקרא כאן (פסוק יד) "היום הזה", ואילו', 'פסוק יד', 'Leviticus 23:14'), False)
         self.assertIsNone(self.verse('(ויקרא כג פסוק יח) ואילך', 'ויקרא כג פסוק יח', 'Leviticus 23:18'))
 
+    def test_no_chapter_is_looked_up_where_nothing_is_quoted(self):
+        index = lb._skeleton_index_from({'Leviticus': [('Leviticus 23:18', ' '.join(map(
+            lb._skeleton_word, TEXTS['Leviticus 23:18'].split())))]})
+        with mock.patch.object(lb, '_scripture_index', return_value=index), \
+                mock.patch.object(lb, '_tanakh_chapter_exists_by', return_value=False) as looked:
+            self.assertIs(self.verse('ועוד (פסוק יח) ואילך הכי', 'פסוק יח', 'Leviticus 23:18'), False)
+            looked.assert_not_called()
+            self.assertIsNone(self.verse('הכי )פסוק יח) שבעת כבשים', 'פסוק יח', 'Leviticus 23:18'))  # the bracket misprinted
+
     def tosefta(self, text, anchor, target, book=''):
         start = text.index(anchor)
         found = lb.untitled_tosefta_ref(Ref(target), text, start, start + len(anchor), None, book, Ref)
@@ -535,6 +544,67 @@ class OwnTractateTest(OtherWorkCase):
                 mock.patch.object(lb, 'quote_sibling_ref', lambda *_a: Ref('Chullin 27a')):
             self.assertEqual(self.links(text, ('כ"ז ע"א', [('NUMBERED', 'כ"ז ע"א')], 'Kiddushin 27a'),
                                         book='קובץ שיטות קמאי על ב"ק'), [('כ"ז ע"א', 'Bava Kamma 27a')])
+
+    def test_a_page_its_own_words_prove_is_never_dropped(self):
+        text = 'וכן פסק [כ"ז ע"א] הכי'
+        cite = ('כ"ז ע"א', [('NUMBERED', 'כ"ז ע"א')], 'Kiddushin 27a')
+        with mock.patch.object(lb, '_tractate_page_words', self.pages), \
+                mock.patch.object(lb, '_tractate_names', lambda: self.NAMES):
+            for proven, expected in ((False, []), (True, [('כ"ז ע"א', 'Kiddushin 27a')])):
+                with self.subTest(proven=proven), mock.patch.object(lb, '_paren_daf_quoted', return_value=proven):
+                    self.assertEqual(self.links(text, cite, book='קובץ שיטות קמאי על ב"ק'), expected)
+
+    def test_a_tractate_corrected_by_a_quotation_goes_on(self):
+        # "[נ"ז ע"ב] <words of Chullin> ... [נ"ח ע"א]": the second page is of the tractate proved for the first.
+        text = 'ראייה (כ"ז ע"א) דאמרינן כי אתא רב דימי ... ועוד (כ"ח ע"א) הכי'
+        cites = [(page, [('NUMBERED', page)], target) for page, target in (
+            ('כ"ז ע"א', 'Kiddushin 27a'), ('כ"ח ע"א', 'Kiddushin 28a'))]
+        with mock.patch.object(lb, '_tractate_page_words', lambda _t: ({}, {})), \
+                mock.patch.object(lb, '_tractate_names', lambda: self.NAMES), \
+                mock.patch.object(lb, '_quote_family', lambda _index: 'bavli'), \
+                mock.patch.object(lb, 'quote_inherits_work', lambda *_a: True), \
+                mock.patch.object(lb, 'quote_same_address', lambda ref, title, _f: Ref(ref.normal().replace(ref.index.title, title))), \
+                mock.patch.object(lb, 'quote_sibling_ref', lambda _t, _rr, ref, _f: (
+                    Ref('Chullin 27a') if ref.normal() == 'Kiddushin 27a' else None)):
+            self.assertEqual(self.links(text, *cites, book='קובץ שיטות קמאי על ב"ק'),
+                             [('כ"ז ע"א', 'Chullin 27a'), ('כ"ח ע"א', 'Chullin 28a')])
+
+    def test_the_books_own_page_before_a_word_that_is_a_tractates_name(self):
+        text = 'משומד לע"ז או מחלל שבתות, דתניא (כ"ז ע"א) המניח את הכד ברשות הרבים'
+        rr, start = citation(text, 'כ"ז ע"א', [('NUMBERED', 'כ"ז ע"א')], []), text.index('כ"ז')
+        names = {**self.NAMES, 'ע"ז': 'Shabbat'}
+        for book, expected in (('קובץ שיטות קמאי על ב"ק', None), (None, False)):
+            with self.subTest(book=book):
+                self.assertIs(lb.prose_tractate_ref(rr, Ref('Kiddushin 27a'), text, start, start + 7, Ref, names, self.pages,
+                                                    book_title=book), expected)
+
+    def test_three_words_of_one_daf_alone(self):
+        pages = {1: ['אמר', 'רבא', 'המחה'], 2: ['את', 'חלב', 'וגמע'], 3: ['אמר', 'רבא', 'הכא'], 4: ['כי', 'לא', 'גמע']}
+        lb._tractate_dapim.cache_clear()
+        self.addCleanup(lb._tractate_dapim.cache_clear)
+        with mock.patch.object(lb, '_tractate_page_words', lambda _t: (pages, {})), \
+                mock.patch.object(lb, '_page_word', lambda word: word):
+            for text, target, expected in (
+                ('בתורת חיים (כ"ז) גבי המחה את חלב', 'Chullin 1', True),  # on both sides of the daf
+                ('בתורת חיים (כ"ז) גבי המחה את חלב', 'Chullin 2a', False),
+                ('בתורת חיים (כ"ז) אמר רבא', 'Chullin 1', False),  # two words
+                ('את חלב וגמע בתורת חיים (כ"ז)', 'Chullin 1b', True),
+                ('את חלב [כ"ז] וגמע', 'Chullin 1', False),  # not adjoining
+                ('המחה את חלב (כ"ז)', 'Genesis 1', False),
+            ):
+                with self.subTest(text=text, target=target):
+                    start = text.index('כ"ז')
+                    self.assertIs(lb.quoted_on_daf_alone(text, start, start + 4, Ref(target)), expected)
+
+    def test_the_one_daf_of_two_that_is_quoted(self):
+        dapim = [Ref('Niddah 21b'), Ref('Shabbat 21b')]
+        rr = NS(ref=None, is_ambiguous=True, resolved_raw_refs=[NS(ref=ref) for ref in dapim])
+        for proven, expected in (({'Niddah 21b'}, 'Niddah 21b'), (set(), None), ({'Niddah 21b', 'Shabbat 21b'}, None)):
+            with self.subTest(proven=proven), mock.patch.object(
+                    lb, 'candidate_refs', return_value=dapim), mock.patch.object(
+                    lb, 'quoted_on_daf_alone', lambda _c, _s, _e, ref: ref.normal() in proven):
+                found = lb.quoted_daf_candidate(rr, '', 0, 0)
+                self.assertEqual(found and found.normal(), expected)
 
     def test_an_abbreviated_bava_is_no_bare_page(self):
         for anchor in ('ב"ק עב', 'וב"ק עב', '(ב"מ ע"ב', 'ר"ה יז.', 'מ"ק ח:'):

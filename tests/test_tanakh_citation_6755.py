@@ -859,8 +859,10 @@ class RecoveredIbidTest(Fixtures, unittest.TestCase):
     def test_ibid_must_continue_the_recovered_verse(self):
         # The quotation proofs of the other "שם" paths find nothing in this corpus.
         with mock.patch.dict(VERSES, REVIEW_VERSES), mock.patch.object(lb, '_tanakh_quote_books', return_value=()):
-            # Sefaria continued an older Exodus 21 citation.
-            self.assertEqual(self.run_line(['Exodus 21:18']), [('למעלה יב טו', 'Exodus 12:15')])
+            # Sefaria continued an older Exodus 21 citation: never linked; the words quoted are 12:18's.
+            with mock.patch.object(lb, '_quoted_nowhere_else', return_value=False):
+                self.assertEqual(self.run_line(['Exodus 21:18']), [('למעלה יב טו', 'Exodus 12:15')])
+            self.assertEqual(self.run_line(['Exodus 21:18']), [('למעלה יב טו', 'Exodus 12:15'), ('שם שם יח', 'Exodus 12:18')])
             self.assertEqual(self.run_line(['Exodus 12:18']),
                              [('למעלה יב טו', 'Exodus 12:15'), ('שם שם יח', 'Exodus 12:18')])
 

@@ -169,6 +169,8 @@ class CutWordTest(unittest.TestCase):
             ('קידושין דף נו"ן ע"ב', 'קידושין דף נו', daf, ('קידושין דף נו"ן', 'דף נ')),
             ('(דברים ט"ו כ)', 'דברים ט"ו כ', deut, None),
             ('(דברים ט"ו כ" ', 'דברים ט"ו כ', deut, None),
+            # the mark opens a quotation
+            ('[דברים כא"והיה העיר הקרובה', 'דברים כא', [('NAMED', 'דברים'), ('NUMBERED', 'כא')], None),
         ):
             with self.subTest(content=content):
                 self.assertEqual(self.read(content, anchor, parts), expected)

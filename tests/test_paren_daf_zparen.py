@@ -146,7 +146,28 @@ class ParenDafTest(unittest.TestCase):
             for held, expected in ((False, True), (True, False)):
                 with mock.patch.object(lb, '_qe_holds_run', return_value=held):
                     self.assertEqual(lb.paren_daf_misnumbered(
-                        'x', 0, DafRef('Gittin 27'), chapter, lambda text: NS(normal=lambda: text)), expected)
+                        'x', 0, 0, DafRef('Gittin 27'), chapter, lambda text: NS(normal=lambda: text)), expected)
+
+    def test_the_talmuds_words_are_stronger_than_a_writer_beside_the_page(self):
+        for text, target in (
+            ('ואמנם ראיתי בדבריהם בכתובות (דף ז.) ושם', 'Ketubot 7a'),
+            ('וע"ש בהרא"ש [וההיא דכתובות (דף ז.)] דאשתו', 'Ketubot 7a'),
+            ('בשם הרשב"א והיינו מפרק מפנין (דף קל) דאמרינן', 'Shabbat 130'),
+            ('כדפירשתי על תירוציה פרק מפנין (דף קל) הכי', 'Shabbat 130'),
+        ):
+            with self.subTest(text=text):
+                with mock.patch.object(lb, '_paren_daf_quoted', return_value=False):
+                    self.assertEqual(self.cites(text), [])
+                self.assertEqual([found for _, found in self.quoted(text)], [target])
+        for proven, expected in ((True, ['Ketubot 7a']), (False, [])):
+            with mock.patch.object(lb, 'quoted_on_daf_alone', return_value=proven), \
+                    mock.patch.object(lb, '_paren_daf_work_named', return_value=True):
+                self.assertEqual([found for _, found in self.cites('וראיתי בתורת חיים בכתובות (דף ז.) גבי הא')], expected)
+
+    def test_the_tractates_other_name_after_its_edge(self):
+        text = 'כדאיתא בשלהי שחיטת חולין [קמ"א ע"א]'
+        lead = lb._paren_daf_lead(text, text.index('חולין'), '', 'Chullin', {'Chullin': {'חולין'}, '': {'חולין'}})
+        self.assertEqual(lead[1:], (None, 'last', False))
 
     def test_discourse_abbreviations_name_no_work(self):
         for text, expected in (

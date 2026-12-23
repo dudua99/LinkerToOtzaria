@@ -1230,6 +1230,45 @@ class OwnedAddressTest(Library):
         line = 'הנה ({שבת ל ע"א=>Shabbat 30a}) ועוד {שלח=>Numbers 13-15} ואמר (שם לא ע"א)'
         self.assertEqual(self.targets(line), ['Shabbat 30a', 'Shabbat 31a'])
 
+    def scripture(self, verses):
+        """Stand these verses (and the chapters they are of) in the library, with an index of their words."""
+        texts = dict(verses)
+        for normal, text in verses.items():
+            chapter = normal.split(':')[0]
+            texts[chapter] = f'{texts.get(chapter, "")} {text}'.strip()
+        books = {}
+        for normal, text in verses.items():
+            books.setdefault(normal.rpartition(' ')[0], []).append((normal, ' '.join(map(lb._skeleton_word, text.split()))))
+        index = lb._skeleton_index_from(books)
+        mock.patch.object(lb, '_tanakh_ref_words', lambda normal: tuple(texts.get(normal, '').split())).start()
+        mock.patch.object(lb, '_tanakh_skeleton_index', lambda: index).start()
+
+    def test_a_quotation_of_the_target_is_stronger_than_a_doubt(self):
+        self.scripture({
+            'Proverbs 9:3': 'שלחה נערתיה תקרא על גפי מרמי קרת', 'Proverbs 9:14': 'וישבה לפתח ביתה על כסא מרמי קרת',
+            'Exodus 21:33': 'וכי יכרה איש בר ולא יכסנו ונפל שמה שור או חמור', 'Exodus 21:34': 'בעל הבור ישלם והמת יהיה לו'})
+        for text, expected in (
+            ('{בפסוק ג\'=>Proverbs 9:3} כתיב "על גפי"', ['Proverbs 9:3']),
+            ('{בפסוק ג\'=>Proverbs 9:3} כתיב עַל־גַּפֵּי וכו\'', ['Proverbs 9:3']),
+            ('{בפסוק ג\'=>Proverbs 9:3} כתיב הכי', []),
+            ('{שמות כ"א=>Exodus 21} והמת יהיה לו דדרשינן ליה [שם] מי שהמיתה שלו, ועוד דכתיב [{@שם=>Exodus 21}] ונפל שמה',
+             ['Exodus 21', 'Exodus 21']),
+            ('{שמות כ"א=>Exodus 21} דדרשינן ליה [שם] מי שהמיתה שלו, ועוד [שם]', ['Exodus 21']),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.targets(text), expected)
+
+    def test_a_psalm_beside_another_book_marked_the_same_way(self):
+        self.scripture({'Psalms 80:2': 'רעה ישראל האזינה נהג כצאן יוסף', 'Psalms 2:1': 'למה רגשו גוים'})
+        for text, expected in (
+            ("בס' שמואל פ' א', בכתובים {בס' תלים פ' א'=>Psalms 1}, בתלמוד", ['Psalms 1']),
+            ("{בתהלים פ' ב'=>Psalms 80:2}, ובישעיה פ' ה'", ['Psalms 2']),
+            ("בס' שמואל פ' א' ועוד {בתהלים (פ' ב'=>Psalms 80:2}) רעה ישראל האזינה", ['Psalms 80:2']),
+            ("כמו שנאמר {בתהלים פ' ב'=>Psalms 80:2} ע\"ש", []),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.targets(text), expected)
+
     def test_what_follows_goes_on_from_the_verse(self):
         line = 'וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}) בזה, ועוד נאמר ({@שם ז=>Genesis 6:7})'
         self.assertEqual(self.targets(line), ['Rashi on Genesis 6:6', 'Genesis 6:7'])
