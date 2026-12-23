@@ -205,7 +205,7 @@ All counts are of the last full run (2,831,110 records).
 ### "שם" after a printed address (`printed_ibid_citations`, `tests/test_printed_ibid.py`)
 - The line's citations are read once more in printed order, after every pass: each complete
   address, whoever read it, is the *place* the next `שם` goes on from. The place, with what
-  is known against it, is kept in `IbidContext.printed_place` (state schema 8), so batch cuts
+  is known against it, is kept in `IbidContext.printed_place` (state schema 9), so batch cuts
   and checkpoints change nothing. The resolver's own history is not touched.
 - After an address the resolver never saw, an existing `שם` link is read again from that
   address as if the bracket had no link: the same reading and the same proofs, so it is
