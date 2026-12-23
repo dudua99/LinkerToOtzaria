@@ -2794,6 +2794,13 @@ class _CommentaryDhRetry:
         self.citation = citation
 
 
+def _move_base(bases, old, new):
+    """Keep what process_batch knows of the record ``old`` for ``new``, which replaces it."""
+    known = bases.pop((old.start, old.end, old.target_ref), None)
+    if known is not None:
+        bases[new.start, new.end, new.target_ref] = known
+
+
 def _with_commentary_dh_retry(citations, content):
     has_dh = 'ד"ה' in content or 'ד״ה' in content
     for citation in citations:
@@ -2994,6 +3001,7 @@ def process_batch(
                                 new_end = u16_at[new_end]
                             records[at] = dataclasses.replace(
                                 prior, target_ref=dh_retry[0].normal(), end=max(prior.end, new_end))
+                            _move_base(bases, prior, records[at])
                             continue
                         if tail is None or tail < emitted_end or tail >= dh_retry[2]:
                             continue
@@ -3009,6 +3017,7 @@ def process_batch(
                                     new_end = u16_at[new_end]
                             records[at] = dataclasses.replace(
                                 prior, target_ref=dh_retry[0].normal(), end=max(prior.end, new_end))
+                            _move_base(bases, prior, records[at])
                             continue
                         dh_retry = (dh_retry[0], tail, dh_retry[2], tail)
                     if dh_retry is None:
@@ -3371,6 +3380,14 @@ def process_batch(
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
                 on_page = printed_page_ref(ref, content, start, end, context_ref_factory)
+                captioned = (None if ref is None or named_work is not None or 'ד"ה' not in _plain_quotes(content) else
+                             caption_page_citation(ref, content, start, end, context_ref_factory))
+                if captioned is not None:
+                    on_page, start, end = captioned
+                    if end > rr.raw_entity.span.range[1]:
+                        covered = (line_index, end)
+                elif on_page is None:
+                    on_page = whole_page_ref(ref, content, start, end, quote_stop, context_ref_factory)
                 if on_page:
                     ref, original_ref = on_page, on_page if ref is original_ref else original_ref
                 scripture = printed_scripture_ref(ref, content, start, end, context_ref_factory)
@@ -3841,8 +3858,10 @@ def process_batch(
                                            and other.raw_entity.span.range[0] >= site[1]] + [len(content)])
                         decision = printed_tractate_decision(content, site, target_ref, context_ref_factory, site_stop)
                         if decision == 'drop' and site[4] is not None and (
-                                _paren_daf_clause(content, site[0])[0] or ('',))[-1] in _FUSED_DAF_LEADS:
-                            # "כדאיתא בשבת (דף כז)" is no day: linked as where the resolver read nothing.
+                                _paren_daf_clause(content, site[0])[0] or ('',))[-1] in _FUSED_DAF_LEADS or (
+                                decision == 'keep' and on_page is False):
+                            # "כדאיתא בשבת (דף כז)" is no day, "בע"ז (ב'.)" no 57a: linked as where the resolver
+                            # read nothing.
                             decision = next((found for left, right, found in paren_daf_citations(
                                 content, [], context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
                                 source_ref=relative_source) if left < site[1] and site[0] < right), decision)
@@ -3933,9 +3952,7 @@ def process_batch(
             if any(other is not record and other.start < record.end and record.start < other.end
                    for other in records[line_first_record:]):
                 records[at] = dataclasses.replace(record, start=own_span[0], end=own_span[1])
-                known = bases.pop((record.start, record.end, record.target_ref), None)
-                if known is not None:  # the "שם" pass below still knows whose record it is
-                    bases[own_span[0], own_span[1], record.target_ref] = known
+                _move_base(bases, record, records[at])  # the "שם" pass below still knows whose record it is
         # "(סימן שע"א בט"ז ס"ק ג') רוצה להוכיח ...": a comment's opening note address that
         # the model left untagged (Otzaria/otzaria#7642). Only where no citation of the
         # model touches it; it enters no "שם" history.
@@ -8666,7 +8683,7 @@ def _dh_prefix_owner(text):
     return 'unnamed', None
 
 
-def commentary_dh_citation(content, start, end, ref_factory):
+def commentary_dh_citation(content, start, end, ref_factory, *, or_page=False):
     """(Ref, start, end, own writer+DH part start or None) of a failed "<writer> <tractate> <daf> ד"ה <words>".
 
     The writer is Rashi or Tosafot: printed in the DH mark (תוד"ה / רד"ה), next to
@@ -8676,7 +8693,8 @@ def commentary_dh_citation(content, start, end, ref_factory):
     and abbreviations match word prefixes. Without any named writer, link only
     when exactly one of Rashi/Tosafot has such a unique segment, the other none,
     and the clause names no other writer (a Rashi/Tosafot mention earlier in it
-    must agree). Never a guess: every other case stays unlinked.
+    must agree). Never a guess: every other case stays unlinked. ``or_page``: the
+    printed daf of the named writer where several of its segments open so.
     """
     if ref_factory is None or ('ד"ה' not in content and 'ד״ה' not in content):
         return None
@@ -8731,7 +8749,12 @@ def commentary_dh_citation(content, start, end, ref_factory):
         found[family] = _dh_segment_matches(f'{family} on {tractate}', daf, sides,
                                             cited, closed, ref_factory)
     if explicit:
-        segment, best, _ = found[families[0]]
+        segment, best, opened = found[families[0]]
+        if segment is None and opened and or_page and (side or not match['daf'].startswith('פ"')):  # "פ"ב ד"ה": a chapter
+            try:
+                segment = ref_factory(f"{families[0]} on {tractate} {daf}{'ab'[side == 'ב'] if side else ''}")
+            except Exception:
+                return None
     else:
         hits = [family for family in families if found[family][2]]
         if len(hits) != 1 or found[hits[0]][0] is None:
@@ -8743,7 +8766,6 @@ def commentary_dh_citation(content, start, end, ref_factory):
         segment, best, _ = found[hits[0]]
     if segment is None or not target_has_text(segment):
         return None
-    used = _dh_prefix_length(cited, _dh_tokens(segment.text('he').as_string()))
     # The anchor is this citation only: from its writer (or tractate) to its DH
     # words, even when the model's span also held a neighbouring citation.
     lead = re.search(rf'(?<![א-ת"\'])(?:{_DH_WRITERS})(?:\s+(?:{"|".join(map(re.escape, _DH_GAP_WORDS))}))*'
@@ -8752,7 +8774,7 @@ def commentary_dh_citation(content, start, end, ref_factory):
     # Its own "<writer> ד"ה" / "תוד"ה" part, when the writer is printed there.
     tail = (offsets[match.start('w2')] if match['w2'] else offsets[match.start('dhmark')]
             if mark.startswith(('ת', 'ר')) else None)
-    return segment, max(start, offsets[first]), offsets[spans[used - 1][1] - 1] + 1, tail
+    return segment, max(start, offsets[first]), offsets[spans[best - 1][1] - 1] + 1, tail
 
 
 # --- Rashi/Tosafot at a relative daf of the source's own tractate (Otzaria/otzaria#7643) ---
@@ -14586,6 +14608,123 @@ def _paren_daf_letters(content):
     return ''.join(content[at] for at in kept).replace('’', "'").replace('־', '-'), kept
 
 
+# A whole page wherever it stands in a record: "נ"ד ב' שם", "(דף נ"ד סע"א", "י"ג:", "כ"ה הע"א", "[קנד:ב]".
+_WHOLE_PAGE_RE = re.compile(
+    r"(?<![א-ת\"'])(?P<word>[ובדמל]{0,2}דף[ ]*|ד'[ ]*(?=[א-ת]{1,2}\"[א-ת]|[א-ת]{2}))?(?P<daf>[א-ת]{1,3}\"[א-ת]|[א-ת]{1,4}'?)"
+    r"(?:(?:[ ]*,[ ]*|[ ]+|(?<='))(?P<amud>(?:[הסר]|סו)?ע\"|עמוד[ ]|ע'[ ]?)(?P<side>[אב])|(?:[ ]*,[ ]*|[ ]+|:)(?P<letter>[אב])'?"
+    r"|[ ]?(?P<mark>[.:]))(?![א-ת\"'])")
+# "פרק ב' א'", "סי' מ"ב א'", "פ"ו ה' ב": a number of another kind.
+_NO_PAGE_BEFORE_RE = re.compile(
+    r"(?<![א-ת\"'])[ובדמלכ]{0,2}(?:(?:פרק|פ'|[רס]\"פ|סימן|סי'|סעיף|סעי'|ס\"ק|סק|אות|הלכה|הל'|משנה|פסוק|כלל|מצוה|עמוד|עמ'"
+    r"|חלק|ח\"[א-ד])[ ,]*$|[רס]?פ(?:\"[א-ת]{1,2}|[א-ת]\"[א-ת])[ ,]*(?=ה'$))")
+_CHAPTER_NAMED_RE = re.compile(r"(?<![א-ת\"'])[ובדמלכ]{0,2}(?:פרק|פ'|[רס]\"פ) (?:[^ ]+ )*(?!ד)[^ ]+$")
+_BIDI_MARK_RE = re.compile("[\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+_FINAL_LETTERS = str.maketrans('ךםןףץ', 'כמנפצ')
+_IBID_PAGE_RE = re.compile(r"(?<![א-ת])[ובכדמ]{0,2}(?:שם|התם|לעיל|לקמן|להלן)(?![א-ת\"'])")
+_PAGED_TARGET_RE = re.compile(
+    r"(?P<work>(?:.+ on |Rif )?(?P<tractate>.+?)) (?P<first>\d+)(?P<side>[ab])?(?::[\d:]+)?(?:-(?:(?P<last>\d+)[ab])?[\d:]*)?")
+
+
+def _whole_pages(text, names, caption=False):
+    """[(start, end of its daf, dafim it can be, side)] of the whole pages printed in ``text``; ``caption``: a ד"ה follows it."""
+    pages, at = [], 0
+    while (match := _WHOLE_PAGE_RE.search(text, at)) is not None:
+        lead, daf, at = text[:match.start()], match['daf'], match.end('daf')
+        letters = re.sub('[^א-ת]', '', daf).translate(_FINAL_LETTERS)
+        if not _is_canonical_numeral(letters) and letters[0] in 'ובדמלכה':
+            letters = letters[1:]  # "דנ"ד", "וה:"
+        side = match['side'] or match['letter'] or _PUNCT_SIDE[match['mark']]
+        name = next((names[daf[cut:]] for cut in range(3) if daf[cut:] in names and not daf[:cut].strip('ובדמלכה')), None)
+        if (not _is_canonical_numeral(letters) or daf.endswith('דף') or _numeral(letters) > 176 or daf == 'קמא' and lead.endswith('בבא ')
+                or _NO_PAGE_BEFORE_RE.search(lead + (daf if daf == "ה'" else ''))
+                or name and not match['word'] and {title for title, _ in _printed_tractates(lead, names)} <= {name}  # "ע"ז ב'"
+                or re.fullmatch(r"[ובדמלכ]{0,2}[פע]'", daf) and match['letter']
+                or re.match(r"פ\"", daf) and not caption and (
+                    match['mark'] == '.' or re.compile(r"(?<!')[.:]").match(text, match.end()))  # "פ"ב.", "פ"א ב."
+                # "שם ע"ב:", "(ע"ב:)", "ע"א ב'": more often a side than a daf
+                or daf in ('ע"א', 'ע"ב') and not match['word'] and not match['amud'] and not any(
+                    not lead[end:].strip(" ,([") for _, end in _printed_tractates(lead, names))
+                or daf == 'ו' and match['amud'] == 'רע"'):  # "ו רע"א": and Rabbi Akiva Eger
+            continue
+        dafim = {_numeral(letters)}
+        if re.fullmatch("[ובדמל]?ד'", daf) and not match['word']:  # the number four, or the word "דף"
+            dafim |= {70 + _GEMATRIA[side]} if match['amud'] == 'ע"' else {_GEMATRIA[side]} if match['letter'] else set()
+        pages.append((match.start(), at, dafim, side))
+        at = match.end()
+    return pages
+
+
+def whole_page_ref(ref, content, start, end, stop, ref_factory, names=None):
+    """The page printed whole in a record that Sefaria opens at another daf; False when it cannot be placed.
+
+    "ביומא נ"ג א' שם" was Yoma 79a, "שם (ב"ב ח א)" 13a, "פ"ה דעירובין דנ"ד סע"א" 96a: the number was added to the
+    citation before it or to the chapter. The record, of the Gemara or of a commentary on its pages, opens at the
+    first page it prints, in the tractate printed beside it or in the one its "שם" goes on with; any other page
+    only where the words quoted beside it are on it. None: it opens at a page it prints, or prints none. A right
+    daf of another tractate than the one printed beside it moves there too.
+    """
+    index = getattr(ref, 'index', None)
+    target = _PAGED_TARGET_RE.fullmatch(ref.normal()) if index is not None else None
+    if ref_factory is None or target is None or 'Bavli' not in (getattr(index, 'categories', None) or ()) or not (
+            target['side'] or _bavli_tractate_itself(index)):
+        return None
+    names = _tractate_names() if names is None else names
+    if not names:
+        return None  # unit tests without the library
+    text = ' '.join(re.sub("''|”|“", '"', _BIDI_MARK_RE.sub('', _fp_plain(content[start:end]))).replace('יו"ד', "י'").split())
+    text, *caption = re.split(r'(?<![א-ת"])[א-ת]{0,3}ד"ה(?![א-ת"])', text, maxsplit=1)
+    pages = _whole_pages(text, names, bool(caption) or re.match(r'[\s)\]]*[א-ת]{0,2}ד"ה', _fp_plain(content[end:end + 20])))
+    if not pages:
+        return None
+    named = sorted((at, title) for title, at in _printed_tractates(text, names)
+                   if not any(page[0] < at <= page[1] for page in pages))  # "בפסחים ע"ז א'"
+    if len({title for _, title in named}) > 1:
+        return None
+    tractate = target['tractate']
+    sure = _IBID_PAGE_RE.search(text) is not None and not re.search(r"(?<![א-ת\"'])[א-י], ?$", text[:pages[0][0]])  # "שם [ב, מב:]": a volume
+    (at, _, dafim, side), before = pages[0], text[:pages[0][0]]
+    if named:
+        beside, tractate = named[0]
+        at, _, dafim, side = next((page for page in pages if page[0] >= beside), pages[-1])
+        sure = at >= beside and _MARKED_PAGE_AFTER_NAME_RE.fullmatch(re.sub('[^א-ת"\', ]|[בד]?ש"ס', ' ', text[beside:at])) is not None
+        before = before[:beside].rpartition(' ')[0] + before[beside:]  # "ע"ז עד ב": no 77
+    first, last = int(target['first']), int(target['last'] or target['first'])
+    moved = _amud_ref(target['work'][:-len(target['tractate'])] + tractate, *dafim, side, ref_factory) if len(dafim) == 1 else None
+    if moved is None or not target_has_text(moved):
+        moved = False
+    if any(first <= daf <= last for _, _, dafim, _ in pages for daf in dafim) or any(
+            _is_canonical_numeral(word) and _numeral(word) in (first, last)
+            for word in re.findall('[א-ת]+', re.sub(r"(?<!דף )(?<![א-ת\"'])[א-ת]{0,2}פ\"[א-ת]|[\"']", '', before))):
+        # The daf is right. "פ"ק דע"ז דף ז.", never Sanhedrin 7a; "פ' ב"מ (כג.)", "בהפרה (נ"ג.)" name a chapter.
+        gemara = None if tractate == target['tractate'] or not sure or re.search(
+            _CHAPTER_NAMED_RE, text[:beside]) or len(dafim) > 1 else _amud_ref(tractate, *dafim, side, ref_factory)
+        return moved if gemara is not None and target_has_text(gemara) else None
+    if moved is not False and not sure and caption and ' on ' in target['work'] and (cited := _dh_cited_words(caption[0], 0))[0]:
+        segment = _dh_segment_matches(moved.index.title, *dafim, side, cited[0], cited[2], ref_factory)[0]
+        if segment is not None:  # "תוס' ב': ד"ה לפי": the caption is on that page
+            return segment
+    return moved if sure or moved is not False and _paren_daf_quoted(content, start, end, moved, stop) else False
+
+
+def caption_page_citation(ref, content, start, end, ref_factory):
+    """(Ref, start, end) of a caption on the page printed before it, when Sefaria opens another page, or None.
+
+    "תוס' גיטין ב: ד"ה עד" was Tosafot on Gittin 17b, "ב"ב פ"א: ד"ה אלא" the first page of the chapter.
+    """
+    target = _PAGED_TARGET_RE.fullmatch(ref.normal())
+    if target is None or 'Bavli' not in (getattr(getattr(ref, 'index', None), 'categories', None) or ()):
+        return None
+    pages = range(int(target['first']), int(target['last'] or target['first']) + 1)
+    printed = [re.sub('[^א-ת]', '', word) for word in _fp_plain(content[start:end]).split('ד"ה')[0].split()]
+    if any(_numeral(word) in pages for letters in printed for word in (letters, letters[1:]) if _is_canonical_numeral(word)):
+        return None
+    found = commentary_dh_citation(content, start, end, ref_factory, or_page=True)
+    if found is None or ' on ' in target['work'] and (
+            found[0].index.title.split(' on ')[0] != target['work'].split(' on ')[0]):
+        return None
+    return found[0], found[1], max(end, found[2])
+
+
 def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None):
     """(start, end, Ref) of each proven "<tractate> (<daf>)" or "פרק <name> (<daf>)".
 
@@ -19853,6 +19992,8 @@ def _pa_bavli_resolve(bracket, start, end, title, readings, caption=False):
     address = bracket.text[start:end]
     if re.fullmatch(r"[^ ]{0,2}(?:ע\"ז|עכו\"ם) (?:ע\"[אב]|[אב]')", address):
         return None  # "בחולין (ע"ז א')": daf 77 of the tractate before the bracket
+    if re.compile(r"מ\"[אב] [אב]'?[ ]*[,:][ ]*[א-ת]").match(bracket.text, start):
+        return None  # "(שבת ל"ד; מ"ב א, ב)": both sides of daf 42, or II Kings 1:2
     if len(refs) > 1:
         # "(חולין ד' ע"א)" is 4a or 71, "(ד' ב')" 4b or 2.
         proven = [reading for reading in refs.values() if _pa_bavli_quoted(bracket, reading[0]) == 2]
@@ -20248,8 +20389,9 @@ def _pa_tanakh(bracket, pos, prev):
         chapter = 41 if spelling == 'מ"א' else 42
         if prev[2] <= chapter and bracket.ref(f'{prev[1]} {chapter}') is not None:
             yield from _pa_tanakh_continued(bracket, pos, prev)
-            if prev[2] >= chapter - 1:
-                return
+            if (prev[2] == chapter - 1 or prev[2] == chapter and prev[3]) and not re.compile(
+                    rf"[ ,:]*(?:{_PA_TANAKH_CHAPTER_WORD})?{_PA_TANAKH_NUM}[ ,:]+(?:{_PA_TANAKH_VERSE_WORD})?{_PA_TANAKH_NUM}").match(text, at, close):
+                return  # not in "(בראשית מ"א, ו; מ"ב י"א, ה)"
     if spelling in ("שמו'", "שמ'") and re.compile(
             rf"[אב]'?[ ,]+{_PA_TANAKH_NUM}[ ,:]+{_PA_TANAKH_NUM}").match(text, at, close):
         return  # "(שמו' ב' ח' י"ד)": II Samuel 8:14 or Exodus 2:8,14
@@ -20545,7 +20687,7 @@ def _pa_tanakh_listed_numbers(bracket, book):
     text, close = bracket.text, bracket.close
     lead = _PA_ITEM_LEAD_RE.match(text, bracket.open + 1, close)
     name = _pa_tanakh_name(text, lead.end() if lead else bracket.open + 1, close)
-    if name is None or name[1] != book:
+    if name is None or name[1] != book or text[close] == ';':  # one of _pa_separate_parts
         return None
     if re.search(rf"[,;][ ]*ו?[מש]\"[אב][ ]+{_PA_TANAKH_NUM}", text[name[0]:close]):
         return None  # "(שמות לח, יב; מ"ב כב, ה)": Kings, not 42
@@ -21169,7 +21311,7 @@ def _printed_beside(content, start, end, labels='מה'):
     if shut < opened:  # the citation's own bracket
         before = before[:opened]
         opened, shut = max(before.rfind('('), before.rfind('[')), max(before.rfind(')'), before.rfind(']'))
-    around = before[opened + 1:shut] if 0 <= opened < shut else ''
+    around = _pa_view(before[opened + 1:shut])[0] if 0 <= opened < shut else ''
     opening = re.search(r'[(\[]([^()\[\]]*)[)\]]', after)
     found = {None} if re.fullmatch(r'[ ]*שם[ ]*', around) else {''} if re.match(r'[ ]*ו?שם(?![א-ת])', around) else set()
     for word in re.findall(r"[א-ת][א-ת\"']*", _pa_view(f"{around} {opening[1] if opening else ''}")[0]):
@@ -21364,7 +21506,7 @@ def _pa_mishnah(bracket, pos, prev):
 
     def reading(start, printed, tractate, address, after=False):
         end, chapter, marked, unit, letter, last = address
-        single = prev is None and _PA_TAIL_RE.match(text, end, close).end() == close
+        single = prev is None and not bracket.shared and _PA_TAIL_RE.match(text, end, close).end() == close
         comma = ',' in text[start:end]
         # "(פ"ז דגיטין)", with the tractate after it, can only be a chapter.
         daf = None if after else _pa_mishnah_daf(text[start:end], chapter, marked, unit, letter)
@@ -21487,7 +21629,9 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
             result.append((raw_start, raw_end, ref))
         elif ref is None and unread is not None and not doubtful and (
                 letter == 'מ' or _pa_mishnah_governor(bracket) in ((None, None), ('gemara', None))):
-            unread.append((raw_start, raw_end, _pi_tractate_titles(_PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name['name'])])))
+            unread.append((raw_start, raw_end, _pi_tractate_titles(
+                name['name'], source_title + text[max(text.rfind('(', 0, open_at), text.rfind('[', 0, open_at), 0):close_at],
+                letter == 'ה')))
     return result
 
 
@@ -23516,7 +23660,7 @@ def _pa_separate_parts(bracket):
     coded = False
     for number, found in enumerate(_PA_PART_RE.finditer(bracket.text, bracket.open + 1, bracket.close)):
         part = copy.copy(bracket)
-        part.close, part.memo, part.owner = found.end(), {}, None
+        part.close, part.memo, part.owner, part.shared = found.end(), {}, None, True
         first = re.search(r"[א-ת][א-ת\"']*", found.group())
         code = _PA_PART_CODE_RE.search(found.group()) is not None
         if first and (code or not coded) and not (
@@ -23776,9 +23920,13 @@ def _pi_mishnah_titles():
     return titles
 
 
-def _pi_tractate_titles(tractate):
-    """The titles of a tractate: the Gemara, the Mishnah, the Yerushalmi and the Tosefta."""
-    return {tractate, *(title for title, (_, name) in _pi_mishnah_titles().items() if name == tractate)}
+def _pi_tractate_titles(name, around, halakhah=False):
+    """The works a tractate's printed name may be of: the Gemara and the Mishnah, "בברכות (פ"ה)"; the Yerushalmi and
+    the Tosefta only where ``around`` names one, or for a printed ``halakhah``."""
+    tractate = _PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name)]
+    every = halakhah or re.search('ירוש|מערבא|תוספתא', around) is not None
+    return {tractate, *(title for title, (work, one) in _pi_mishnah_titles().items()
+                        if one == tractate and (every or work == 'mishnah'))}
 
 
 def _pi_key(ref):
@@ -23825,8 +23973,13 @@ def _pi_commented_page(ref, ref_factory):
 
 
 def _pi_printed_works(text, at, close):
-    """The works a refused address names: "(ש"א פרק ה)" is I Samuel if it is an address at all, and a "שם" after
-    it is not of the book before it. () where it names none, or several."""
+    """The works the last refused address of a list names: "(ש"א פרק ה)" is I Samuel if it is an address at all, and
+    a "שם" after it is not of the book before it. () where it names none."""
+    starts = [at, *(match.end() for match in re.compile(r'[;,.] ').finditer(text, at, close))]
+    return next((works for works in (_pi_printed_work(text, start, close) for start in reversed(starts)) if works), ())
+
+
+def _pi_printed_work(text, at, close):
     at = re.compile(r'[ ,;.]*').match(text, at, close).end()
     lead = _PA_ITEM_LEAD_RE.match(text, at, close)
     at = lead.end() if lead else at
@@ -23837,8 +23990,7 @@ def _pi_printed_works(text, at, close):
     name = _PA_MISHNAH_NAME_RE.match(text, at, close)
     if name is None:
         return ()
-    tractate = _PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name['name'])]
-    return tractate, *(title for title, (_, one) in _pi_mishnah_titles().items() if one == tractate)
+    return tuple(sorted(_pi_tractate_titles(name['name'], text[max(0, at - 60):close], re.search(r"ה\"|הל", text[name.end():close]))))
 
 
 def _pi_tanakh_index():
@@ -23913,9 +24065,43 @@ def _pi_tanakh(bracket, pos, sham, key):
     for end, found, resolve in _pa_tanakh_continued(bracket, pos, key):
         if found[4] == '?' and found[3] is None and not sham['again']:
             # "(שם ה)": chapter 5, or verse 5 of the chapter cited.
-            yield end, found, functools.partial(_pi_tanakh_number, bracket, pos, end, book, chapter, before, found[2])
+            word = _PI_CHAPTER_WORD_RE.match(text, sham.end(), close)
+            yield end, found, functools.partial(_pi_tanakh_number, bracket, pos, end, book, chapter,
+                                                before if word is None or word[1] != 'פרק' else None, found[2])
         else:
             yield end, found, resolve
+
+
+_PI_VERSE_RE = re.compile(r'[ ]*שם,? [א-ת"]+:[ ]?(?![אב][ ]*$)[א-ת"]+[ ]*')
+_PI_SEIF_RE = re.compile(r"[ ]*שם,? (?:(?:סימן|סי')[ ]*[א-ת\"']+[ ,]+ס(?:\"[א-ת]{1,2}|[א-ת]\"[א-ת])"
+                         r"|(?:(?:סימן|סי')[ ]*[א-ת\"']+[ ,]*)?(?:סעיף|סעי')[ ]*[א-ת\"']+)[ ]*")
+
+
+def _pi_printed_otherwise(bracket, ref):
+    """Whether ``ref`` cannot be the "(שם מו:יא)" or "(שם סעיף ד')" printed: no page is a verse, and none has a seif."""
+    key = _pi_key(ref)
+    forms = () if key is None else (_PI_SEIF_RE, _PI_VERSE_RE) if key[0] == 'bavli' else (_PI_SEIF_RE,)
+    return any(form.fullmatch(bracket.text, bracket.open + 1, bracket.close) for form in forms)
+
+
+_PI_CHAPTER_WORD_RE = re.compile(r"[ ,]*(פרק|פ') ?[א-ת\"']+[ .,]*")
+
+
+def _pi_other_chapter(bracket, place, line_index, content, read_to):
+    """'book' for "(שם פרק נד)" after "(תהלים מג)", printed without "פרק": it closes an extract, and names the book
+    the extract is from. 'verse' for "(שם פ' טז)" after "(איוב מא טו)": פסוק. None otherwise, and False where the
+    address before it stands on another line."""
+    key = _pi_key(place.ref)
+    sham = _pi_opening(bracket) if key is not None and key[0] == 'tanakh' else None
+    word = sham and _PI_CHAPTER_WORD_RE.fullmatch(bracket.text, sham.end(), bracket.close)
+    if not word:
+        return None
+    if place.line != line_index:
+        return False
+    before = _pa_view(content[max(content.rfind('(', 0, read_to), content.rfind('[', 0, read_to), 0):read_to])[0]
+    if re.search(r"(?<![א-ת\"'])ב?(?:פרק|פ'|פרשה|קאפיטל|מזמור|פסוק)(?![א-ת\"'])", before):
+        return None
+    return 'book' if word[1] == 'פרק' else 'verse' if key[3] else None
 
 
 def _pi_tanakh_number(bracket, pos, end, book, chapter, before, number):
@@ -24150,7 +24336,8 @@ def _pi_transparent(bracket):
         return False  # "(ס"א.)": page 61, or another reading
     if 'שם' in words or ' '.join(words) in _pi_portions():
         return False  # "(בשלח שם)", "(כי תשא)": a portion is a place as well
-    words = [word for word in words if word not in _PI_NO_ADDRESS]
+    words = [word for before, word in zip(['', *words], words) if word not in _PI_NO_ADDRESS
+             or re.fullmatch('[א-ת]+', before) and _PI_ADDRESS_WORD_RE.fullmatch(before)]  # "[פרק ל"א]"
     if len(words) < 2 and not any('"' in word for word in words):
         return not words or words[0] not in _PA_TANAKH_TITLES and words[0] not in _PA_MISHNAH_LOOKUP
     if any(_PI_ADDRESS_WORD_RE.fullmatch(word) for word in words):
@@ -24244,6 +24431,8 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             return found, [found[0][3] for found in tries if found and found[0][3] is not None]
         if _pi_alone(bracket):
             doubt = max(doubt, _pi_alone_doubt(bracket, walk, line_index, stop))
+        if _pi_other_chapter(bracket, walk.place, line_index, content, walk.read_to) in ('book', False):
+            doubt = max(doubt, 2)
         found = _pi_links(bracket, walk.place, doubt)
         return found, [found[0][3]] if found and found[0][3] is not None else []
 
@@ -24251,20 +24440,25 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         """An existing "שם" link as it stands now. After an address the resolver has seen, only a quotation
         of the new reading, and none of its own, moves it: it reads "(שמואל ב יא, ג) ... (שם כג) אליעם בן
         אחיתפל" as 11:23, and never looks for the verse of a "(שם)" alone."""
-        if walk.place.beyond:
-            if mark.ref.index.title in walk.place.beyond or bracket is not None and _pi_proved(bracket, mark.ref):
+        key = _pi_key(walk.place.ref)
+        if walk.place.beyond or key is None:
+            if mark.ref.index.title in (walk.place.beyond or (walk.place.ref.index.title,)) or bracket is not None and _pi_proved(bracket, mark.ref):
                 return mark
             changed.append((mark, None))
             return mark._replace(ref=None)
         ref, said, seen = None, [], not walk.place.unseen
+        other = bracket is not None and _pi_other_chapter(bracket, walk.place, line_index, content, walk.read_to)
         if bracket is not None:
             found, said = read(bracket, at[bracket.open])
             if not found or at[found[0][0]] >= mark.end or at[found[0][1] - 1] < mark.start:
                 said = []
             else:
                 ref = found[0][2]
-        key = _pi_key(walk.place.ref)
-        if seen:
+        if bracket is not None and _pi_printed_otherwise(bracket, mark.ref):
+            stands = False
+        elif other == 'book' or other == 'verse' and not (_pi_key(mark.ref) or (None,) * 4)[3]:
+            stands = _pi_proved(bracket, mark.ref)
+        elif seen:
             # Words before a "(שם)" alone may be the quotation of the address before it: ``read`` has weighed both.
             stands = (ref is None or _pi_same_place(ref, mark.ref) or not _pi_proved(bracket, ref)
                       or not _pi_alone(bracket) and _pi_proved(bracket, mark.ref))
@@ -24272,6 +24466,8 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             stands = _pi_same_place(ref, mark.ref) or _pi_proved(bracket, mark.ref) and not _pi_proved(bracket, ref)
         elif said:
             stands = any(_pi_same_place(one, mark.ref) for one in said) or _pi_proved(bracket, mark.ref)
+        elif bracket is not None and _pi_alone(bracket):
+            stands = _pi_same_place(walk.place.ref, mark.ref) or _pi_proved(bracket, mark.ref)
         else:
             # "בירושלמי [פ"ב דנדה] ... [שם בד' כ"א]": the page is of the same tractate.
             stands = (mark.ref.index.title in (walk.place.ref.index.title, key[0] == 'mishnah' and key[2])

@@ -441,7 +441,9 @@ class Resolver:
 
     @staticmethod
     def built(text, start, end, first, target):
-        pieces = text[start:end].split()
+        name = max((name for names in NAMES.values() for name in names if text.startswith(name + ' ', start)), key=len, default='')
+        pieces = text[start + len(name):end].split()
+        pieces[:0] = [name] if name else []
         parts = [(first, pieces[0])] + [('NUMBERED', piece) for piece in pieces[1:]]
         made = citation(' ' * start + text[start:], text[start:end], parts, [ref_factory(target)] if target else [],
                         failed=not target)
@@ -537,7 +539,7 @@ class Library(unittest.TestCase):
         books = tuple((title, tuple(sorted({*NAMES[title]})), ()) for title in PAGES)
         for name, value in (
                 ('_bavli_chapter_books', lambda: books), ('_book_chapters', lambda _title: ()),
-                ('_index_he_aliases', lambda _title: frozenset()), ('_pa_tanakh_portions', dict),
+                ('_index_he_aliases', lambda title: frozenset(NAMES.get(title, ()))), ('_pa_tanakh_portions', dict),
                 ('_pa_yalkut_ranges', dict), ('_pa_zohar_dapim', dict), ('_commentaries_named', lambda _title: {}),
                 ('_quote_sibling_titles', lambda title: tuple(PAGES) if title in PAGES else ()),
                 ('_tanakh_quote_books', lambda: ()), ('_tanakh_skeleton_index', skeleton_index), ('clause_names_elsewhere', lambda *_a, **_k: False)):
@@ -714,6 +716,18 @@ class PrintedFormsTest(Library):
         ('הנה (סוטה כט ע"א) ועוד (כתובות פ"ו) ועוד (שם מ"ב) ועוד', ['Sotah 29a']),
         ('הנה (יבמות יז.)<sup class="footnote-marker">1</sup><i class="footnote">עיין (שבת נג.)</i> ועוד (שם יח.) וכן',
          ['Yevamot 17a', 'Shabbat 53a', 'Yevamot 18a']),
+        ('הנה (מיכה ג, ט) ויש להבין (שם פרק ז) וכן', ['Micah 3:9']),  # of the book the extract is from
+        ('הנה (מיכה ג, ט) ויש להבין (שם פרק ז) {Micah 7:4} וכן', ['Micah 3:9', 'Micah 7']),
+        ('הנה (מיכה פרק ג) ויש להבין (שם פרק ז) וכן', ['Micah 3', 'Micah 7']),
+        ('הנה (שמות ג, ח) {Exodus 3:8} (שם פרק ח) ועוד', ['Exodus 3:8']),
+        ('הנה (תהלים פרק מב; מ"ב יד, פסוק ז) ועוד', ['Psalms 42']),
+        ('הנה (דברים כח, ו; מ"ב יא, פסוק ה) ועוד', ['Deuteronomy 28:6']),
+        ('הנה (ישעיה מ"א, ו; מ"ב, ג) ועוד', ['Isaiah 41:6', 'Isaiah 42:3']),
+        ('הנה (ישעיה מ"א, ו; מ"ב יא, פסוק ה) ועוד', ['Isaiah 41:6']),  # or II Kings 11:5
+        ('הנה (סוטה ח ע"א; מ"ב ז, ה) ועוד (שם ט) ועוד', ['Sotah 8a']),
+        ('הנה (תוספתא סוטה פרק ט הלכה ה; ראה ערך הדחה; תוספתא סוטה פרק ט הלכה ד) ועוד',
+         ['Tosefta Sotah 9', 'Tosefta Sotah 9']),  # halakhot are numbered otherwise elsewhere
+        ('הנה (שבת דף ל"ד; מ"ב א, ב) ועוד', ['Shabbat 34']),  # both sides of 42, or II Kings 1:2
         # Words between two addresses are those of one of them.
         ('הנה (כלים פ"ז מ"ד) {Mishnah Kelim 7:4} ועוד (שם מ"ב) ועוד', ['Mishnah Kelim 7:4', 'Mishnah Kelim 7:2']),
         ('הנה (כלים פ"ז מ"ב) ועוד (שם) {Mishnah Kelim 7:4} אמנם נראה (שם מ"ח) ועוד', ['Mishnah Kelim 7:2']),
