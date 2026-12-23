@@ -180,7 +180,7 @@ class PrintedTanakhAddressTest(unittest.TestCase):
             ('(מלכים א ז נ ושם ח יב)', [('מלכים א ז נ', 'I Kings 7:50'), ('ושם ח יב', 'I Kings 8:12')]),
             ('(מלכים א ז נ ושם ב ט)', [('מלכים א ז נ', 'I Kings 7:50')]),  # or II Kings 9
             ('והיה כבר בארנו (ישעיה סימן יז) קמה וזרעו', []),  # a section of the commentary
-            ('(תהלים צב, א; ע"ז יט)', []),  # tractate Avodah Zarah
+            ('(תהלים צב, א; ע"ז יט)', [('תהלים צב, א', 'Psalms 92:1')]),  # tractate Avodah Zarah, not 77:19
             ('(מלכים ח, יב)', []),  # which part?
         ))
         self.check(self.printed, (

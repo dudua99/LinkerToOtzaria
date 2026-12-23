@@ -1,0 +1,727 @@
+"""Rules every printed address must obey, checked on generated books.
+
+An example in a test closes that example only. Here random books are assembled from addresses whose
+place is known, each printed in one of the many forms writers use, between neutral words, headings
+and references that cannot be placed; and a resolver that, on each address, finds nothing, fails with
+the word before the bracket glued to it, reads it rightly, or reads it in the work it saw last. The
+production path must satisfy, on each book:
+
+- place: a link on an address is to that address, and nothing else on the page is linked; so a linked
+  "שם" is the last address printed before it under its heading, and there is none after a reference
+  that was not placed;
+- recall: an address printed in full is linked, whatever the resolver made of it;
+- form: brackets, quotation marks, tags, niqqud and characters outside the BMP change no target;
+- company: an address is read the same alone, in a list and between other lines;
+- transport: batch cuts and checkpoints change nothing;
+- incremental: after an edit, the planned relink gives the links of the full one.
+
+LINKER_RULE_BOOKS raises the number of generated books, and LINKER_RULE_SEED moves them, so several
+processes can search different books.
+"""
+import collections
+import contextlib
+import functools
+import json
+import os
+import random
+import re
+import sys
+import types
+import unittest
+from unittest import mock
+
+from test_recovery_evidence import NS, citation, lb  # sets the import path
+import line_baseline as baseline
+
+BOOKS = int(os.environ.get('LINKER_RULE_BOOKS', '300'))
+SEED = int(os.environ.get('LINKER_RULE_SEED', '0'))
+BOOK = lb.BookKey('DictaToOtzaria', 'ספר')
+
+PAGES = {'Berakhot': 64, 'Shabbat': 157, 'Eruvin': 105, 'Yevamot': 122, 'Ketubot': 112, 'Sotah': 49, 'Bava Metzia': 119}
+CHAPTERS = {'Mishnah Berakhot': 9, 'Mishnah Shabbat': 24, 'Mishnah Ketubot': 13, 'Mishnah Sotah': 9, 'Mishnah Kelim': 30,
+            'Mishnah Terumot': 11, 'Mishnah Negaim': 14, 'Pirkei Avot': 6}
+CHAPTERS.update({f'{work} {title}': count for work in ('Jerusalem Talmud', 'Tosefta')
+                 for title, count in (('Berakhot', 9), ('Shabbat', 24), ('Ketubot', 13), ('Sotah', 9))})
+CHAPTERS.update({title: chapters for title, (chapters, _) in lb._PA_TANAKH_BOOKS.items()})
+CHAPTERS.update({'Mishneh Torah, Repentance': 10, 'Mishneh Torah, Prayer and the Priestly Blessing': 15,
+                 'Shulchan Arukh, Orach Chayim': 697, 'Shulchan Arukh, Yoreh De\'ah': 403})
+LAST = 12  # units in every chapter: a verse, a mishnah, a halakhah, a se'if
+LETTERS = 'אבגדהזחטיכלמנסעפצקרשת'
+
+
+class InputError(Exception):
+    pass
+
+
+InputError.__module__ = 'sefaria.system.exceptions'
+
+
+@functools.lru_cache(maxsize=None)
+def words(unit):
+    """The text of one unit: words no other unit has."""
+    rng = random.Random(unit)
+    return ' '.join(''.join(rng.choice(LETTERS) for _ in range(6)) for _ in range(8))
+
+
+@functools.lru_cache(maxsize=None)
+def index_of(title):
+    top = ('Talmud', 'Bavli', 'Seder Nashim') if title in PAGES else ('Tanakh', 'Prophets') if title in lb._PA_TANAKH_BOOKS else (
+        ('Halakhah',) if ', ' in title else (title.split()[0].replace('Pirkei', 'Mishnah'),))
+    return NS(title=title, categories=list(top), dependence=None, base_text_titles=[], alt_structs=None)
+
+
+class Ref:
+    """A page, a chapter, a unit of one, or a range of them."""
+
+    def __init__(self, text):
+        title, _, place = (text, '', '') if text in PAGES or text in CHAPTERS else text.rpartition(' ')
+        self.title, self.paged = title, title in PAGES
+        if not self.paged and title not in CHAPTERS:
+            raise InputError(text)
+        if not place:  # the whole work
+            self.index, self.text_, self.sections, self.toSections = index_of(title), text, [], []
+            return
+        first, dash, last = place.partition('-')
+        self.sections, self.toSections = self.address(first, text)
+        if dash:
+            if ':' in first and ':' not in last:
+                last = f"{first.split(':')[0]}:{last}"
+            self.toSections = self.address(last, text)[1]
+        if len(self.sections) != len(self.toSections) or self.sections > self.toSections:
+            raise InputError(text)
+        self.index, self.text_ = index_of(title), text
+        self.index_node = NS(sectionNames=['Daf', 'Line'] if self.paged else ['Chapter', 'Verse'],
+                             addressTypes=['Talmud', 'Integer'] if self.paged else ['Perek', 'Pasuk'])
+
+    def address(self, place, text):
+        if self.paged:
+            match = re.fullmatch(r'(\d+)([ab]?)(?::(\d+))?', place)
+            if match is None or not 2 <= int(match[1]) <= PAGES[self.title] or match[3] and not match[2]:
+                raise InputError(text)
+            low = 2 * int(match[1]) - 1
+            unit = [int(match[3])] if match[3] else []
+            if unit and unit[0] > 1:
+                raise InputError(text)
+            return [low + (match[2] == 'b')] + unit, [low + (match[2] != 'a')] + unit
+        numbers = [int(n) for n in place.split(':')] if re.fullmatch(r'\d+(?::\d+)?', place) else [0]
+        if not 1 <= numbers[0] <= CHAPTERS[self.title] or numbers[1:] and not 1 <= numbers[1] <= LAST:
+            raise InputError(text)
+        return numbers, numbers
+
+    def units(self):
+        if self.paged:
+            return [f"{self.title} {(n + 1) // 2}{'a' if n % 2 else 'b'}:1"
+                    for n in range(self.sections[0], self.toSections[0] + 1)]
+        return [f'{self.title} {chapter}:{unit}' for chapter in range(self.sections[0], self.toSections[0] + 1)
+                for unit in range(1, LAST + 1)
+                if len(self.sections) == 1 or self.sections <= [chapter, unit] <= self.toSections]
+
+    def normal(self):
+        return self.text_
+
+    def is_empty(self):
+        return False
+
+    def is_range(self):
+        return self.sections != self.toSections
+
+    def is_talmud(self):
+        return self.paged
+
+    def all_segment_refs(self):
+        return [Ref(unit) for unit in self.units()]
+
+    def starting_ref(self):
+        return Ref(self.units()[0])
+
+    def ending_ref(self):
+        return Ref(self.units()[-1])
+
+    def split_spanning_ref(self):
+        if self.paged:
+            return [Ref(unit[:-2]) for unit in self.units()]
+        return [self] if len(self.sections) > 1 else [
+            Ref(f'{self.title} {n}') for n in range(self.sections[0], self.toSections[0] + 1)]
+
+    def top_section_ref(self):
+        return Ref(self.units()[0].rsplit(':', 1)[0])
+
+    def text(self, _lang='he'):
+        if not self.sections:
+            held = [[words(f'{self.title} {chapter}:{unit}') for unit in range(1, LAST + 1)]
+                    for chapter in range(1, CHAPTERS[self.title] + 1)]
+            return NS(text=held, as_string=lambda: ' '.join(map(' '.join, held)))
+        held = [words(unit) for unit in self.units()]
+        return NS(text=held if len(held) > 1 or len(self.sections) < 2 else held[0], as_string=lambda: ' '.join(held))
+
+    def contains(self, other):
+        return self.title == other.title and set(other.units()) <= set(self.units())
+
+    def overlaps(self, other):
+        return self.title == other.title and bool(set(other.units()) & set(self.units()))
+
+    def to(self, other):
+        return Ref(f"{self.text_}-{other.text_.rpartition(' ')[2]}")
+
+    def __eq__(self, other):
+        return isinstance(other, Ref) and other.text_ == self.text_
+
+    def __hash__(self):
+        return hash(self.text_)
+
+
+@functools.lru_cache(maxsize=None)
+def ref_factory(text):
+    return Ref(text)
+
+
+def within(target, place):
+    """Is the link ``target`` the printed ``place``, or a part of it its quotation picked?
+
+    Of a work whose editions number the units differently, the chapter will do."""
+    place, target = ref_factory(place), ref_factory(target)
+    return place.contains(target) or (
+        place.title.startswith(('Tosefta ', 'Pirkei Avot')) and target.contains(place) and not target.is_range())
+
+
+Address = collections.namedtuple('Address', 'title first second')
+Address.__doc__ = """A page and its side (0, 'a', 'b'), or a chapter and a unit (0: none)."""
+
+
+def normal(address):
+    title, first, second = address
+    return f"{title} {first}{second or ''}" if title in PAGES else f'{title} {first}:{second}' if second else f'{title} {first}'
+
+
+def numeral(number, rng=None, *, bare=False):
+    """17 -> 'י"ז' or 'יז'; a single letter sometimes with its geresh."""
+    letters = spell(number)
+    if bare or rng is not None and rng.random() < .35:
+        return letters
+    return letters[:-1] + '"' + letters[-1] if len(letters) > 1 else letters + "'"
+
+
+def spell(number):
+    out = ''
+    for value, letter in ((400, 'ת'), (300, 'ש'), (200, 'ר'), (100, 'ק')):
+        while number >= value:
+            out, number = out + letter, number - value
+    if number in (15, 16):
+        return out + ('טו' if number == 15 else 'טז')
+    if number >= 10:
+        out, number = out + 'יכלמנסעפצ'[number // 10 - 1], number % 10
+    return out + ('אבגדהוזחט'[number - 1] if number else '')
+
+
+# title: its printed names. The first is the full one.
+NAMES = {
+    'Berakhot': ('ברכות',), 'Shabbat': ('שבת',), 'Eruvin': ('עירובין',), 'Yevamot': ('יבמות',), 'Ketubot': ('כתובות',),
+    'Sotah': ('סוטה',), 'Bava Metzia': ('בבא מציעא', 'ב"מ'),
+    'Genesis': ('בראשית',), 'Exodus': ('שמות',), 'Leviticus': ('ויקרא',), 'Deuteronomy': ('דברים',), 'Isaiah': ('ישעיה', 'ישעיהו'),
+    'Psalms': ('תהלים', 'תהילים'), 'Proverbs': ('משלי',), 'I Samuel': ('שמואל א', 'ש"א'), 'II Kings': ('מלכים ב', 'מ"ב'),
+    'Nehemiah': ('נחמיה',), 'Micah': ('מיכה',),
+    'Mishnah Berakhot': ('ברכות',), 'Mishnah Ketubot': ('כתובות',), 'Mishnah Sotah': ('סוטה',), 'Mishnah Kelim': ('כלים',),
+    'Mishnah Terumot': ('תרומות',), 'Mishnah Negaim': ('נגעים',), 'Pirkei Avot': ('אבות',),
+    'Jerusalem Talmud Berakhot': ('ירושלמי ברכות',), 'Jerusalem Talmud Ketubot': ('ירושלמי כתובות',),
+    'Tosefta Sotah': ('תוספתא סוטה',), 'Tosefta Ketubot': ('תוספתא כתובות',),
+    'Shulchan Arukh, Orach Chayim': ('שו"ע או"ח', 'שולחן ערוך אורח חיים'), "Shulchan Arukh, Yoreh De'ah": ('שו"ע יו"ד',),
+}
+FAMILY = {title: ('page' if title in PAGES else 'verse' if title in lb._PA_TANAKH_BOOKS else
+                  'halakhah' if title.startswith(('Jerusalem', 'Tosefta')) else 'seif' if ', ' in title else 'mishnah')
+          for title in NAMES}
+
+
+def page_forms(first, second, rng):
+    number, bare = numeral(first), numeral(first, bare=True)
+    if not second:
+        return [f'דף {number}', f'דף {bare}']
+    side, dot = 'א' if second == 'a' else 'ב', '.' if second == 'a' else ':'
+    return [f'דף {number} ע"{side}', f'{number} ע"{side}', f'{bare} ע"{side}', f'דף {bare}{dot}', f'{bare}{dot}',
+            f'דף {number}, ע"{side}', f'דף {bare} עמוד {side}', f"{bare} ע''{side}", f'{bare} ע״{side}']
+
+
+def place_forms(address, rng):
+    """The address without its book, as printed: [text]."""
+    title, first, second = address
+    a, b = numeral(first), numeral(second) if second and title not in PAGES else ''
+    bare = functools.partial(numeral, bare=True)
+    kind = FAMILY[title]
+    if kind == 'page':
+        return page_forms(first, second, rng)
+    if kind == 'verse':
+        return ([f'פרק {a} פסוק {b}', f'{bare(first)}, {bare(second)}', f'{bare(first)} {bare(second)}', f'{a} {b}',
+                 f'{bare(first)}, פסוק {bare(second)}', f'{bare(first)}:{bare(second)}'] if second else [f'פרק {a}', f'פרק {bare(first)}'])
+    perek = f'פ"{bare(first)}' if first < 10 else f'פרק {a}'
+    if kind == 'mishnah':
+        return [f'{perek} מ"{bare(second)}' if second < 10 else f'{perek} משנה {b}', f'פרק {a} משנה {b}'] if second else [perek]
+    if kind == 'halakhah':
+        return [f'{perek} ה"{bare(second)}' if second < 10 else f'{perek} הלכה {b}', f'פרק {a} הלכה {b}'] if second else [perek]
+    return ([f"סי' {a} סעי' {b}", f'סימן {a} סעיף {b}', f"סי' {bare(first)} ס\"{bare(second)}" if second < 10 else f"סי' {a} סעיף {b}"]
+            if second else [f"סי' {a}", f'סימן {a}'])
+
+
+def random_address(rng, title=None):
+    title = title or rng.choice(list(NAMES))
+    if title in PAGES:
+        return Address(title, rng.randint(2, PAGES[title]), rng.choice(('a', 'b', 'b', 'a', 0)))
+    top = min(CHAPTERS[title], 14 if FAMILY[title] == 'mishnah' else 400)
+    return Address(title, rng.randint(1, top), rng.randint(1, LAST) if rng.random() < .9 else 0)
+
+
+Token = collections.namedtuple('Token', 'text address span kind led', defaults=('',))
+Token.__doc__ = """One printed address: where in its line it is, what it is, and how it was printed.
+
+kind: "full" names its work inside the bracket, "before" right before it (``led``: that name), "ibid" goes on
+from an earlier one, "lost" is a reference nothing can place (address None).
+"""
+NEUTRAL = ('ועוד אמרו בזה', 'וכן מוכח בסוגיא', 'דבר זה מבואר היטב', 'ויש לומר בזה', 'אמנם נראה', 'הנה איתא', 'וכבר האריכו בזה')
+LOST = ('עיין סוטה דף ט ע"א', '(כ"ב ע"ב)', "(ירושלמי מכות)", '(שו"ת חלקת יואב סי\' ג)', '(תוספתא דמאי פ"ב)', 'וכתב בספר פלוני (סי\' ד)')
+HEADINGS = ('<h2>פרק שני</h2>', '<h3>מחבר אחר</h3>')
+
+
+class Writer:
+    """Prints a book line by line and remembers what each address is."""
+
+    def __init__(self, rng):
+        self.rng, self.lines, self.tokens = rng, [], []
+        self.place = None  # what "שם" stands for: an Address, or None where nothing certain precedes
+
+    def heading(self):
+        self.place = None
+        self.lines.append(self.rng.choice(HEADINGS))
+        self.tokens.append([])
+
+    def line(self):
+        rng, text, tokens = self.rng, '', []
+        for _ in range(rng.choice((0, 1, 1, 1, 2, 2, 3))):
+            text += (' ' if text else '') + rng.choice(NEUTRAL)
+            piece = rng.random()
+            if piece < .1:
+                lost = rng.choice(LOST)
+                text += f' {lost}'
+                tokens.append(Token(lost, None, (len(text) - len(lost), len(text)), 'lost'))
+                self.place = None
+                continue
+            if piece < .45 and self.place is not None:
+                text, token = self.ibid(text)
+            elif piece < .65:
+                text, token = self.before(text)
+            else:
+                text, token = self.bracket(text)
+            tokens += token
+            if rng.random() < .3 and tokens[-1].address and tokens[-1].address.second:
+                text += ' ' + self.quotation(tokens[-1].address)
+            if rng.random() < .15:
+                text, token = self.note(text)
+                tokens += token
+        if len(tokens) > 1 and tokens[-1].kind == 'ibid':
+            text += ' ' + rng.choice(NEUTRAL)  # one that closes an extract may be of the extract's own source
+        cut, text = len(text) - len(text.lstrip()), text.strip()
+        if tokens and text in self.lines:
+            return  # the resolver knows a line by its text
+        self.lines.append(text or rng.choice(NEUTRAL))
+        self.tokens.append([token._replace(span=(token.span[0] - cut, token.span[1] - cut)) for token in tokens])
+
+    def note(self, text):
+        """A footnote, which may cite; "שם" in the text after it goes on from the text before it."""
+        place, tokens = self.place, []
+        text += '<sup class="footnote-marker">1</sup><i class="footnote">' + self.rng.choice(NEUTRAL)
+        if self.rng.random() < .8:
+            text, tokens = self.bracket(text)
+        self.place = place
+        return text + '</i>', tokens
+
+    def quotation(self, address):
+        held = words(ref_factory(normal(address)).units()[0]).split()
+        return ' '.join(held[1:6])
+
+    def opened(self):
+        return self.rng.choice(('()', '()', '[]'))
+
+    def printed(self, text, parts):
+        """``text`` with a bracket of ``parts`` [(printed, address, kind)] joined."""
+        opening, closing = self.opened()
+        text, tokens, joins = (text + ' ' if text else '') + opening, [], (', ', '; ', '; ')
+        if parts[-1][2] == 'full' and self.rng.random() < .1 and all(FAMILY[address.title] != 'seif' for _, address, _ in parts):
+            # A part nothing reads, between semicolons, says nothing of the others.
+            parts, joins = [*parts], ('; ',)
+            parts.insert(self.rng.randrange(len(parts)), ('ראה ערך הדחה', None, 'lost'))
+        for at, (printed, address, kind) in enumerate(parts):
+            if at:
+                text += self.rng.choice(joins)
+            tokens.append(Token(printed, address, (len(text), len(text) + len(printed)), kind))
+            text += printed
+        self.place = tokens[-1].address
+        return text + closing, tokens
+
+    def full(self, address=None):
+        address = address or random_address(self.rng)
+        name = self.rng.choice(NAMES[address.title])
+        return f'{name} {self.rng.choice(place_forms(address, self.rng))}', address, 'full'
+
+    def bracket(self, text):
+        return self.printed(text, [self.full() for _ in range(self.rng.choice((1, 1, 1, 2, 3)))])
+
+    def before(self, text):
+        """The work named right before the bracket: "בישעיה (י, ו)"."""
+        address = random_address(self.rng)
+        name = self.rng.choice(NAMES[address.title])
+        text += (' ' if text else '') + self.rng.choice(('כדאיתא ב', 'איתא ב', 'ומבואר ב', 'ב')[:2 if name in ('שבת', 'ברכות') else 4]) + name  # "בשבת": the day
+        text, [token] = self.printed(text, [(self.rng.choice(place_forms(address, self.rng)), address, 'before')])
+        return text, [token._replace(led=name)]
+
+    def ibid(self, text):
+        place, rng = self.place, self.rng
+        address = random_address(rng, place.title)
+        if rng.random() < .2:
+            return self.printed(text, [('שם', place, 'ibid')])
+        if address.title not in PAGES and address.second and rng.random() < .4:
+            address = address._replace(first=place.first)
+            word = {'verse': 'פסוק ', 'mishnah': 'משנה ', 'halakhah': 'הלכה ', 'seif': 'סעיף '}[FAMILY[address.title]]
+            return self.printed(text, [(f'שם {word}{numeral(address.second)}', address, 'ibid')])
+        return self.printed(text, [(f'שם {rng.choice(place_forms(address, rng))}', address, 'ibid')])
+
+
+def random_book(rng):
+    writer = Writer(rng)
+    for _ in range(rng.randint(2, 7)):
+        writer.heading() if rng.random() < .1 else writer.line()
+    return writer
+
+
+class Resolver:
+    """Sefaria's side: what it makes of each printed address, drawn once per address.
+
+    miss: nothing; fail: a citation glued to the word before, unresolved; read: the right place;
+    stale: a bracket whose work stands before it, or a "שם", read in the work it resolved last.
+    """
+    WAYS = 'miss', 'fail', 'read', 'stale'
+
+    def __init__(self, writer, rng, ways=WAYS):
+        self.read_of = {}  # line text -> its citations
+        self.ways, last = {}, None
+        for line, (text, tokens) in enumerate(zip(writer.lines, writer.tokens)):
+            found = self.read_of[text] = []
+            for at, token in enumerate(tokens):
+                way = self.ways[line, at] = rng.choice(ways)
+                made = self.citation(text, token, way, last)
+                if made is not None:
+                    found.append(made)
+                if way == 'read' and token.address is not None:
+                    last = token.address
+        self._ref_resolver = NS(_ibid_history=NS(last_refs=()), reset_ibid_history=lambda: None)
+
+    def bulk_link(self, texts, **_):
+        return [NS(resolved_refs=[self.built(text, *made) for made in self.read_of.get(text, ())]) for text in texts]
+
+    @staticmethod
+    def citation(text, token, way, last):
+        """(start, end, the kind of its first part, its target or None), or None."""
+        if way == 'miss' or token.address is None and way != 'fail':
+            return None
+        start, end = token.span
+        if way == 'fail':
+            opened = max(text.rfind(mark, 0, start + 1) for mark in '([') if token.address else start
+            return text.rfind(' ', 0, max(0, opened - 1)) + 1, end, 'NAMED', None
+        address = token.address
+        if way == 'stale' and token.kind != 'full':
+            if last is None:
+                return None
+            # The numbers in the work resolved last: "(שם יט, כא)" of Job is Beitzah 19a.
+            if (last.title in PAGES) != (address.title in PAGES):
+                if re.search(r"פרק|פ[\"״']", token.text):
+                    return None  # a page is no chapter
+                address = address._replace(second='a' if last.title in PAGES else 0)
+            address = address._replace(title=last.title)
+        try:
+            ref_factory(normal(address))
+        except InputError:
+            return None
+        return start, end, {'ibid': 'IBID', 'full': 'NAMED'}.get(token.kind, 'NUMBERED'), normal(address)
+
+    @staticmethod
+    def built(text, start, end, first, target):
+        pieces = text[start:end].split()
+        parts = [(first, pieces[0])] + [('NUMBERED', piece) for piece in pieces[1:]]
+        made = citation(' ' * start + text[start:], text[start:end], parts, [ref_factory(target)] if target else [],
+                        failed=not target)
+        span = made.raw_entity.span
+        made.raw_entity.span = type(span)(text, *span.range)
+        return made
+
+
+@functools.lru_cache(maxsize=1)
+def skeleton_index():
+    return lb._skeleton_index_from({title: [
+        (f'{title} {chapter}:{verse}', ' '.join(map(lb._skeleton_word, words(f'{title} {chapter}:{verse}').split())))
+        for chapter in range(1, chapters + 1) for verse in range(1, LAST + 1)]
+        for title, (chapters, _) in lb._PA_TANAKH_BOOKS.items() if title in CHAPTERS and f'I {title}' not in CHAPTERS})
+
+
+NOTHING = NS(bulk_link=lambda texts, **_: [NS(resolved_refs=[]) for _ in texts],
+             _ref_resolver=NS(_ibid_history=NS(last_refs=()), reset_ibid_history=lambda: None))
+
+
+def open_to_doubt(token):
+    """An address that may be another one, which the engine links only where its quotation proves it."""
+    family, words = FAMILY[token.address.title], f'{token.led} {token.text}'.split()
+    return (family == 'verse' and ('"' in words[0] or token.kind == 'before' and "פ'" in words)  # "(מ"ב יא, ג)": Mishnah Berurah
+            # "(סוטה פ"ב)": the Gemara's chapter, or Mishneh Torah's; "בתהלים (פרק ה)": the Midrash's.
+            or not token.address.second and (family == 'mishnah' or family == 'verse' and token.kind == 'before')
+            or family == 'page' and words[-2:-1] == ["ד'"])  # "(יבמות ד' ע"א)": "ד'" is "דף" too
+
+
+def tagged(_rng, text, at):
+    return {'(': '<small>(', '[': '<b>[', ')': ')</small>', ']': ']</b>'}.get(text[at], text[at])
+
+
+def pointed(rng, text, at):
+    return text[at] + (rng.choice('\u05b0\u05b7\u05b8\u05bc') if 'א' <= text[at] <= 'ת' and rng.random() < .3 else '')
+
+
+# How the same book may be printed: (rng, text, index) -> what stands for that character.
+FORMS = {
+    'square brackets': lambda _rng, text, at: {'(': '[', ')': ']'}.get(text[at], text[at]),
+    'round brackets': lambda _rng, text, at: {'[': '(', ']': ')'}.get(text[at], text[at]),
+    'Hebrew marks': lambda _rng, text, at: {'"': '״', "'": '׳'}.get(text[at], text[at]),
+    'straight marks': lambda _rng, text, at: {'״': '"', '׳': "'"}.get(text[at], text[at]),
+    'tags': tagged,
+    'niqqud': pointed,
+    'outside the BMP': lambda _rng, text, at: ('\U0001d11e ' if at == 0 else '') + text[at],
+}
+
+
+def rewritten(writer, form):
+    """The same book, each character printed as ``form`` says; spans count UTF-16 units, as records do."""
+    book = Writer(None)
+    for text, tokens in zip(writer.lines, writer.tokens):
+        if lb.is_heading_line(text):
+            book.lines.append(text)
+            book.tokens.append(tokens)
+            continue
+        markup = {at for tag in re.finditer(r'<[^>]*>', text) for at in range(*tag.span())}
+        pieces, at = [text[index] if index in markup else form(text, index) for index in range(len(text))], [0]
+        for piece in pieces:
+            at.append(at[-1] + len(piece.encode('utf-16-le')) // 2)
+        book.lines.append(''.join(pieces))
+        book.tokens.append([token._replace(span=(at[token.span[0]], at[token.span[1]])) for token in tokens])
+    return book
+
+
+def rows(lines):
+    return [(index, text, None) for index, text in enumerate(lines)]
+
+
+def clear_caches():
+    for held in vars(lb).values():
+        if callable(getattr(held, 'cache_clear', None)):
+            held.cache_clear()
+    lb._TARGET_TEXT_CACHE.clear()
+
+
+class Library(unittest.TestCase):
+    def setUp(self):
+        clear_caches()
+        self.addCleanup(clear_caches)
+        self.addCleanup(mock.patch.stopall)
+        modules = {name: types.ModuleType(name) for name in (
+            'sefaria', 'sefaria.model', 'sefaria.model.linker', 'sefaria.model.linker.ref_part',
+            'sefaria.model.schema', 'sefaria.utils', 'sefaria.utils.hebrew')}
+        modules['sefaria.model'].Ref = ref_factory
+        modules['sefaria.model.linker.ref_part'].LEAF_TRIE_ENTRY = 'LEAF'
+        modules['sefaria.model.linker.ref_part'].RawRef = object
+        modules['sefaria.utils.hebrew'].get_prefixless_inds = lambda _text: []
+        mock.patch.dict(sys.modules, modules).start()
+        books = tuple((title, tuple(sorted({*NAMES[title]})), ()) for title in PAGES)
+        for name, value in (
+                ('_bavli_chapter_books', lambda: books), ('_book_chapters', lambda _title: ()),
+                ('_index_he_aliases', lambda _title: frozenset()), ('_pa_tanakh_portions', dict),
+                ('_pa_yalkut_ranges', dict), ('_pa_zohar_dapim', dict), ('_commentaries_named', lambda _title: {}),
+                ('_quote_sibling_titles', lambda title: tuple(PAGES) if title in PAGES else ()),
+                ('_tanakh_quote_books', lambda: ()), ('_tanakh_skeleton_index', skeleton_index), ('clause_names_elsewhere', lambda *_a, **_k: False)):
+            mock.patch.object(lb, name, value).start()
+
+    @staticmethod
+    def fail_log(message):
+        raise AssertionError(message)
+
+    def link(self, writer, resolver, size=100, lines=None):
+        with mock.patch.object(lb, 'BATCH_LINES', size):
+            records = lb.process_book(resolver, BOOK, rows(lines or writer.lines), self.fail_log, lambda: None,
+                                      context_ref_factory=ref_factory)[0]
+        return [(r.line_index, r.start, r.end, r.target_ref) for r in records]
+
+    @contextlib.contextmanager
+    def generated(self, seed, **more):
+        rng = random.Random(seed)
+        writer = random_book(rng)
+        resolver = Resolver(writer, rng, **more)
+        with self.subTest(seed=seed, book=writer.lines, ways=list(resolver.ways.values())):
+            yield rng, writer, resolver
+
+    @staticmethod
+    def held(writer, record):
+        """The tokens under a link: [(index, token)]."""
+        line, start, end, _ = record
+        return [(at, token) for at, token in enumerate(writer.tokens[line]) if token.span[0] < end and start < token.span[1]]
+
+    def read(self, writer, resolver=NOTHING):
+        """{(line, token index): its targets}."""
+        found = collections.defaultdict(set)
+        for record in self.link(writer, resolver):
+            for at, _ in self.held(writer, record):
+                found[record[0], at].add(record[3])
+        return dict(found)
+
+
+class PrintedRulesTest(Library):
+    def test_a_link_is_the_printed_place(self):
+        for seed in range(SEED, SEED + BOOKS):
+            with self.generated(seed) as (_rng, writer, resolver):
+                for record in self.link(writer, resolver):
+                    held = self.held(writer, record)
+                    self.assertTrue(any(token.address and within(record[3], normal(token.address)) for _, token in held),
+                                    (record, held))
+
+    def test_an_address_in_full_is_linked(self):
+        for seed in range(SEED, SEED + BOOKS):
+            with self.generated(seed) as (_rng, writer, resolver):
+                found = self.read(writer, resolver)
+                self.assertEqual([token for line, tokens in enumerate(writer.tokens) for at, token in enumerate(tokens)
+                                  if token.kind in ('full', 'before') and not open_to_doubt(token) and (line, at) not in found], [])
+
+    def test_the_form_changes_no_target(self):
+        for seed in range(SEED, SEED + BOOKS):
+            with self.generated(seed) as (rng, writer, _):
+                plain = self.read(writer)
+                for name, form in FORMS.items():
+                    self.assertEqual(self.read(rewritten(writer, functools.partial(form, rng))), plain, name)
+
+    def test_company_changes_no_target(self):
+        for seed in range(SEED, SEED + BOOKS):
+            with self.generated(seed) as (_rng, writer, _):
+                together = self.read(writer)
+                for line, tokens in enumerate(writer.tokens):
+                    for at, token in enumerate(tokens):
+                        if token.kind != 'full' or open_to_doubt(token):
+                            continue
+                        alone = Writer(None)
+                        alone.lines, alone.tokens = [f'({token.text})'], [[token._replace(span=(1, 1 + len(token.text)))]]
+                        [target], [other] = self.read(alone)[0, 0], together[line, at]
+                        # A quotation after it may give the unit of a chapter, never another place.
+                        self.assertTrue(target == other or ref_factory(target).contains(ref_factory(other)), (token, target, other))
+
+    def resumed(self, writer, resolver, size):
+        """The book in batches, each run by a new worker from the previous one's checkpoint."""
+        book, state, links, previous = rows(writer.lines), None, [], None
+        labels, headings = baseline.recurring_heading_labels(book), lb.heading_line_indices(book)
+        with mock.patch.object(lb, 'BATCH_LINES', size):
+            for start, batch in lb.transport_batches(book):
+                context = lb.IbidContext()
+                if state is not None:
+                    context.restore_state(json.loads(state), ref_factory, BOOK, *previous, 's')
+                links += lb.process_batch(resolver, BOOK, batch, self.fail_log, batch_start=start, ibid_context=context,
+                                          context_ref_factory=ref_factory, heading_labels=labels, heading_lines=headings)[0]
+                previous, state = (start, batch), json.dumps(context.state(BOOK, start, batch, 's'))
+        return [(r.line_index, r.start, r.end, r.target_ref) for r in links]
+
+    def test_batches_and_checkpoints_change_nothing(self):
+        for seed in range(SEED, SEED + BOOKS):
+            with self.generated(seed) as (_rng, writer, resolver):
+                whole = self.link(writer, resolver)
+                for size in (1, 2, 3):
+                    self.assertEqual(self.link(writer, resolver, size), whole, size)
+                    self.assertEqual(self.resumed(writer, resolver, size), whole, size)
+
+    def relinked(self, old, new, resolver, size):
+        """The links the incremental plan gives ``new``, reusing those of ``old``."""
+        def cited(text):
+            return bool(resolver.read_of.get(text)) and not lb.is_heading_line(text)
+        old_rows, new_rows = rows(old.lines), rows(new.lines)
+        flags = {line: cited(text) or baseline.moves_ibid_context(text) for line, text in enumerate(old.lines)}
+        with mock.patch.object(lb, 'BATCH_LINES', size):
+            delta = baseline.compute_line_delta(
+                baseline.line_fingerprints(old_rows), new_rows, prior_artifact_sha256='a' * 64, old_entities=flags,
+                old_book_context=baseline.requires_book_context(old_rows),
+                old_ibid_seams=baseline.ibid_seam_counts(old_rows, list(flags.values()), lb.transport_seams(old_rows)),
+                batch_seams=lb.transport_seams)
+            sent = baseline.indices_from_ranges(delta.ner_ranges)
+            if not delta.reuse or delta.context_ranges is not None and any(cited(new.lines[line]) for line in sent):
+                return None  # the whole book is linked again
+            moved, links = dict(delta.reuse), []
+            links = [(moved[line], *rest) for line, *rest in self.link(old, resolver, size) if line in moved]
+            labels, headings = baseline.recurring_heading_labels(new_rows), lb.heading_line_indices(new_rows)
+            for start, batch in lb.transport_batches(new_rows, sent):
+                links += [(r.line_index, r.start, r.end, r.target_ref) for r in lb.process_batch(
+                    resolver, BOOK, batch, self.fail_log, batch_start=start, context_ref_factory=ref_factory,
+                    heading_labels=labels, heading_lines=headings)[0]]
+        return sorted(links)
+
+    def test_an_incremental_relink_gives_the_full_one(self):
+        reused = 0
+        for seed in range(SEED, SEED + BOOKS):
+            with self.generated(seed) as (rng, writer, resolver):
+                for _ in range(3):
+                    at, edited = rng.randrange(len(writer.lines)), Writer(rng)
+                    edited.lines, edited.tokens = list(writer.lines), list(writer.tokens)
+                    kind = rng.choice(('replace', 'insert', 'delete', 'neutral'))
+                    if kind == 'delete':
+                        del edited.lines[at], edited.tokens[at]
+                    else:
+                        other = Writer(rng)
+                        other.place = random_address(rng)  # its first address may be a "שם"
+                        other.line()
+                        line, tokens = (other.lines[0], other.tokens[0]) if kind != 'neutral' and other.lines else (
+                            'הערה חדשה בלי מראה מקום', [])
+                        edited.lines[at:at + (kind == 'replace')] = [line]
+                        edited.tokens[at:at + (kind == 'replace')] = [tokens]
+                        if line not in resolver.read_of:
+                            resolver.read_of[line] = Resolver(NS(lines=[line], tokens=[tokens]), rng).read_of[line]
+                    for size in (2, 100):
+                        found = self.relinked(writer, edited, resolver, size)
+                        if found is not None:
+                            reused += 1
+                            self.assertEqual(found, sorted(self.link(edited, resolver, size)), (kind, at, edited.lines, size))
+        self.assertGreater(reused, BOOKS // 4)  # the plans do reuse lines
+
+
+class PrintedFormsTest(Library):
+    """Forms the generator does not print, or whose reading turns on one word. ``{verse}`` stands for its text."""
+    CASES = (
+        # The line, and what is linked in it.
+        ('איתא בשבת (צד עמוד א) ועוד', ['Shabbat 94a']),
+        ('הנה [סי\' ד] איתא ביבמות [דף צד ע"א] ועוד', ['Yevamot 94a']),
+        ('הנה (תהלים עד ד) ועוד', ['Psalms 74:4']),
+        ('הנה (תהלים מפרק א עד ד) ועוד', []),
+        ('איתא בברכות (ד ע"ב) ועוד', ['Berakhot 4b']),
+        ('איתא בברכות (ד\' ע"ב) ועוד', []),  # or page 72
+        ('איתא בברכות (דע"ב) ועוד', []),
+        ('הנה (שמות לח, יב; מ"ב כב, ה) ועוד', ['Exodus 38:12']),  # Kings or Mishnah Berurah, never verse 42
+        ('הנה (ירושלמי כתובות פ"ב ה"ג; אבות פ"ה; משלי יט, ה) ועוד',
+         ['Jerusalem Talmud Ketubot 2:3', 'Pirkei Avot 5', 'Proverbs 19:5']),
+        ('הנה (ראה ערך הדחה; שבת ח ב; ומקורות נוספים) ועוד', ['Shabbat 8b']),
+        ('הנה (רמב"ם גזרות פ"ב; שבת ל ב; ועוד מקורות) ועוד', []),  # or Hilkhot Shabbat 30:2
+        # "שם"
+        ('איתא בסוטה (דף כ"ט) ויש לומר בזה (שם דף לח) ועוד', ['Sotah 29', 'Sotah 38']),
+        ('איתא בסוטה (דף כ"ט) תלמוד לומר (שם דף לח) ועוד', ['Sotah 29']),  # Scripture was cited on the way
+        ('הנה (מיכה ג, ט) ועוד אמרו בזה (שם פרק ז\' פסוק א\') וכן', ['Micah 3:9', 'Micah 7:1']),
+        ('הנה (סוטה כט ע"א) ועוד בתהלים (פרק ה) ויש לומר (שם פרק ג) ועוד', ['Sotah 29a']),
+        ('הנה (סוטה כט ע"א) ועוד (כתובות פ"ו) ועוד (שם מ"ב) ועוד', ['Sotah 29a']),
+        ('הנה (יבמות יז.)<sup class="footnote-marker">1</sup><i class="footnote">עיין (שבת נג.)</i> ועוד (שם יח.) וכן',
+         ['Yevamot 17a', 'Shabbat 53a', 'Yevamot 18a']),
+        # Words between two addresses are those of one of them.
+        ('הנה (כלים פ"ז מ"ד) {Mishnah Kelim 7:4} ועוד (שם מ"ב) ועוד', ['Mishnah Kelim 7:4', 'Mishnah Kelim 7:2']),
+        ('הנה (כלים פ"ז מ"ב) ועוד (שם) {Mishnah Kelim 7:4} אמנם נראה (שם מ"ח) ועוד', ['Mishnah Kelim 7:2']),
+        ('הנה (משלי ה, ז) {Proverbs 5:7} ועוד (משלי ה, ט) ועוד', ['Proverbs 5:7', 'Proverbs 5:9']),
+        ('הנה (כלים פ"ז מ"ח) {Mishnah Kelim 7:4} ועוד', ['Mishnah Kelim 7:4']),  # numbered otherwise in his edition
+    )
+
+    def test_forms(self):
+        for line, targets in self.CASES:
+            line = re.sub(r'{(.+?)}', lambda text: words(text[1]), line)
+            with self.subTest(line=line):
+                self.assertEqual([link[3] for link in self.link(NS(lines=[line]), NOTHING)], targets)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -7,6 +7,7 @@ was not placed ends the chain, as do a heading and a rejected link.
 """
 import json
 import os
+import re
 import sys
 import unittest
 from unittest import mock
@@ -285,6 +286,32 @@ class OlderCitationTest(Fixture):
                          [(1, 'סוטה ז.', 'Sotah 7a')])  # no such page: dropped
         self.quoted = {'Shabbat 8a': 2}
         self.assertEqual(self.links('ואמרו (סוטה ז.)', 'שם ח.', ibid, 'Shabbat 8a')[1:], [(1, 'שם ח.', 'Shabbat 8a')])
+
+    def test_a_writer_there_writes_on_the_page_cited_last(self):
+        def ritva(page):
+            ref = ref_factory(page)
+            ref.index = NS(title=f'Ritva on {ref.index.title}', categories=['Talmud', 'Bavli', 'Rishonim on Talmud'],
+                           dependence='Commentary', base_text_titles=[ref.index.title])
+            ref.value = f'Ritva on {page}'
+            return ref
+        for line, last, seen, target, kept in (
+                # The resolver has no Ritva on the page cited last, and went back to an older tractate.
+                ('אמרו בשבת (לא ע"א) וכן ביבמות (לג ע"א) והריטב"א שם כתב', 'Yevamot 33a', True, 'Shabbat 31a', False),
+                ('אמרו בשבת (לא ע"א) וכן ביבמות (לג ע"א) והריטב"א שם כתב', 'Yevamot 33a', False, 'Shabbat 31a', False),
+                ('אמרו בשבת (לא ע"א) וכן ביבמות (לג ע"א) והריטב"א שם כתב', 'Yevamot 33a', False, 'Yevamot 33a', True),
+                ('ביבמות (לג ע"א) ובשבת (לא ע"א) וביבמות הריטב"א שם כתב', 'Shabbat 31a', True, 'Yevamot 33a', True),
+                ('ביבמות (לג ע"א) ובשבת (לא ע"א) והריטב"א שם ד"ה אמר', 'Shabbat 31a', True, 'Yevamot 33a', True)):
+            first, second = (match.span() for match in re.finditer(r'\S+ \(.+?\)', line))
+            note = re.search(r'הריטב"א שם(?: ד"ה אמר)?', line).span()
+            older = 'Yevamot 33a' if last == 'Shabbat 31a' else 'Shabbat 31a'
+            marks = [lb._PrintedMark(*first, ref_factory(older), False, True, False),
+                     lb._PrintedMark(*second, ref_factory(last), False, seen, False),
+                     lb._PrintedMark(*note, ritva(target), False, True, True)]
+            with self.subTest(line=line, target=target, seen=seen), mock.patch.object(
+                    lb, '_tractate_names', lambda: {'יבמות': 'Yevamot', 'שבת': 'Shabbat'}):
+                changed = lb.printed_ibid_citations(
+                    line, marks, None, lambda name: ref_factory(name if re.search(r'\d', name) else f'{name} 5'))[0]
+                self.assertEqual(changed, [] if kept else [(marks[2], None)])
 
     def test_a_page_after_the_same_tractate_in_another_work_stays(self):
         place = lb._PrintedPlace(0, NS(index=NS(title='Jerusalem Talmud Shabbat', categories=['Talmud', 'Yerushalmi']),

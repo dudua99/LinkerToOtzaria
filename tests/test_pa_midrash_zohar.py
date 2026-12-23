@@ -100,7 +100,7 @@ class MidrashTest(_Case):
             ('(ב"ר פ\' וארא פ"ח ה)',),  # a portion of another book
             ('(מ"ר וארא פרשה ג)',), ('(ב"ר וירא פי"ב)',),  # the third within the portion
             ('(איכ"ר שם)',), ('(ש"ר ג שם)',),
-            ('(ב"ר ח, ה; יב)',),  # chapter 12 or section 12
+            ('(ב"ר ח, ה; יב)', 'Bereshit Rabbah 8:5'),  # chapter 12 or section 12
             ('ב"ר פס"ג ב\'',),
         ))
 

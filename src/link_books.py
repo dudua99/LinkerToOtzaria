@@ -20,6 +20,7 @@ import argparse
 import array
 import bisect
 import collections
+import copy
 import dataclasses
 import functools
 import hashlib
@@ -13799,8 +13800,12 @@ def _paren_daf_view(content):
         letters = re.sub(r'[^א-ת]', '', words[0])
         if (words[0] in ('דף', "ד'", 'ד׳') or 'דף' in words or len(words) < 3 and _is_canonical_numeral(letters)
                 or len(words) > 1 and _is_canonical_numeral(re.sub(r'[^א-ת]', '', words[-1]))
-                or _PAREN_DAF_ADDRESS_WORDS_RE.match(match[0], 1)):
-            return match[0]  # "[ס']", "[דף ס]", "[מיכה ה' ז']", "[שם פסוק ה']": an address of its own
+                or _PAREN_DAF_ADDRESS_WORDS_RE.match(match[0], 1)
+                or len(words) > 1 and words[-1] in _PA_MISHNAH_LOOKUP
+                and not re.match(r'(?:\s|<[^<>]*>)*[(\[]', match.string[match.end():match.end() + 60])):
+            # "[ס']", "[דף ס]", "[מיכה ה' ז']", "[שם פסוק ה']", "[ירושלמי מכות]": an address of its own;
+            # "[במסכת מכות] (דף ס)" is read on into the next bracket.
+            return match[0]
         return f' {match[0][1:-1]} '
     text = _PAREN_DAF_COMPLETED_RE.sub(lambda m: m[2] + ' ' * (len(m[0]) - len(m[2])), content)
     text = _PAREN_DAF_CORRECTED_RE.sub(lambda m: ' ' * len(m[0]), text)
@@ -23454,11 +23459,32 @@ def _pa_raw_end(content, text, at, end):
     return raw_end + (text[end - 1] == '"' and content[raw_end - 1:raw_end + 1] in ("''", '׳׳', '’’', '‘‘'))
 
 
-def _pa_bracket_links(bracket, items, at, taken, rejected):
+_PA_PART_RE = re.compile(r'[^;]+')
+_PA_PART_CODE_RE = re.compile(
+    r"(?<![א-ת\"'])[ובדמלכש]{0,2}(?:ה?רמב\"ם|מ\"ת|רמ\"א|טור|טוש\"ע|ש\"ע|שו\"ע)(?![א-ת\"'])")
+
+
+def _pa_separate_parts(bracket):
+    """(part, its items) of each part between semicolons that names its own work, in a bracket that is not read as
+    a whole: "(ראה ערך הדחה; חולין ח ב)". Nothing goes on from one part to the next, so a part that may do so is
+    left: numbers alone, "ע"ז" that may be 77, and a tractate after a code, "(רמב"ם גניבה פ"ב; שבת ל ב)"."""
+    coded = False
+    for number, found in enumerate(_PA_PART_RE.finditer(bracket.text, bracket.open + 1, bracket.close)):
+        part = copy.copy(bracket)
+        part.close, part.memo, part.owner = found.end(), {}, None
+        first = re.search(r"[א-ת][א-ת\"']*", found.group())
+        code = _PA_PART_CODE_RE.search(found.group()) is not None
+        if first and (code or not coded) and not (
+                number and '"' in first.group() and _is_canonical_numeral(re.sub('[^א-ת]', '', first.group()))):
+            yield part, _pa_items(part, start=found.start())
+        coded = coded or code
+
+
+def _pa_bracket_links(bracket, items, at, taken, rejected, shared=False):
     """The links of a parsed bracket: one agreed target each, on no span that is taken or was refused."""
     text, content, result = bracket.text, bracket.content, []
     items = list(items or ())
-    bracket.shared = len(items) > 1
+    bracket.shared = shared or len(items) > 1
     for start, end, resolves in items:
         raw_start, raw_end = at[start], _pa_raw_end(content, text, at, end)
         if (any(left < raw_end and raw_start < right for left, right in taken)
@@ -23490,7 +23516,12 @@ def printed_address_citations(content, taken, ref_factory, *, linker=None, sourc
     for open_at, close_at in _pa_brackets(text):
         bracket = _PrintedBracket(text, open_at, close_at, content, at[open_at], at[close_at], ref_factory,
                                   linker, source_title, source_ref, tagged)
-        result += _pa_bracket_links(bracket, _pa_items(bracket), at, taken, rejected)
+        items = _pa_items(bracket)
+        if items or text.find(';', open_at, close_at) < 0:
+            result += _pa_bracket_links(bracket, items, at, taken, rejected)
+            continue
+        for part, items in _pa_separate_parts(bracket):
+            result += _pa_bracket_links(part, items, at, taken, rejected, shared=True)
     return result
 
 
@@ -23730,6 +23761,22 @@ def _pi_key(ref):
         unit = last[1] if len(last) > 1 else None
         return 'mishnah', *work, last[0], unit, '' if unit is None else 'מ' if work[0] == 'mishnah' else 'ה'
     return None
+
+
+def _pi_commented_page(ref, ref_factory):
+    """(tractate, daf or None, whether it is a commentary) of a page of the Gemara or of a commentary on it;
+    None for anything else."""
+    index = getattr(ref, 'index', None)
+    if index is None:
+        return None
+    bases = getattr(index, 'base_text_titles', None) or ()
+    if not bases and not _bavli_tractate_itself(index):
+        return None
+    titles = [title for title in bases if _is_bavli_tractate_title(title, ref_factory)] if bases else [index.title]
+    if len(titles) != 1:
+        return None
+    daf = re.match(r' (\d+)[ab]', ref.normal()[len(index.title):])
+    return titles[0], daf and int(daf[1]), bool(bases)
 
 
 def _pi_printed_works(text, at, close):
@@ -24189,9 +24236,29 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         changed.append((mark, ref))
         return mark._replace(ref=ref)
 
+    def commentary(mark):
+        """Whether "הריטב"א שם" is of the page cited last in the line: False where the resolver, which has no Ritva
+        there, went back to an older tractate; None where nothing here tells."""
+        page = _pi_commented_page(mark.ref, ref_factory)
+        if walk.page is None or page is None or not page[2]:
+            return None
+        anchor = _pa_view(content[mark.start:mark.end])[0]
+        if page[0] == walk.page[0]:
+            same = page[1] is None or page[1] == walk.page[1] or _pi_unread(anchor.partition('שם')[2]) == 'other'
+            return True if same else None
+        between = _pa_view(content[walk.page[3]:mark.end])[0]
+        named = any(title == page[0] for title, _ in _printed_tractates(between, _tractate_names()))
+        return None if named or 'ד"ה' in anchor else False
+
     def passed(mark, bracket=None):
         """The mark as it stands now, and the place after it."""
         now = mark
+        whose = commentary(mark) if mark.ibid and mark.ref is not None else None
+        if whose is not None:
+            handled.add(id(mark))
+            if not whose:
+                changed.append((mark, None))
+                return mark._replace(ref=None)
         if mark.ibid and mark.ref is not None and walk.place is not None and (
                 bracket is not None or walk.place.unseen) and id(mark) not in handled:  # an anchor may touch two brackets
             handled.add(id(mark))
@@ -24200,6 +24267,8 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         if now.ref is not None and _pi_key(now.ref) is not None:
             spot = _PrintedPlace(line_index, now.ref, now is not mark or not mark.seen, 2 if mark.owned else 0, label)
         walk.move(spot or walk.lost(now.ref, mark.seen), max(mark.end, walk.read_to))
+        page = now.ref and _pi_commented_page(now.ref, ref_factory)
+        walk.page = page and (*page, mark.end)
         return now
 
     for raw_open, open_at, close_at, inside in events:
@@ -24262,6 +24331,9 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             if ref is not None:
                 added.append((at[start], _pa_raw_end(content, text, at, end), ref))
         last = found[-1][2] if found else None
+        page = last and _pi_commented_page(last, ref_factory)
+        if page:
+            walk.page = (*page, shut)
         if last is not None and _pi_key(last) is not None:
             # After "(ברכות מז.) ... (שם)" a second "(שם)" alone may be of whatever was cited beside it.
             walk.move(_PrintedPlace(line_index, last, True, 1 if len(found) > 1 or _pi_alone(bracket) else 0, label), shut)
@@ -24304,6 +24376,7 @@ class _PrintedWalk:
         self.place, self.read_to = place, 0
         self.line, self.label = line, label
         self.note = self.outside = self.inside = None  # ``inside``: the place where the note began
+        self.page = None  # the last page cited in the line, of the Gemara or a commentary: (*_pi_commented_page, its end)
 
     def move(self, place, read_to):
         self.place, self.read_to = place, read_to
@@ -24313,6 +24386,7 @@ class _PrintedWalk:
         only a proof brings "שם" back to it. ``seen``: the resolver read ``ref`` too, so its own "שם" links go
         on from there. ``works``: those the unread address may be of; ``base``: a Ref that
         stands for them where there is no place to go on from."""
+        self.page = None
         if ref is None:
             if self.place is None:
                 return _PrintedPlace(self.line, base, True, 3, self.label, works) if works and base is not None else None
@@ -24343,7 +24417,7 @@ class _PrintedWalk:
             # The note cited something, and the resolver's "שם" in the text would go on from there.
             self.outside = (self.outside._replace(unseen=True) if self.outside is not None else
                             _PrintedPlace(self.line, self.place.ref, True, 3, self.label))
-        self.place = self.outside
+        self.place, self.page = self.outside, None
         self.read_to = self.note[1] if note is None else note[0]
         if note is not None and self.place is not None:
             self.place = self.place._replace(doubt=max(self.place.doubt, 2))
