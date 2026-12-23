@@ -295,6 +295,26 @@ class TextReadingCacheTest(unittest.TestCase):
                 self.assertEqual(target.places(asked), sorted(places.get(asked[0], ())))
             self.assertEqual(target.places(forms), list(range(len(seg_of))))
 
+    def test_a_run_of_tanakh_is_found_where_a_scan_finds_it(self):
+        rng = random.Random(8)
+        index = lb._skeleton_index_from({
+            title: [(f'{title} 1:{verse}', ' '.join(rng.choices('אב גד אבג ד הו'.split(), k=rng.randint(1, 6))))
+                    for verse in range(1, 40)] for title in ('Genesis', 'Exodus')})
+        words = index.corpus.split()
+        runs = ['', '  ', 'אב', ' אב', ' אב  גד ', ' | ', ' זר ', ' אב זר ']
+        for _ in range(500):
+            at = rng.randrange(len(words))
+            runs.append(f" {' '.join(words[at:at + rng.randint(1, 4)])} ")
+            runs.append(f" {' '.join(rng.choices(words, k=rng.randint(1, 3)))} ")
+        for run in runs:
+            starts = [at for at in range(len(index.corpus)) if index.corpus.startswith(run, at)] if run else []
+            with self.subTest(run=run):
+                self.assertEqual(index.holds(run), run in index.corpus)
+                if run:
+                    self.assertEqual(list(index._places(run)), starts)
+                    self.assertEqual([index.occurrences(run, limit) for limit in (0, 3)],
+                                     [min(len(starts), limit + 1) for limit in (0, 3)])
+
     def test_only_a_vocalized_object_pronoun_is_respelled(self):
         for text, words in (('אֹתָם', ('אותם',)), ('אַתֶּם', ('אתם',)), ('וְאֹתוֹ אֹתוֹ', ('ואתו', 'אותו')), ('אֹתוֹתֵיכֶם', ('אתותיכם',)),
                             ('<b>א</b>ֹתָהּ', ('א', 'תה')), ('אֹ֖תָהּ־אֹתָן', ('אותה', 'אותן')), ('אהל אֹהֶל', ('אהל', 'אהל'))):

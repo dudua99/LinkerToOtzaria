@@ -17,6 +17,7 @@ Run (from the Sefaria-Project dir, its venv, with the NER server up):
 from __future__ import annotations
 
 import argparse
+import array
 import bisect
 import collections
 import dataclasses
@@ -9743,8 +9744,8 @@ class _SkeletonIndex:
     """Every verse of Tanakh in skeleton spelling, in one string, for quotation checks.
 
     ``corpus``: every book's words, " | " between books, so a quotation spanning
-    two verses is still found; each verse's place in it is kept, so the verses
-    holding a run are found by position, never by scanning every verse.
+    two verses is still found; the place of each verse and of each word in it is kept,
+    so a run and the verses holding it are found by position, never by scanning.
     ``weights``: per word, how rare it is in Tanakh (log of inverse frequency).
     """
 
@@ -9781,8 +9782,35 @@ class _SkeletonIndex:
         self._rare = math.log(total)
         self.weights = {word: math.log(total / count) for word, count in counts.items()}
         self._with_word = {}
-        # Whether a run (" a b ") occurs, for the last runs: each check of a citation asks again.
-        self.holds = functools.lru_cache(maxsize=4096)(self.corpus.__contains__)
+        self._word_places, offset = collections.defaultdict(functools.partial(array.array, "I")), 1
+        for word in words:
+            self._word_places[word].append(offset)
+            offset += len(word) + 1
+
+    def _places(self, run):
+        """Where a run (" a b ") stands in the corpus (its opening space), in order: beside its rarest word."""
+        words = run.split()
+        if not words or run != f" {' '.join(words)} ":
+            at = self.corpus.find(run)
+            while at >= 0:
+                yield at
+                at = self.corpus.find(run, at + 1)
+            return
+        rarest, before, offset = None, 0, 1
+        for word in words:
+            places = self._word_places.get(word)
+            if places is None:
+                return
+            if rarest is None or len(places) < len(rarest):
+                rarest, before = places, offset
+            offset += len(word) + 1
+        for place in rarest:
+            if place >= before and self.corpus.startswith(run, place - before):
+                yield place - before
+
+    def holds(self, run):
+        """Whether a run (" a b ") occurs in Tanakh."""
+        return next(self._places(run), None) is not None
 
     def weight(self, word):
         return self.weights.get(word, self._rare)
@@ -9797,11 +9825,7 @@ class _SkeletonIndex:
         Unlike ``str.count``, two occurrences that share the space between them are
         both counted ("אלף למטה אלף למטה").
         """
-        found, at = 0, self.corpus.find(run)
-        while at >= 0 and found <= limit:
-            found += 1
-            at = self.corpus.find(run, at + 1)
-        return found
+        return sum(1 for _ in itertools.islice(self._places(run), limit + 1))
 
     def has_pair(self, first, second):
         return all(self._pairs[slot >> 3] >> (slot & 7) & 1 for slot in _pair_slots(first, second))
@@ -9818,13 +9842,12 @@ class _SkeletonIndex:
 
     def verses_with(self, run):
         """(normal, text) of each verse that holds the run whole (" a b "), in corpus order."""
-        found, at = [], self.corpus.find(run)
-        while at >= 0:
+        found = []
+        for at in self._places(run):
             row = bisect.bisect_right(self._starts, at) - 1
             # A run spanning two verses lies in neither of them.
             if row >= 0 and at + len(run) - 1 <= self._ends[row]:
                 found.append((self._normals[row], self.corpus[self._starts[row]:self._ends[row] + 1]))
-            at = self.corpus.find(run, at + 1)
         return found
 
 
