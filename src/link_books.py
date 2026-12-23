@@ -23578,12 +23578,15 @@ def _pi_verse(bracket, ref, key):
 
 def _pi_other_kind(bracket, key):
     """Whether the words that introduce the bracket speak of another kind of text than the place:
-    "דכתיב (שם)" after a page, "ואמרו חז"ל (שם)" after a verse."""
+    "דכתיב (שם)" after a page, "ואמרו חז"ל (שם)" after a verse. Not "ויש לומר (שם)": only "תלמוד לומר" quotes."""
     words = bracket.lead_words[-2:]
     if key[0] == 'tanakh':
+        if re.search(r"(?<![א-ת])פסוק(?![א-ת])", bracket.text[bracket.open + 1:bracket.close]):
+            return False  # "ועוד אמרו (שם פרק ז' פסוק א')": a verse by its own words
         return any(_PA_TALMUD_SPEECH_RE.fullmatch(word) or _PA_TALMUD_PLACE_RE.fullmatch(word)
                    or _pa_tanakh_work_word(word) for word in words)
-    return any(_PA_TANAKH_SCRIPTURE_RE.fullmatch(word) for word in words)
+    return any(_PA_TANAKH_SCRIPTURE_RE.fullmatch(word) for i, word in enumerate(words)
+               if word != 'לומר' or i and words[i - 1].endswith('תלמוד'))
 
 
 def _pi_family(place, key):
