@@ -621,6 +621,16 @@ class PrintedScriptureTest(OtherWorkCase):
             with self.subTest(text=text):
                 self.assertEqual(self.read(text, anchor, target), expected)
 
+    def test_a_gate_is_not_samuel(self):
+        self.check(
+            ('בס\' ש"ש ש"א פי"ז כתב', 'ש"א פי"ז', 'I Samuel 17', False),
+            ('ועיין נפה"ח (ש"ב פ"י) היטב', 'ש"ב פ"י', 'II Samuel 10', False),
+            ('ובשערי יושר [ש"א י"ז ד\'] ביאר', 'ש"א י"ז ד\'', 'I Samuel 17:4', False),
+            ('כמ"ש לעיל בש"א פי"ז ע"ש', 'בש"א פי"ז', 'I Samuel 17', False),
+            ('ויצא איש הבנים ממחנות פלשתים (ש"א פי"ז)', 'ש"א פי"ז', 'I Samuel 17', None),
+            ('יתחלל ש"ש בפרהסיא. (ש"א י"ז ד\')', 'ש"א י"ז ד\'', 'I Samuel 17:4', None),
+            ('כמו שכתוב (ש"א י"ז)', 'ש"א י"ז', 'I Samuel 17', None))
+
     def test_a_chapter_and_a_verse_marked_with_pe(self):
         self.check(
             ('כדכתיב ירמיה י"ז פ"ה', 'ירמיה י"ז פ"ה', 'Jeremiah 5:17', 'Jeremiah 17:5'),
@@ -655,3 +665,5 @@ class PrintedScriptureTest(OtherWorkCase):
         part = [('NAMED', 'ירמיה'), ('NUMBERED', 'י"ז'), ('NUMBERED', 'פ"ה')]
         self.assertEqual(self.links('כדכתיב ירמיה י"ז פ"ה ע"ש', ('ירמיה י"ז פ"ה', part, 'Jeremiah 5:17')),
                          [('ירמיה י"ז פ"ה', 'Jeremiah 17:5')])
+        self.assertEqual(self.links('בס\' ש"ש ש"א פי"ז כתב',
+                                    ('ש"א פי"ז', [('NAMED', 'ש"א'), ('NUMBERED', 'פי"ז')], 'I Samuel 17')), [])

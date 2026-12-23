@@ -22391,6 +22391,11 @@ _PS_INNER = r"[יכלמנסעפצק]'[א-ט](?![א-ת\"'])"  # "כ'ח" is 28
 _PS_GERESH_RE = re.compile(rf"(?P<c>{_PS_INNER}|פ[א-ט]')(?:{_PS_GAP}(?P<v>{_PS_INNER}|{_PA_TANAKH_NUM}))?")
 _PS_SHUT_RE = re.compile(r"(?:[ ]*[)\]])?")
 _PS_EIGHTY_RE = re.compile(rf"פ'{_PS_GAP}(?P<v>{_PA_TANAKH_NUM})")
+# Works divided into "שער", "שמעתא": their "ש"א", "ש"ב" are no Samuel.
+_PS_GATES_RE = re.compile(
+    r"(?<![א-ת\"'])[ושדכבלמ]{0,3}ה?(?:ש\"ש|שב[ -]שמעת[א-ת]*'?|שע\"י|שער\"י|שערי (?:ישר|יושר|תשובה)|עבודת הקו?דש|עבוה\"ק|"
+    r"נפש החיים|נפה\"ח)[ ,(\[]*$")
+_PS_GATE_RE = re.compile(r"[( \[]*[ושדכבלמ]{0,3}ש\"[אב](?![א-ת])[ ,(\[]*(?P<chapter>(?:ב?(?:ריש|סוף) )?ב?[רס]?פ[א-ת]?\"[א-ת])?")
 
 
 def _ps_quoted(ref, content, start, end, across=False):
@@ -22410,6 +22415,8 @@ def _ps_quoted(ref, content, start, end, across=False):
 def printed_scripture_ref(ref, content, start, end, ref_factory):
     """What an address linked to a chapter or a verse of Tanakh is by its print, or None where that stands.
 
+    - "ש"ש ש"א פי"ז", "נפה"ח ש"א פ"ב": gate and chapter of that work, not Samuel: False. "ש"א פי"ז" is Samuel
+      only with words of the chapter beside it; nothing else tells it from "כמ"ש לעיל בש"א פ"ג";
     - "ירמיה י"ז פ"ה" is 17:5, for the plain number after the book is the chapter;
     - "(תהלים פ' ב')" is 80:2 or psalm 2 by the words quoted, and False without them;
     - "(תהלים פט' טו')" is 89:15, "(בראשית כ'ח)" chapter 28.
@@ -22422,6 +22429,12 @@ def printed_scripture_ref(ref, content, start, end, ref_factory):
     text, at = _pa_line_view(content)
     first, last = bisect.bisect_left(at, start), bisect.bisect_left(at, end)
     anchor = text[first:last]
+    if title in ('I Samuel', 'II Samuel'):
+        gate = _PS_GATE_RE.match(anchor)
+        if gate is not None:
+            owned = _PS_GATES_RE.search(text, max(0, first - 40), first) is not None
+            if (owned or gate['chapter']) and _ps_quoted(ref, content, start, end) < (3 if owned else 2):
+                return False
     named = _PS_NAMED_RE.search(anchor)
     if named is None:
         return None
