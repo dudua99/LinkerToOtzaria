@@ -6897,21 +6897,29 @@ def bracketed_relative_as_parenthesized(content: str) -> str:
 
 
 # A tag as a browser reads it: only a quotation mark after "=" opens a value, and a ">" in a value closes nothing.
+_COMMENT_RE = re.compile("<!--(?:-?>|.*?--!?>)", re.S)
 _WHOLE_TAG_RE = re.compile(r"""</?[a-zA-Z](?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^=<>])*>""")
 _READ_AS_PRINTED = r"[<>()\[\]\u0591-\u05ea]"
 _PRINTED_IN_VALUE_RE = re.compile(rf"""=\s*(?:"[^"]*?{_READ_AS_PRINTED}|'[^']*?{_READ_AS_PRINTED})""")
 
 
 def without_words_in_tags(content: str) -> str:
-    """The line with the Hebrew, the brackets and the angles inside its tags as spaces, at the same length and offsets.
+    """The line with the Hebrew, the brackets and the angles inside its tags and comments as spaces, at the same
+    length and offsets.
 
     What an attribute says is not printed. The rules here take a tag to end at its first ">", and some read a window
     of the line that may open inside one: there "<span title="x > (שבת לא.)">" would be an address, and
     "<i data-value="לד.">" a page.
     """
+    def blank(tag):
+        return f"<{re.sub(_READ_AS_PRINTED, ' ', tag[0][1:-1])}>"
+    if '<!--' in content:  # one that is never closed is left as it is
+        closed = max(content.rfind('-->'), content.rfind('--!>')) + 1
+        # Its quotation marks open no value: one alone would keep the next reader inside.
+        content = _COMMENT_RE.sub(lambda note: re.sub("[\"']", ' ', blank(note)), content[:closed + 3]) + content[closed + 3:] if closed else content
     if '=' not in content or '<' not in content or not _PRINTED_IN_VALUE_RE.search(content):
         return content
-    return _WHOLE_TAG_RE.sub(lambda tag: f"<{re.sub(_READ_AS_PRINTED, ' ', tag[0][1:-1])}>", content)
+    return _WHOLE_TAG_RE.sub(blank, content)
 
 
 # -- An editor's correction: "(old) [new]" ----------------------------------------
@@ -6943,6 +6951,19 @@ _CR_UNIT_RE = re.compile("|".join((
 _CR_GAP_RE = re.compile(r"[ ,]*")
 _CR_LETTERED = frozenset({'number', 'page', 'chapter', 'siman', 'seif', 'note'})
 _CR_NUMBERED_RE = re.compile(r"(?:סימן|סי['׳]?|סעיף|אות|מצוה|שורש|כלל|תשובה|רמז)[\s(\[]*$")
+# What shows that a number alone in the parenthesis is the number the bracket corrects, and not the siman or the
+# chapter that a se'if or a mishnah is added to: its label, "בס"ק (נ"ח) [ס"ח]", or the siman before it, "סימן תרע"ז (כ')
+# [ס"ד]".
+_CR_LABELLED_RE = re.compile(
+    rf"""(?:^|[^א-ת"])[ושדכבלמה]{{0,3}}(?:סימן|סי'?|סעיף|סעי'?|ס"ק|דף|ד'|פרק|פ'|הלכה|הל'|דין|פסוק|אות|מצוה|שורש|כלל|תשובה|שאלה|רמז|פרשה|שער|תי?קון|"""
+    rf"""הערה|מזמור|פסקא|עמוד|נהר|דרוש|חלק)$|(?:סימן|סי'?|כלל) {_CR_NUMBER}$""")
+_CR_CHAPTER_RE = re.compile(r"""(?:^|[^א-ת"])[ושדכבלמה]{0,3}(?:פרק|פ'|משנה|משניות)$""")
+# The codes and their commentaries, cited by siman and se'if.
+_CR_CODE_RE = re.compile(
+    r"""(?:^|[^א-ת"'])[ושדכבלמה]{0,3}(?:או?"ח|אורח חיים|יור?"ד|יורה דעה|א(?:ב)?ה"ע|אהע"ז|אבן העזר|חו"מ|(?<!ל)ח"מ|חוה"מ|חושן משפט|שו?"ע|"""
+    r"""שו?לחן ערוך|טור|ב"[יחש]|בית (?:יוסף|חדש|שמואל)|רמ"א|מג"א|מגן אברהם|ש"ך|שפתי כהן|ט"ז|טורי זהב|סמ"ע|חלקת מחוקק|"""
+    r"""משנ"ב|משנה ברורה|ד"מ|דרכי משה|פר?מ"ג|פרי מגדים|לבוש|א"ר|אליה רבה|פר"ח|פרי חדש|באה"[טג]|באר היטב|ערוה"ש|"""
+    r"""ערוך השולחן|ביה"ל|ביאור הלכה|מחה"ש|מחצית השקל|שע"ת|שערי תשובה)$""")
 # Numerals that are words: "שמות (י"ג) [לא] יאכל".
 _CR_WORDS = frozenset('לא לו לה לי לך לכם מה מי כי כל של יש גם בה בו בא זה על עד אל אם את רב שם הם הן אף או אך'.split())
 
@@ -6981,14 +7002,68 @@ def _cr_units(text):
     return None
 
 
-def _cr_corrects(old, title, new, numbered=False, sided=False) -> bool:
+def _cr_after_tractate(before) -> bool:
+    """Whether the words end with a tractate's name, also one cut short: "בזבחים", "תוס' בזבחי'"."""
+    words = before.split()
+    names = {re.sub(f"^[ושדכבלמ]{{{n}}}", '', ' '.join(words[-k:])) for k in (1, 2, 3) for n in (0, 1, 2)}
+    return any(name in _PA_MISHNAH_LOOKUP or len(name) > 3 and name.endswith("'") and any(
+        full.startswith(name[:-1]) for full in _PA_MISHNAH_LOOKUP) for name in names)
+
+
+def _cr_adds(old, new, before, sided) -> bool:
+    """Whether ``new`` is an address inside ``old``: a se'if of the siman, a mishnah or a verse of the chapter.
+
+    "ס"ב" is se'if 2 as well as 62, and "מ"ג" mishnah 3 as well as 43: ``before``, the words before the parenthesis,
+    tells. Where they do not, the reading that is printed stands.
+    """
+    (kind, printed), (_, word) = old[0], new[0]
+    word = re.sub(r"[^א-ת\"']", '', word)
+    if sided or new[1:2] and new[1][0] == 'side':
+        return False  # "(כ"ה) [ס"ה] ע"א": a page
+    if len(old) > 1 and [unit[0] for unit in old] == [unit[0] for unit in new]:
+        return False  # "או"ח (ש"א ה') [ס"ב ה']"
+    code = _CR_CODE_RE.search(before) is not None
+    if kind == 'chapter' and word.startswith('ס"') and _pa_mz_number(printed) is not None:
+        kind = 'number'  # "או"ח (רפ"ט) [ס"ב]"
+    if kind in ('siman', 'number') and re.fullmatch('[ובדמלכה]?ס"[א-ט]', word) and old[1:2] and re.search(
+            '^ס"|סעי', old[1][1]):
+        return True  # "(סימן קע"ד ס"א) [ס"ב]"
+    if kind == 'siman':
+        return re.fullmatch('ס"[א-ט]', word) is not None  # "(סימן קפ"ב) [ס"ה]"
+    if kind == 'chapter':
+        return re.fullmatch('מ"[א-ת]', word) is not None  # "(פ"ב) [מ"ג]"
+    if kind != 'number':
+        return False
+    was, now = (_pa_mz_number(re.sub("^.* ", '', text)) or 0 for text in (printed, new[0][1]))
+    if re.fullmatch('מ"[א-ט]', word) and was <= 30:
+        return _CR_CHAPTER_RE.search(before) is not None or _cr_after_tractate(before)  # "אבות (ג) [מ"ב]", "פרק (ב) [מ"ג]"
+    if _CR_LABELLED_RE.search(before):
+        return False  # "סימן (נ"ז) [ס"ב]" is siman 62
+    if code:
+        if re.fullmatch('ס"[א-ט]', printed) and re.search("סימן|סי'", before):
+            return False  # "בסימן רכ"ד הגהות בית יוסף (ס"ד) [סעיף ה']"
+        # "או"ח (קע"ד) [ס"ב]", "(ס"ב) [סק"ג]", "(קעד) [ב]", but "יו"ד (ק"ס) [קנ"ט סק"ו]".
+        return new[0][0] not in ('number', 'siman') or re.fullmatch('ס"[א-ט]', word) is not None or (
+            len(new) == 1 and now <= was / 2)
+    if len(new) == 1 and re.fullmatch('[א-י]', word) and was > 10:
+        return True  # "בראשית (טז) [ו]", but "(ד) [ה]"
+    if not re.fullmatch('ס"[א-ט]', word) or re.fullmatch('ס"[א-ט]', printed):
+        return False  # "(ס"ו) [ס"ה]" is one kind twice
+    # "בחולין (ל"ח) [ס"ו]" is a page, "בתהלים (פ"ב) [ס"ב]" a psalm: they have no se'ifim.
+    return not (_cr_after_tractate(before) or re.search(rf"(?:{_PA_TANAKH_NAME}|(?<![א-ת])רבה)$", before))
+
+
+def _cr_corrects(old, title, new, numbered=False, sided=False, before='') -> bool:
     """Whether the numbers ``new`` are the right reading of ``old``; ``title``: words stand before ``old``;
-    ``numbered``: "סימן", "אות" and the like stand before the parenthesis; ``sided``: "ע"ב" after the bracket."""
+    ``numbered``: "סימן", "אות" and the like stand before the parenthesis; ``sided``: "ע"ב" after the bracket;
+    ``before``: the words before the parenthesis, None where the bracket says that it corrects ("[צ"ל ס"ב]")."""
     kinds, right = [kind for kind, _ in old], [kind for kind, _ in new]
     word = re.sub(r"[^א-ת\"']", '', new[0][1])
     if title:
         # "(שבת לא ע"א) [לב ע"א]", but "(משלי טז) [ו]", "(דברים יד) [לא]".
         return len(kinds) > 1 and len(right) > 1 and kinds == right and not word.startswith('ו')
+    if before is not None and _cr_adds(old, new, before, sided):
+        return False
     if right[0] == 'number':
         was = (_pa_mz_number(re.sub("^.* ", '', old[0][1])) or 0) if kinds[0] in ('number', 'page') else 0
         # "(דף ע"ג ע"ב) [ת"ש]", "[ר"ח] אמר", "(לא) [שלא]": words, but "סימן (קי"א) [רי"ג]", "(ט) [רס"ט]".
@@ -6998,10 +7073,6 @@ def _cr_corrects(old, title, new, numbered=False, sided=False) -> bool:
         if word in ('נ"א', 'ס"א') and right[1:2] == ['number'] and len(right) > len(kinds) and not (
                 len(kinds) == 1 and re.fullmatch("[אב]'?", new[1][1])):
             return False  # "(דף ח) [נ"א ט]": other books read 9, but "(ס"ח) [ס"א ב']" is page 61b, "(נ"ה ז') [נ"א ח']" 51:8
-        if (kinds == ['siman'] or kinds == ['number'] and was > 180 and not numbered) and re.fullmatch(
-                'ס"[א-ט]', word) or kinds == ['chapter'] and re.fullmatch('מ"[א-ת]', word):
-            # "(סימן קפ"ב) [ס"ה]", "(פ"ב) [מ"ג]": the se'if and the mishnah are added; "סימן (נ"ז) [ס"ב]" is siman 62.
-            return False
     if right == ['number']:
         if len(kinds) > 1 and '"' not in word:
             return False  # "(ס"ה ע"א) [מה]"
@@ -7035,7 +7106,8 @@ def _cr_corrections(content: str) -> tuple:
             continue  # "(ב)[כ]עצים": a letter of the word
         old_view, at = _pa_view(pair['old'])
         old = _cr_units(old_view)
-        new = _cr_units(re.sub(r'^\s*(?:צ"ל|צריך (?:לומר|להיות))[ :,]+', '', _pa_view(pair['new'])[0]))
+        said = re.sub(r'^\s*(?:צ"ל|צריך (?:לומר|להיות))[ :,]+', '', _pa_view(pair['new'])[0])
+        explicit, new = said != _pa_view(pair['new'])[0], _cr_units(said)
         if old is None or new is None or new[0]:
             continue
         glued = re.search(r"[א-ת][א-ת\"'׳״]*$", content[max(0, start - 12):start])
@@ -7048,9 +7120,14 @@ def _cr_corrections(content: str) -> tuple:
             # "(ל ע"ב) [ע"א]": only the side is corrected.
             found.append((pair, start + 1 + at[old_view.rindex(sides[0])], True, old[1][-1:], new[1]))
             continue
-        numbered = _CR_NUMBERED_RE.search(re.sub('<[^<>]*>', '', content[max(0, start - 60):start])) is not None
+        before = re.sub('<[^<>]*>', '', content[max(0, start - 200):start])
+        numbered = _CR_NUMBERED_RE.search(before[-60:]) is not None
+        before = ' '.join(_pa_view(before[-60:])[0].split()).rstrip(' ([,')
+        if numbered:  # "סימן (ע"ב) [ס"ט]" is siman 72, no side of a page
+            old, new = ((at_number, [('number', units[0][1])] if [kind for kind, _ in units] == ['side'] and _pa_mz_number(
+                units[0][1]) else units) for at_number, units in (old, new))
         sided = re.match(r'\s*ע["״][אב]', content[end:end + 8]) is not None  # "דף (כ"ז) [ר"ז] ע"ב", of the Zohar
-        if _cr_corrects(old[1], titled, new[1], numbered, sided):
+        if _cr_corrects(old[1], titled, new[1], numbered, sided, None if explicit else before):
             found.append((pair, start + 1 + at[old[0]], titled, old[1], new[1]))
     return tuple(found)
 
@@ -14461,7 +14538,7 @@ _PAREN_DAF_QUOTING_RE = re.compile(
     # "מפרש ר"ת הא דא"ר יוחנן בסוף ע"ז", "כדפריך", "וההיא ד...": the words explained are the Talmud's.
     r'|ו?[דכשבמל]{0,2}(?:הא|הך|ההיא|ההוא)|ו?(?:כד|מד|ד)(?:אמר|קאמר|א"ר|פריך|פרכינן|מקשינן|מייתי|אשכחן|מסיק|מסקינן|מסקי\'|משני)'
     # "הקשה על הרמב"ם מסוגיא דנזיר (דף כ"ב ע"א)"; "רש"י בסוגיא ד..." is Rashi there.
-    r'|ו?ש?(?:מ|מה|ל|לה|דומה ל)סוגי(?:א|ת|ית|ין|\')')
+    r'|ו?ש?(?:מ|מה|ל|לה|דומה ל)סוגי(?:א|ת|ות|ית|ין|\')')
 # The same right after the bracket: "(דף ז.) גבי ...", "(ל"ט) דאמרינן ...", "(ו.) אמר רבא".
 _PAREN_DAF_GEMARA_AFTER_RE = re.compile(
     r'[\s)\].,:]*(?:<[^<>]*>[\s)\].,:]*)*(?:ו?[כד]?(?:אמרינן|אמרי[\'׳]|קאמר|תנן|תניא|תני|פריך|מקשה|מקשינן|משני|גרסינן|גרסי[\'׳]|'

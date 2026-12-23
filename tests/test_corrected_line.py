@@ -1,4 +1,5 @@
 """What a line prints once its tags and its editor's corrections are read: the rules, each with what it must not touch."""
+import itertools
 import time
 import unittest
 from unittest import mock
@@ -34,6 +35,16 @@ class CorrectedLineTest(unittest.TestCase):
         ('בזוהר ויקהל (דף (כ"ז) [ר"ז] ע"ב) ועוד', 'בזוהר ויקהל (דף ר"ז ע"ב) ועוד'),
         ('הבא על יבמתו (ס"ח) [ס"א ב\'] תני', 'הבא על יבמתו (ס"א ב\') תני'),
         ('פר"ח סי\' (נ"ז) [ס"ב]. ועוד', 'פר"ח סי\' (ס"ב). ועוד'),
+        ('או"ח סימן (קע"ד) [ס"ב] ועוד', 'או"ח סימן (ס"ב) ועוד'),
+        ('או"ח סימן (ק"ב) [ע"ב] ועוד', 'או"ח סימן (ע"ב) ועוד'),
+        ('או"ח (קע"ד) [צ"ל ס"ב] ועוד', 'או"ח (צ"ל ס"ב) ועוד'),
+        ('בחולין (ל"ח) [ס"ו] ועוד', 'בחולין (ס"ו) ועוד'), ('בזבחי\' (פ"ב) [ס"ב] ועוד', 'בזבחי\' (ס"ב) ועוד'),  # pages
+        ('בתהלים (פ"ב) [ס"ב] ועוד', 'בתהלים (ס"ב) ועוד'), ('בבראשית רבה (פ"א) [ס"א] ועוד', 'בבראשית רבה (ס"א) ועוד'),
+        ('ביומא (כ"ה) [ס"ה] ע"א', 'ביומא (ס"ה) ע"א'), ('בחולין (ל"ח) [מ"א] ועוד', 'בחולין (מ"א) ועוד'),
+        ('ש"ך ס"ק (נ"ח) [ס"ח]. ועוד', 'ש"ך ס"ק (ס"ח). ועוד'),
+        ('בסימן תרע"ז (כ\') [ס"ד]. ועוד', 'בסימן תרע"ז (ס"ד). ועוד'), ('בסימן תקי"ד (ס"ב) [ס"ג] ועוד', 'בסימן תקי"ד (ס"ג) ועוד'),
+        ('ועיין יו"ד (ק"ס) [קנ"ט סק"ו] ועוד', 'ועיין יו"ד (קנ"ט סק"ו) ועוד'),
+        ('חו"מ (של"ג) [סימן של"א ס"א] ועוד', 'חו"מ (סימן של"א ס"א) ועוד'), ('פרק (כא) [כ] ועוד', 'פרק (כ) ועוד'),
         ('אמרינן (בפ"ק) [בפרק בתרא] דתענית', 'אמרינן (בפרק בתרא) דתענית'),
         ('בישעיהו (נ"ה ז\') [נ"א ח\'] ועוד', 'בישעיהו (נ"א ח\') ועוד'),
         ('בסימן רכ"ח (ס"ח) [סעיף י"ח] ועוד', 'בסימן רכ"ח (סעיף י"ח) ועוד'),
@@ -55,6 +66,10 @@ class CorrectedLineTest(unittest.TestCase):
         '(ע"ז מ"ו ע"ב) [ת"ש] כל', 'בכתובות (דף ע"ג) [ר"ח] אמר', 'מנחות (לא) [שלא] כתשן', 'ימתין (עד) [שמא] יבריא',  # words
         'בסוטה (דף ח) [נ"א ט]', 'בבראשית (ד) [ס"א ה]',  # other books
         'או"ח (סימן קפ"ב) [ס"ה]', 'או"ח (קפ"ב) [ס"ה]', 'או"ח (קפ"ב) [סעיף ה]',  # the se'if is added
+        'בשו"ע או"ח (קע"ד) [ס"ב] יין', 'או"ח (ק"פ) [ס"ב]', 'או"ח (ס"א) [ס"ב]', 'בטור (קע"ד) [ס"ב]', 'בתשובת הרדב"ז (קע"ד) [ס"ב]',
+        'או"ח (קע"ד ס"א) [ס"ב]', 'או"ח (סימן קע"ד ס"א) [ס"ב]', 'או"ח (קע"ד) [ס"ב סק"ה]', 'או"ח (קעד) [ב]', 'או"ח (קע"ד) [י"ב]',
+        'במג"א (ס"ב) [סק"ג]', 'או"ח (ס"ב) [סעיף ג]', 'בראשית (טז) [ו]',
+        'במשנה אבות (ג) [מ"ב]', 'במסכת כלאים פרק (ב) [מ"ג]', 'במשנה סוטה (פ"ג מ"ב) [מ"ד]',  # a mishnah
         'דתנן בסוטה (פ"ב) [מ"ג]', 'במשנה סוטה (פ"ג מ"ב) [י"ט ע"ב]', 'במשנה סוטה (ה\' ח\') [דף ט\']',
         'כתובות (כב.) [ונפק"מ רק אחרי]', 'שבת (לא ע"א) ועוד [לב ע"א]', 'שבת [לא ע"א] (לב ע"א)',
     )
@@ -70,6 +85,20 @@ class CorrectedLineTest(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(lb.corrected_line(line), line)
 
+    def test_an_added_seif_is_no_siman(self):
+        """At every siman: no number is where the rule changes."""
+        for value in range(1, 698):
+            letters = 'ת' * (value // 400) + next(
+                each for each in (''.join(parts) for parts in itertools.product(('', *'קרש'), ('', *'יכלמנסעפצ'), ('', *'אבגדהוזחט', 'טו', 'טז')))
+                if value % 400 == 0 and not each or each and lb._is_canonical_numeral(each) and lb._numeral(each) == value % 400)
+            siman = f"{letters}'" if len(letters) == 1 else f'{letters[:-1]}"{letters[-1]}'
+            for seif in 'אבגדהוזחט':
+                with self.subTest(siman=siman, seif=seif):
+                    for line in (f'או"ח ({siman}) [ס"{seif}] ועוד', f'או"ח (סימן {siman}) [ס"{seif}] ועוד', f'עיין תשובת מהרי"ל ({siman}) [ס"{seif}]'):
+                        if not (siman.startswith('ס"') and 'תשובת' in line):
+                            self.assertEqual(lb.corrected_line(line), line)
+                    self.assertEqual(read(f'או"ח סימן ({siman}) [ס"{seif}] ועוד'), f'או"ח סימן (ס"{seif}) ועוד')
+
     def test_the_address_of_a_link(self):
         for target, line, expected in (
                 ('Yoma 25', 'ביומא (כ"ה) [ס"ה] ע"א', 'Yoma 65'), ('Avodah Zarah 22b', '(כ"ב ע"ב) [כא:]', 'Avodah Zarah 21b'),
@@ -77,7 +106,7 @@ class CorrectedLineTest(unittest.TestCase):
                 ('Tosafot on Nazir 25', '(כ"ה) [לה, א]', 'Tosafot on Nazir 35a'), ('Makkot 10', '(ד"י) [דף י"ג]', 'Makkot 13'),
                 ('Shabbat 87', '(פ"ז) [פ"ד ע"א]', 'Shabbat 84a'), ('Bava Batra 98', '(ד\' צ"ח) [צ"ז ע"ב]', 'Bava Batra 97b'),
                 ('Makkot 2a:1-7a:13', '(בפ"ק) [בפ"ב]', None), ('Rosh Hashanah', '(ר"ה ר"ה) [ר"ח ר"ח]', None),
-                ('Yoma 26', '(כ"ה) [ס"ה]', None)):
+                ('Yoma 26', 'ביומא (כ"ה) [ס"ה]', None)):
             with self.subTest(target=target, line=line):
                 self.assertEqual(lb.corrected_address(target, lb._cr_corrections(line)[0], True), expected)
         for target, line, expected in (
@@ -106,6 +135,15 @@ class CorrectedLineTest(unittest.TestCase):
                 self.assertIn('class="x"', clean)
                 self.assertEqual(clean[clean.index('>'):], line[-len(clean[clean.index('>'):]):])
 
+    def test_a_comment_is_not_printed(self):
+        for comment in ('<!-- <span>(שבת לא ע"א)</span> -->', '<!-- הערה > (שבת לא ע"א) -->', '<!--(שבת לא.)-->', '<!--א\nב-->',
+                        '<!--<span title="-->', '<!-->', '<!--->', '<!-- (שבת לא.) --!>', '<a title="<!-- (לא.)">'):
+            with self.subTest(comment=comment):
+                line = f'אמרו {comment}דבר (שבת לב.) <!--'
+                clean = lb.without_words_in_tags(line)
+                self.assertEqual(len(clean), len(line))
+                self.assertEqual(lb._pa_view(clean)[0], 'אמרו דבר (שבת לב.) <!--')
+
     def test_only_tags_are_touched(self):
         for line in ('א = "ב > ג" ועוד', 'רש"י (שבת לא.) <b>דבר</b>', 'א < ב = "ג"', '<i class="footnote">עיין (שבת לא.)</i>',
                      '<i class="footnote>צ ועוד'):  # never closed
@@ -113,7 +151,7 @@ class CorrectedLineTest(unittest.TestCase):
                 self.assertEqual(lb.without_words_in_tags(line), line)
 
     def test_time_is_linear(self):
-        for piece in ('<a="', "<a='", '(פ"ג) [', '(פ"ג)<b> ', '(' * 5, '<i a="א"', ') &nbsp;', '(דף דף דף'):
+        for piece in ('<a="', "<a='", '(פ"ג) [', '(פ"ג)<b> ', '(' * 5, '<i a="א"', '<!--', '<!-- -->', '-->', ') &nbsp;', '(דף דף דף'):
             for read in (lb.without_words_in_tags, lb.corrected_line):
                 started = time.perf_counter()
                 read(piece * 4000)

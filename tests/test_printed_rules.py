@@ -627,13 +627,15 @@ def noted(writer, rng):
 
 
 def hidden(rng):
-    """An empty tag whose attribute holds an address, and the signs that would end the tag."""
+    """An empty tag whose attribute holds an address, and the signs that would end the tag; or a comment."""
     address = random_address(rng)
     cited = f'{rng.choice(NAMES[address.title])} ({rng.choice(place_forms(address, rng))})' if rng.random() < .5 else (
         f'({rng.choice(NAMES[address.title])} {rng.choice(place_forms(address, rng))})')
     mark = rng.choice('"\'')
     cited = cited.replace('"', '&quot;') if mark == '"' else cited.replace("'", '&#39;')
     said = rng.choice(('', '> ', 'א > ב ', '<b>', 'x < y > ')) + cited + rng.choice(('', ' >', ' <'))
+    if rng.random() < .3:
+        return f' <!-- {said}-->'
     return f' <span class="x" {rng.choice(("title", "data-note"))}{rng.choice(("=", " = "))}{mark}{said}{mark}></span>'
 
 
@@ -784,12 +786,13 @@ class PrintedRulesTest(Library):
             with self.generated(seed) as (rng, writer, _):
                 book, blank = noted(writer, rng), Writer(None)
                 blank.tokens = book.tokens
-                blank.lines = [re.sub(r"""(<span class="x" [a-z-]+ ?= ?)(["'])(.*?)(\2></span>)""", lambda tag: ''.join(
-                    (tag[1], tag[2], 'x' * len(tag[3]), tag[4])), line) for line in book.lines]
+                blank.lines = [re.sub(r"""(<span class="x" [a-z-]+ ?= ?)(["'])(.*?)(\2></span>)|<!--(.*?)-->""", lambda tag: ''.join(
+                    (tag[1], tag[2], 'x' * len(tag[3]), tag[4])) if tag[1] else f"<!--{'x' * len(tag[5])}-->", line)
+                               for line in book.lines]
                 with self.subTest(noted=book.lines):
                     self.assertEqual(self.link(book, NOTHING), self.link(blank, NOTHING))
                     self.assertEqual([record for record in self.link(book, NOTHING) for tag in re.finditer(
-                        r'<span class="x" .*?></span>', book.lines[record[0]]) if record[1] < tag.end() and tag.start() < record[2]
+                        r'<span class="x" .*?></span>|<!--.*?-->', book.lines[record[0]]) if record[1] < tag.end() and tag.start() < record[2]
                         and not record[1] <= tag.start() < tag.end() <= record[2]], [])
 
     def test_a_corrected_address_is_the_new_one(self):
@@ -1196,6 +1199,8 @@ class OwnedAddressTest(Library):
                 (['{סוטה (ל\' ע"ב) [ל"א ע"א]=>Sotah 30b} ועוד'], ['Sotah 31a']),  # the model read over both
                 (['{סוטה (ל\' ע"ב) [ל"א ע"א]=>Sotah 31a} ועוד'], ['Sotah 31a']),
                 (['{בשו"ע או"ח (סימן קפ"ב=>Shulchan Arukh, Orach Chayim 182}) [ס"ה] ועוד'], ['Shulchan Arukh, Orach Chayim 182']),
+                (['{בשו"ע או"ח (קע"ד=>Shulchan Arukh, Orach Chayim 174}) [ס"ב] יין פוטר'], ['Shulchan Arukh, Orach Chayim 174']),
+                (['{בשו"ע או"ח (קע"ד=>Shulchan Arukh, Orach Chayim 174}) [צ"ל ק"ד] ועוד'], ['Shulchan Arukh, Orach Chayim 104']),
                 (['{בכתובות (ע"ג ע"ב=>Ketubot 73b}) [ת"ש] ועוד'], ['Ketubot 73b']),  # a word
                 (['{בתהלים (קי"ט=>Psalms 119}) [קס"ה] ועוד'], ['Psalms 119']),  # no such psalm: the verse is added
                 # Another citation, and a side added.
@@ -1203,6 +1208,12 @@ class OwnedAddressTest(Library):
                 (['{בסוטה (ח=>Sotah 8}) [ע"ב] ועוד'], ['Sotah 8'])):
             with self.subTest(lines=lines):
                 self.assertEqual(self.targets(*lines), expected)
+
+    def test_a_correction_leaves_the_address_after_it(self):
+        for line in ('הנזכרים מסוגיות כתובות (דמ"ב) [עב:] ויבמות (דף י"ב ע"ב), דהאומר',
+                     'על דברי מהרימ"ט הנזכרים מסוגיות כתובות (דמ"ב) [עב:] ויבמות (דף י"ב ע"ב), דהאומר'):
+            with self.subTest(line=line):
+                self.assertIn('Yevamot 12b', [record[3] for record in self.link(NS(lines=[line]), NOTHING)])
 
     def test_a_line_does_not_link_to_itself(self):
         self.book = lb.BookKey('Sefaria', 'ספר')

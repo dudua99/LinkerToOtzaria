@@ -43,13 +43,15 @@ Two things in a line are no address of its writer, and are blanked before anythi
 offsets:
 
 - **The inside of a tag.** `<span title="x > (שבת לא.)">` prints nothing. A tag ends where a browser ends it, not at a
-  `>` in a quoted value; Hebrew, brackets and angles in it are blanked.
+  `>` in a quoted value; Hebrew, brackets and angles in it are blanked. So is a comment, `<!-- (שבת לא.) -->`.
 - **A reading the editor rejected.** `בשמות רבה (פ"ג) [פ"ז]` is chapter 7. Printed editions keep the old reading in
   parentheses with the right one after it in brackets; 5,600 lines of the library have one. Both must be numbers of one
   kind. None of these is a correction: `(דף מ') [ע"ב]` (the side is added), `(משלי טז) [ו]` and `(י"ג) [לא] תאכל` (a word
   is), `(ע"ז מ"ו ע"ב) [ת"ש]`, `(לא) [שלא]` (words), `(בפ' מהג"מ) [בפי"ד מהל' נזק"מ]` (names of hilkhot), `(דף ס"ו ע"ב) [ברכות פ"ח]` (another citation), `(פ"ג) [12]`
   (a note), `(פ"ב) [מט, ב]` (another edition's page), `(דף ח) [נ"א ט]` (other books read 9), `(סימן קפ"ב) [ס"ה]`,
-  `(פ"ב) [מ"ג]`, `(פ"ג מ"ב) [י"ט ע"ב]` (a se'if, a mishnah or a page is added). `סימן (נ"ז) [ס"ב]` is siman 62.
+  `(פ"ב) [מ"ג]`, `(פ"ג מ"ב) [י"ט ע"ב]` (a se'if, a mishnah or a page is added). `ס"ב` is se'if 2 as well as 62, and the words before the parenthesis tell
+  (`_cr_adds`): `סימן (נ"ז) [ס"ב]` is siman 62, `חולין (ל"ח) [ס"ו]` page 66 and `סימן תרע"ז (כ') [ס"ד]` se'if 4, but in
+  `או"ח (קע"ד) [ס"ב]`, or where nothing tells, the printed siman stands. `[צ"ל ...]` always corrects.
   Two full citations, each with its book, stay two links.
 
 The model reads the line as it is, so its link may stand on the rejected address. It moves to the new one
