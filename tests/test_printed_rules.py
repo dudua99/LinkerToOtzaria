@@ -486,7 +486,9 @@ FORMS = {
     'Hebrew marks': lambda _rng, text, at: {'"': '״', "'": '׳'}.get(text[at], text[at]),
     'straight marks': lambda _rng, text, at: {'״': '"', '׳': "'"}.get(text[at], text[at]),
     'tags': tagged,
+    'tags inside': lambda _rng, text, at: {'(': '(<b>', '[': '[<i>', ')': '</b>)', ']': '</i>]'}.get(text[at], text[at]),
     'niqqud': pointed,
+    'direction marks': lambda rng, text, at: text[at] + ('\u200f' if text[at] in '([ ' and rng.random() < .5 else ''),
     'outside the BMP': lambda _rng, text, at: ('\U0001d11e ' if at == 0 else '') + text[at],
 }
 

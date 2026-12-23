@@ -306,7 +306,7 @@ class OlderCitationTest(Fixture):
             older = 'Yevamot 33a' if last == 'Shabbat 31a' else 'Shabbat 31a'
             marks = [lb._PrintedMark(*first, ref_factory(older), False, True, False),
                      lb._PrintedMark(*second, ref_factory(last), False, seen, False),
-                     lb._PrintedMark(*note, ritva(target), False, True, True)]
+                     lb._PrintedMark(*note, ritva(target), False, True, False)]
             with self.subTest(line=line, target=target, seen=seen), mock.patch.object(
                     lb, '_tractate_names', lambda: {'יבמות': 'Yevamot', 'שבת': 'Shabbat'}):
                 changed = lb.printed_ibid_citations(

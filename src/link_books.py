@@ -14551,6 +14551,30 @@ def printed_page_ref(ref, content, start, end, ref_factory, names=None):
     return found if found is not None and target_has_text(found) else False
 
 
+_PAREN_DAF_MARK_RE = re.compile(
+    r'[\u0591-\u05bd\u05bf-\u05c2\u05c4-\u05c7\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00ad]+'
+    r'|&(?:lrm|rlm|zwnj|zwj);|</?(?:b|i|big|small|strong|em|u)>')
+_PAREN_DAF_MARKED_RE = re.compile(rf'(?P<open>[(\[])(?P<inside>(?:[^()\[\]<>]|{_PAREN_DAF_MARK_RE.pattern}){{1,80}})(?=[)\]])')
+
+
+def _paren_daf_letters(content):
+    """(the text without marks that print nothing, the offset of each character), or None where there are none.
+
+    "בִּיבָמוֹת (דַּף מ״ז)", direction marks, "(דף ל’)", and plain tags inside a bracket: "(<b>דף מו.</b>)". A tag
+    outside it stays: "ה<b>ריטב"א</b> (ב"ב קעה:)" shows a writer's name.
+    """
+    inside = [match.span('inside') for match in _PAREN_DAF_MARKED_RE.finditer(content)] if '<' in content else []
+    dropped = [match.span() for match in _PAREN_DAF_MARK_RE.finditer(content)
+               if match[0][0] != '<' or any(start <= match.start() < end for start, end in inside)]
+    if not dropped and '’' not in content:
+        return None
+    kept, at = [], 0
+    for start, end in [*dropped, (len(content), len(content))]:
+        kept += range(at, start)
+        at = end
+    return ''.join(content[at] for at in kept).replace('’', "'").replace('־', '-'), kept
+
+
 def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None):
     """(start, end, Ref) of each proven "<tractate> (<daf>)" or "פרק <name> (<daf>)".
 
@@ -14562,9 +14586,9 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
     an ordinary word, a chapter that does not hold the daf, a Rif-paged source) is
     accepted only when the words quoted beside it are on the printed daf.
     """
-    if ref_factory is not None and _NIQQUD_RE.search(content):  # "בִּיבָמוֹת (דַּף מ״ז)"
-        kept = [at for at, char in enumerate(content) if not _NIQQUD_RE.match(char)]
-        plain = ''.join(content[at] for at in kept)
+    letters = _paren_daf_letters(content) if ref_factory is not None else None
+    if letters is not None:
+        plain, kept = letters
         found = paren_daf_citations(
             plain, [(bisect.bisect_left(kept, left), bisect.bisect_left(kept, right)) for left, right in taken], ref_factory,
             linker=linker, source_title=source_title, source_ref=source_ref)
@@ -14707,7 +14731,15 @@ def printed_bracket_sites(content, ref_factory, *, linker=None, source_title='',
     unique in the whole Bavli whose range holds the daf; the daf must exist. ``accepted``
     is paren_daf_citations' reading of the same site, or None where it abstains.
     """
-    if ref_factory is None or not _PAREN_DAF_PREFILTER_RE.search(content):
+    if ref_factory is None or not _PA_PREFILTER_RE.search(content):
+        return []
+    letters = _paren_daf_letters(content)
+    if letters is not None:
+        plain, kept = letters
+        return [(kept[start], kept[end - 1] + 1, kept[open_at], title, ref)
+                for start, end, open_at, title, ref in printed_bracket_sites(
+                    plain, ref_factory, linker=linker, source_title=source_title, source_ref=source_ref)]
+    if not _PAREN_DAF_PREFILTER_RE.search(content):
         return []
     content = _paren_daf_view(content)
     title_text = source_title or ''
@@ -24243,8 +24275,11 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         if walk.page is None or page is None or not page[2]:
             return None
         anchor = _pa_view(content[mark.start:mark.end])[0]
+        ibid = re.search(r"(?<![א-ת\"'])ו?ב?שם(?![א-ת\"'])", anchor)
+        if ibid is None:
+            return None
         if page[0] == walk.page[0]:
-            same = page[1] is None or page[1] == walk.page[1] or _pi_unread(anchor.partition('שם')[2]) == 'other'
+            same = page[1] is None or page[1] == walk.page[1] or _pi_unread(anchor[ibid.end():]) == 'other'
             return True if same else None
         between = _pa_view(content[walk.page[3]:mark.end])[0]
         named = any(title == page[0] for title, _ in _printed_tractates(between, _tractate_names()))
@@ -24253,7 +24288,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
     def passed(mark, bracket=None):
         """The mark as it stands now, and the place after it."""
         now = mark
-        whose = commentary(mark) if mark.ibid and mark.ref is not None else None
+        whose = commentary(mark) if mark.ref is not None else None  # the model tags the writer's name, not an ibid
         if whose is not None:
             handled.add(id(mark))
             if not whose:

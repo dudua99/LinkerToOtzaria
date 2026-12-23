@@ -55,6 +55,17 @@ class PlaceTest(Case):
             ('פירש רש"י בריש האשה שנתארמלה [דף ט"ז ע"ב] דאמר', []),
         ))
 
+    def test_marks_that_print_nothing_change_nothing(self):
+        for text in ('בשבת (דף מו.)', 'בשבת (דף מ\u05b7ו.)', 'בשבת (דף מו.</b>)', 'בשבת (<b>דף מו.</b>)', 'בשבת (דף <b>מו.</b>)',
+                     'בשבת \u200f(דף \u200eמו.)', 'בשבת\u00ad (דף מו.)', 'בשבת&rlm; (דף מו.)'):
+            line = f'איתא {text} דאמר'
+            with self.subTest(text=text):
+                self.assertEqual([target for _, target in self.cites(line)], ['Shabbat 46a'])
+                [(start, end, open_at, tractate, _)] = lb.printed_bracket_sites(line, DafRef)
+                self.assertEqual((line[open_at], line[end - 1], tractate), ('(', ')', 'Shabbat'))
+        self.each((('איתא בשבת <sup class="footnote-marker">(מו)</sup> דאמר', []),  # a note's mark
+                   ('איתא בשבת (דף מ’) דאמר', ['Shabbat 40'])))
+
     def test_the_printed_forms_of_a_chapters_name(self):
         self.each((
             ('דאמרינן בפ\' תמיד נשחט (ס"ב:) טמא', ['Pesachim 62b']),  # not the tractate Tamid
