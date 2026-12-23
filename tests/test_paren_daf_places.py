@@ -83,7 +83,9 @@ class PlaceTest(Case):
             self.assertEqual([target for _, target in self.cites("כדאמרינן בשבת (ד' ג') הכי")], ['Shabbat 3'])
 
     def test_a_record_opens_at_the_page_printed_in_it(self):
-        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+        mock.patch.object(lb, 'target_has_text', side_effect=lambda ref: ref.normal() != 'Shabbat 159b').start()
+        names = {'שבת': 'Shabbat', 'ב"מ': 'Bava Metzia', 'ב"ק': 'Bava Kamma', 'בבא קמא': 'Bava Kamma', 'סוטה': 'Sotah',
+                 'יבמות': 'Yevamot', 'סנהדרין': 'Sanhedrin', 'ע"ז': 'Avodah Zarah', 'ברכות': 'Berakhot', 'סנה"ד': 'Sanhedrin'}
         for anchor, ref, expected in (
                 ('פ"ב דשבת [י"ט, ע"א', 'Shabbat 59b', 'Shabbat 19a'),
                 ('פ״ב דשבת [<b>י״ט</b>, ע״א]', 'Shabbat 59b', 'Shabbat 19a'),
@@ -95,11 +97,37 @@ class PlaceTest(Case):
                 ("שבת (ד' ע\"א)", 'Shabbat 71a', None),
                 ('שבת דף ע"ב', 'Shabbat 72', None),
                 ('שבת (דף י"ט ע"א - כ\' ע"ב)', 'Shabbat 21a', None),
-                ('שבת [ב, מב:', 'Shabbat 43a', None)):
+                ('שבת [ב, מב:', 'Shabbat 43a', None),
+                # The side as a bare letter, the tractate abbreviated, the word "דף" as one letter.
+                ("שבת פ\"ב דף ל\"ט ב'", 'Shabbat 80b', 'Shabbat 39b'),
+                ('ב"מ פ"ג דף ל"ט ב', 'Bava Metzia 80b', 'Bava Metzia 39b'),
+                ("יבמות פ\"ד דל\"ו א'", 'Yevamot 77b', 'Yevamot 36a'),
+                ("ביבמות שם (מ\"ז א'", 'Yevamot 97a', 'Yevamot 47a'),
+                ("במס' סוטה פ' ב' (יט, א", 'Sotah 29b', 'Sotah 19a'),
+                ('סנהדרין פרק זה בורר (לא, א', 'Sanhedrin 29a', 'Sanhedrin 31a'),
+                # "שם" goes on with the tractate cited before it, when it has such a page.
+                ("שם ד' פ\"ט ב'", 'Sanhedrin 48b', 'Sanhedrin 89b'),
+                ('שם סד א', 'Berakhot 48b', 'Berakhot 64a'),
+                ('שם קנט ב', 'Shabbat 110a', False),
+                ('שם שם ט ב', 'Chullin 62b', None),
+                # The side stands apart from the daf.
+                ('שבת (דע"ב)', 'Shabbat 72', None),
+                ('שבת דף קכ"א', 'Shabbat 121', None),
+                ('שבת (בע"ב)', 'Shabbat 4', None),  # on its second side
+                ('שבת סע"ב', 'Shabbat 60b', None),
+                # Not one page, or not the page of the record.
+                ("שבת ד' א' ב'", 'Shabbat 4', None),
+                ("ב\"ק ד' ב א'", 'Bava Kamma 4b', None),
+                ('סוטה ג ב (דף ב ב', 'Sotah 3b', None),
+                ('שבת דף י"ז (ע"א ב', 'Shabbat 17b', None),
+                ('בגמ\' (ע"ז ב', 'Avodah Zarah 2', None),
+                ('בבא קמא ע"א', 'Bava Kamma 71', None),
+                ("שם ע' א'", 'Yevamot 23a', None),
+                ("ברכות מ, סנה\"ד עב, ב", 'Berakhot 41a', None)):
             with self.subTest(anchor=anchor, ref=ref):
                 text = f'כדאיתא {anchor} ועוד'
                 start = text.index(anchor)
-                found = lb.printed_page_ref(DafRef(ref), text, start, start + len(anchor), DafRef)
+                found = lb.printed_page_ref(DafRef(ref), text, start, start + len(anchor), DafRef, names)
                 self.assertEqual(found and found.normal(), expected)
 
     def test_the_resolvers_whole_daf_two(self):
@@ -243,6 +271,154 @@ class PageRef:
 
     def text(self, _lang):
         return NS(as_string=lambda: self.heading)
+
+
+class DroppedCitationTest(Case):
+    """A reading that a rule drops does not hide the page printed there, unless that page itself was refused."""
+
+    def links(self, text, anchor, target):
+        cits = [citation(text, anchor, [('NAMED', anchor)], [DafRef(target)])]
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=cits)])
+        records = lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'x'), [(5, text, None)],
+                                   lambda *_: None, context_ref_factory=DafRef)[0]
+        return [(text[r.start:r.end], r.target_ref) for r in records]
+
+    def setUp(self):
+        super().setUp()
+        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+
+    def test_a_dropped_reading(self):
+        text, anchor, page = 'כדאמרינן בכתובות (דף ז.) דאין', 'בכתובות (דף ז.', [('בכתובות (דף ז.)', 'Ketubot 7a')]
+        for rule in ('hundred_note_misread', 'other_work_ref'):
+            with self.subTest(rule=rule), mock.patch.object(lb, rule, return_value=False):
+                self.assertEqual(self.links(text, anchor, 'Sotah 7a'), page)
+        with mock.patch.object(lb, 'is_implausible_citation_target', return_value=True):
+            self.assertEqual(self.links(text, anchor, 'Sotah 7a'), page)
+            self.assertEqual(self.links('וראיתי בכתובות (ז) דאין', 'בכתובות (ז', 'Sotah 7a'), [])  # read by no pass
+
+    def test_a_refused_page(self):
+        text, anchor = 'כדאמרינן בכתובות (דף ז.) דאין', 'בכתובות (דף ז.'
+        with mock.patch.object(lb, 'printed_tractate_decision', return_value='drop'):
+            self.assertEqual(self.links(text, anchor, 'Sotah 7a'), [])
+        with mock.patch.object(lb, 'daf_four_b_ref', return_value=False):
+            self.assertEqual(self.links("כדאמרינן בכתובות (ד' ב') דאין", "בכתובות (ד' ב'", 'Ketubot 2'), [])
+
+
+class PlacedChapter(Chapter):
+    """A chapter as Sefaria gives it: a Ref over its amudim."""
+    dependence, categories, base_text_titles = None, ['Talmud', 'Bavli', 'Seder Moed'], []
+
+    def __init__(self, title, first, last):
+        super().__init__(title, first, last)
+        self.index, self.sections, self.toSections = NS(title=title, **{name: getattr(self, name) for name in (
+            'dependence', 'categories', 'base_text_titles')}), [first], [last]
+
+    def normal(self):
+        amud = lambda n: f'{(n + 1) // 2}{"a" if n % 2 else "b"}'
+        return f'{self.title} {amud(self.first)}-{amud(self.last)}'
+
+    def is_empty(self):
+        return False
+
+    is_talmud = is_range = lambda self: True
+
+
+class ChapterRecordTest(Case):
+    """A record on a whole chapter whose printed words go on: a longer name, or the page."""
+    NAMES = {
+        'Gittin': (('הזורק', 3, 17), ('המביא תניין', 18, 40)),
+        'Shabbat': (('כל כתבי', 3, 40), ('כל כתבי הקדש', 41, 72), ('יום טוב שחל', 73, 90)),
+        'Ketubot': (('בתולה נשאת', 3, 30), ('האשה שנתארמלה', 31, 60), ('שני דייני גזירות', 61, 90)),
+        'Chullin': (('השוחט', 3, 52), ('הכל שוחטין', 53, 84)),
+        'Sanhedrin': (('דיני ממונות', 3, 35), ('השוחט והמעלה', 36, 60)),
+        'Bava Kamma': (('כיצד', 3, 20),),
+        'Bava Metzia': (('כיצד הרגל', 3, 20),),
+        'Kiddushin': (('כיצד הרגל', 3, 20),),
+        'Sotah': (('יום טוב', 3, 20),),
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.books = tuple((title, aliases, tuple(
+            (PlacedChapter(title, first, last), frozenset({name})) for name, first, last in self.NAMES.get(title, ())))
+            for title, aliases, _ in BOOKS)
+        mock.patch.object(lb, '_bavli_chapter_books', return_value=self.books).start()
+        mock.patch.object(lb, '_book_chapters', side_effect={title: c for title, _, c in self.books}.get).start()
+        mock.patch.object(lb, '_tractate_names', return_value={
+            alias: title for title, aliases, _ in self.books for alias in aliases}).start()
+        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+        lb._chapter_full_names.cache_clear()
+        self.addCleanup(lb._chapter_full_names.cache_clear)
+
+    def place(self, text, anchor, target):
+        start = text.index(anchor)
+        found = lb.completed_chapter_name(text, start, start + len(anchor), target)
+        return found and (found[0] if found[0] == 'drop' else found[0].normal(), text[found[1]:found[2]])
+
+    def test_a_name_that_goes_on(self):
+        for text, anchor, target, expected in (
+            ("כדאיתא בפ' השוחט והמעלה דאמר", "בפ' השוחט", 'Chullin 2a:1-26b:3', ('Sanhedrin 18b-30b', "בפ' השוחט והמעלה")),
+            ("כדאיתא בפ' <b>השוחט</b> והמעלה דאמר", 'השוחט', 'Chullin 2a:1-26b:3', ('Sanhedrin 18b-30b', 'השוחט</b> והמעלה')),
+            ('כתובות פרק שני דייני גזירות אמר', 'כתובות פרק שני', 'Ketubot 16a:1-30b:3',
+             ('Ketubot 31a-45b', 'כתובות פרק שני דייני גזירות')),
+            ("בפ' השוחט והמעלה תנן", "בפ' השוחט", 'Mishnah Chullin 1', ('Sanhedrin 18b-30b', "בפ' השוחט והמעלה")),
+            ("תוס' פ' השוחט והמעלה תנן", "תוס' פ' השוחט", 'Tosafot on Chullin 2a:1:1-26b:3:2', ('drop', "תוס' פ' השוחט")),
+            ("ירושלמי כתובות פ' שני דייני גזירות", "ירושלמי כתובות פ' שני", 'Jerusalem Talmud Ketubot 2:1:1-10:8',
+             ('drop', "ירושלמי כתובות פ' שני")),
+            ("בפ' כיצד הרגל מועדת", "בפ' כיצד", 'Bava Kamma 2a-10b', ('drop', "בפ' כיצד")),  # two chapters
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.place(text, anchor, target), expected)
+
+    def test_a_name_that_does_not(self):
+        for text, anchor, target in (
+            ("כדאיתא בפ' השוחט והמוכר דאמר", "בפ' השוחט", 'Chullin 2a:1-26b:3'),
+            ("כדאיתא בפ' השוחט, והמעלה דאמר", "בפ' השוחט", 'Chullin 2a:1-26b:3'),
+            ("כדאיתא בפ' השוחט והמעלה דאמר", "בפ' השוחט", 'Sanhedrin 18b:4-30b:2'),  # that chapter already
+            ("כדאיתא בפ' השוחט והמעלה דאמר", "בפ' השוחט", 'Mishnah Sanhedrin 2'),
+            ("תוס' פ' השוחט והמעלה תנן", "תוס' פ' השוחט", 'Tosafot on Sanhedrin 18b:1:1-30b:3:2'),
+            ("ירושלמי פ' שני דייני גזירות", "ירושלמי פ' שני", 'Jerusalem Talmud Ketubot 3:1:1-10:8'),
+            ("סוטה פרק יום טוב שחל להיות בשבת", "סוטה פרק יום טוב", 'Sotah 2a:1-10b:3'),  # its tractate is printed
+            ("כדאיתא התם השוחט והמעלה דאמר", "השוחט", 'Chullin 2a:1-26b:3'),  # not said to be a chapter
+        ):
+            with self.subTest(text=text, target=target):
+                self.assertIsNone(self.place(text, anchor, target))
+
+    def links(self, text, *cited):
+        """The records of a line with the model's citations [(anchor, Ref or None when it failed, ambiguous)]."""
+        cits = []
+        for anchor, ref, *ambiguous in cited:
+            cits.append(citation(text, anchor, [('NAMED', anchor)], [ref] if ref is not None else []))
+            cits[-1].is_ambiguous, cits[-1].resolution_failed = bool(ambiguous), ref is None
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=cits)])
+        records = lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'x'), [(5, text, None)],
+                                   lambda *_: None, context_ref_factory=DafRef)[0]
+        units = text.encode('utf-16-le')
+        return sorted((units[2 * r.start:2 * r.end].decode('utf-16-le'), r.target_ref) for r in records)
+
+    def test_through_the_batch(self):
+        chapter = PlacedChapter('Chullin', 3, 52)
+        for text, expected in (
+            ("\U0001F600 בפ' השוחט והמעלה דאמר", [("בפ' השוחט והמעלה", 'Sanhedrin 18b-30b')]),
+            ("\U0001F600 בפ' השוחט והמעלה [כ' ע\"א] דאמר", [("בפ' השוחט והמעלה [כ' ע\"א]", 'Sanhedrin 20a')]),
+            ("\U0001F600 בפ' השוחט [כ' ע\"א] דאמר", [("בפ' השוחט [כ' ע\"א]", 'Chullin 20a')]),
+            ("\U0001F600 בפ' השוחט דאמר", [("בפ' השוחט", 'Chullin 2a-26b')]),
+            ("\U0001F600 בפ' השוחט, ובשבת [כ' ע\"א] דאמר", [("בפ' השוחט", 'Chullin 2a-26b'), ("ובשבת [כ' ע\"א]", 'Shabbat 20a')]),
+            ("\U0001F600 בפ' השוחט [סימן כ'] דאמר", [("בפ' השוחט", 'Chullin 2a-26b')]),
+            ("\U0001F600 בפ' כיצד הרגל דאמר", []),
+        ):
+            anchor = re.match(r".*?(בפ' [א-ת]+)", text)[1]
+            with self.subTest(text=text):
+                self.assertEqual(self.links(text, (anchor, chapter)), expected)
+
+    def test_the_page_was_tagged_by_itself(self):
+        chapter, text = PlacedChapter('Chullin', 3, 52), "כדאמרינן בפ' השוחט [כ' ע\"א] דאמר"
+        anchor, page = "בפ' השוחט", "כ' ע\"א"
+        whole = [("בפ' השוחט [כ' ע\"א]", 'Chullin 20a')]
+        self.assertEqual(self.links(text, (anchor, chapter), (page, None)), whole)
+        self.assertEqual(self.links(text, (anchor, chapter), (page, DafRef('Sotah 20a'), True)), whole)
+        self.assertEqual(self.links(text, (anchor, chapter), (page, DafRef('Chullin 20a'))),
+                         [(anchor, 'Chullin 2a-26b'), (page, 'Chullin 20a')])
 
 
 class WriterTest(Case):

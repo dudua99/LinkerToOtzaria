@@ -109,6 +109,19 @@ class DashedVerseTest(unittest.TestCase):
             dots.NUMERALS.setdefault('כה', 25)
             self.assertEqual(self.resolve('(ויקרא כה-מ)', 'ויקרא כה-מ', 'ויקרא', 'כה', 'מ'), 'Leviticus 25:40')
 
+    def test_a_range_of_verses_after_its_chapter_stays(self):
+        # The model tags "ט' א'" as one number: the resolver reads the verses, and so they stay.
+        verses = NS(resolution_failed=False, is_ambiguous=False,
+                    ref=NS(sections=[9, 1], toSections=[9, 15], normal=lambda: 'Numbers 9:1-15'))
+        with mock.patch.object(RangeResolver, 'resolve_raw_ref', autospec=True, side_effect=lambda self, _c, r: (
+                verses if any(p.type.name == 'RANGE' for p in r.raw_ref_parts)
+                else Resolver.resolve_raw_ref(self, _c, r))):
+            for anchor, first, last in (("במדבר ט' א'-ט\"ו", "ט' א'", 'ט"ו'), ('במדבר ט׳ א׳-ט״ו', 'ט׳ א׳', 'ט״ו'),
+                                        ('במדבר ט א-טו', 'ט א', 'טו'), ('במדבר ט, א-טו', 'ט, א', 'טו'),
+                                        ('במדבר פרק ט א-טו', 'פרק ט א', 'טו')):
+                with self.subTest(anchor=anchor):
+                    self.assertEqual(self.resolve(f'({anchor}) וידבר', anchor, 'במדבר', first, last), 'Numbers 9:1-15')
+
     def misread(self, content, anchor, title, first, last, target):
         cited = ranged(content, anchor, title, first, last)
         found = lb.dashed_verse_misread(NS(raw_entity=cited), Ref(target), content, *cited.span.range, Ref)

@@ -2453,6 +2453,22 @@ def _part_kinds(parts) -> list:
 _MIDRASH_LEAD_RE = re.compile(r"(?<![א-ת\"״])[ובכלשד]{0,2}(?:מדרש|מד['׳]|מ['׳])\s*$")
 
 
+def _dashed_pair(raw):
+    """(title parts, first number, last number) of a citation that is titles and one range of numbers, or None.
+
+    "(במדבר ט' א'-ט"ו)" is tagged with "ט' א'" as one number: its chapter is printed, and "א'-ט"ו" are verses.
+    """
+    parts = list(getattr(raw, "raw_ref_parts", None) or ())
+    kinds = _part_kinds(parts)
+    if len(parts) < 2 or kinds[-1] != "RANGE" or set(kinds[:-1]) != {"NAMED"}:
+        return None
+    ends = [list(getattr(parts[-1], name, None) or ()) for name in ("sections", "toSections")]
+    if any(len(end) != 1 or len(re.findall(r"[א-ת][א-ת\"'״׳]*", re.sub(
+            r"^\W*(?:פרק|פ['׳]|פסוק|פס['׳])\s+", "", _NIQQUD_RE.sub("", end[0].text)))) > 1 for end in ends):
+        return None
+    return parts[:-1], ends[0][0], ends[1][0]
+
+
 def dashed_chapter_verse(raw):
     """``raw`` with "כג-יט" read as chapter 23, verse 19, or None.
 
@@ -2460,21 +2476,16 @@ def dashed_chapter_verse(raw):
     chapters. Only titles followed by one such pair qualify; the caller accepts it only
     when the pair cannot be a range (see :func:`_dash_is_no_range`).
     """
-    parts = list(getattr(raw, "raw_ref_parts", None) or ())
-    kinds = _part_kinds(parts)
-    if len(parts) < 2 or kinds[-1] != "RANGE" or set(kinds[:-1]) != {"NAMED"}:
+    pair = _dashed_pair(raw)
+    if pair is None:
         return None
-    sections = list(getattr(parts[-1], "sections", None) or ())
-    to_sections = list(getattr(parts[-1], "toSections", None) or ())
-    if len(sections) != 1 or len(to_sections) != 1:
-        return None
+    titles, first, last = pair
     text = raw.span.doc.text
     if _MIDRASH_LEAD_RE.search(text[max(0, raw.span.range[0] - 12):raw.span.range[0]]):
         return None
     from sefaria.model.linker.ref_part import RawRef
 
-    return RawRef(raw.span, raw.lang, [part.clone(span=part.span) for part in
-                                       (*parts[:-1], sections[0], to_sections[0])])
+    return RawRef(raw.span, raw.lang, [part.clone(span=part.span) for part in (*titles, first, last)])
 
 
 @functools.lru_cache(maxsize=4096)
@@ -2891,6 +2902,7 @@ def process_batch(
         bases = {}
         no_citations = set()  # id of a "citation" that proved to be none
         misread_sides = set()  # id of a "(שם ע"ב)" read as page 72: the bracket is read again below
+        refused_pages = set()  # id of a citation whose printed page was weighed and left without a link
         printed_sites = None  # printed_bracket_sites, read once per line when first needed
         site_spans = []  # (index in records, its own span) of a record shown over a printed site
         named_readings = None  # what the books printed before the line's brackets make of them, when first needed
@@ -3310,6 +3322,7 @@ def process_batch(
                 four_b = daf_four_b_ref(ref, content, start, end, quote_stop, context_ref_factory,
                                         source_title=bk.canonical_he_title, unknown=False)
                 if four_b is False:
+                    refused_pages.add(id(rr))
                     continue  # "ביצה (ד' ב')": daf 4b or 2, and nothing shows which
                 if four_b is not None and four_b is not ref:
                     ref, original_ref = four_b, four_b if ref is original_ref else original_ref
@@ -3754,19 +3767,24 @@ def process_batch(
                     if recovered_citation is history_ref:
                         recovered_citation = None
                     continue
-                if site is not None:
+                whole_name = None if site is not None else completed_chapter_name(content, start, end, target_ref)
+                if site is not None or whole_name is not None:
                     # Its quotation ends where the line's next printed site or resolved citation
                     # begins (a failed NER entity inside the quotation, "ואמר רבא", does not).
-                    site_stop = min([other[0] for other in printed_sites if other[0] >= site[1]]
-                                    + [other.raw_entity.span.range[0] for other in citations
-                                       if not getattr(other, "resolution_failed", False)
-                                       and other.raw_entity.span.range[0] >= site[1]] + [len(content)])
-                    decision = printed_tractate_decision(content, site, target_ref, context_ref_factory, site_stop)
-                    if decision == 'drop' and site[4] is not None and (_paren_daf_clause(content, site[0])[0] or ('',))[-1] in _FUSED_DAF_LEADS:
-                        # "כדאיתא בשבת (דף כז)" is no day: linked as where the resolver read nothing.
-                        decision = next((found for left, right, found in paren_daf_citations(
-                            content, [], context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
-                            source_ref=relative_source) if left < site[1] and site[0] < right), decision)
+                    if whole_name is not None:
+                        decision, *site = whole_name
+                    else:
+                        site_stop = min([other[0] for other in printed_sites if other[0] >= site[1]]
+                                        + [other.raw_entity.span.range[0] for other in citations
+                                           if not getattr(other, "resolution_failed", False)
+                                           and other.raw_entity.span.range[0] >= site[1]] + [len(content)])
+                        decision = printed_tractate_decision(content, site, target_ref, context_ref_factory, site_stop)
+                        if decision == 'drop' and site[4] is not None and (
+                                _paren_daf_clause(content, site[0])[0] or ('',))[-1] in _FUSED_DAF_LEADS:
+                            # "כדאיתא בשבת (דף כז)" is no day: linked as where the resolver read nothing.
+                            decision = next((found for left, right, found in paren_daf_citations(
+                                content, [], context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
+                                source_ref=relative_source) if left < site[1] and site[0] < right), decision)
                     if decision != 'keep' or on_page is False:
                         if decision in ('drop', 'keep') or heading_work_contradicts(
                                 heading_labels.get(line_index) if heading_labels else None, decision,
@@ -3775,6 +3793,7 @@ def process_batch(
                                 last_ref = None
                             if recovered_citation is history_ref:
                                 recovered_citation = None
+                            refused_pages.add(id(rr))
                             continue
                         if dh_retry is None and history_ref is not None:
                             refuted = _bavli_tractate_itself(getattr(history_ref, "index", None))
@@ -3890,19 +3909,37 @@ def process_batch(
                 book_key=bk, line_index=line_index, start=start, end=end,
                 target_ref=ref.normal(), source_hash=src_hash))
         # "כדאמרינן בברכות (דף נא.)", "בפרק מפנין (דף קכ"ח)": a daf-only bracket after its
-        # tractate or a Bavli chapter's own name. A failed NER citation does not block it
-        # (its parts are re-read from the text); it stays out of the "שם" history.
+        # tractate or a Bavli chapter's own name. An NER citation that failed, or whose reading a
+        # rule above dropped for another reason than this page, does not block it (its parts are
+        # re-read from the text); it stays out of the "שם" history.
+        # "בפ' יוצא דופן [מ"ז ע"א]" linked to the whole chapter becomes that page.
+        chapters_on = {id(rr): (at, title) for rr in doc.resolved_refs if id(rr) in emitted
+                       for at, stop in [emitted[id(rr)]]
+                       for title in [chapter_before_bracket(records[at].target_ref, content[stop:])] if title}
         for start, end, ref in paren_daf_citations(
-                content, paren_daf_blocking_spans(doc.resolved_refs),
+                content, paren_daf_blocking_spans([
+                    rr for rr in doc.resolved_refs
+                    if id(rr) in refused_pages or id(rr) in emitted and id(rr) not in chapters_on]),
                 context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
                 source_ref=relative_source):
             if heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
                                         context_ref_factory, _bracket_lead(content, start)):
                 continue
+            open_at = max(content.rfind('(', start, end), content.rfind('[', start, end))
             if has_non_bmp:
-                start = u16_at[start]
-                end = u16_at[end]
-            if any(record.start < end and start < record.end for record in records[line_first_record:]):
+                start, end, open_at = u16_at[start], u16_at[end], u16_at[open_at]
+            touched = [at for at, record in enumerate(records[line_first_record:], line_first_record)
+                       if record.start < end and start < record.end]
+            if len(touched) == 1 and (touched[0], ref.index.title) in chapters_on.values() and (
+                    records[touched[0]].end <= open_at):
+                chapter = records[touched[0]]
+                records[touched[0]] = dataclasses.replace(
+                    chapter, start=min(start, chapter.start), end=end, target_ref=ref.normal())
+                known = bases.pop((chapter.start, chapter.end, chapter.target_ref), None)
+                if known is not None:
+                    bases[min(start, chapter.start), end, ref.normal()] = known[0], ref, known[2]
+                continue
+            if touched:
                 continue
             records.append(LinkRecord(
                 book_key=bk, line_index=line_index, start=start, end=end,
@@ -9652,17 +9689,12 @@ def dashed_verse_misread(rr, ref, content: str, start: int, end: int, ref_factor
     of those chapters shares in a longer run. A commentator's citation is judged by the
     verse he explains and stays his.
     """
-    parts = list(rr.raw_entity.raw_ref_parts or ())
-    kinds = _part_kinds(parts)
-    if (ref_factory is None or len(parts) < 2 or kinds[-1] != "RANGE" or set(kinds[:-1]) != {"NAMED"}
+    pair = _dashed_pair(rr.raw_entity)
+    if (ref_factory is None or pair is None
             or len(ref.sections) != 1 or len(ref.toSections) != 1 or not _is_chapter_verse_tanakh(ref)
             or _MIDRASH_LEAD_RE.search(content[max(0, start - 12):start])):
         return None
-    sections = list(getattr(parts[-1], "sections", None) or ())
-    to_sections = list(getattr(parts[-1], "toSections", None) or ())
-    if len(sections) != 1 or len(to_sections) != 1:
-        return None
-    verses = _printed_section_values(to_sections[0].text, False)
+    verses = _printed_section_values(pair[2].text, False)
     index = ref.index
     books = [index.title] if _is_tanakh_book(index) else list(getattr(index, "base_text_titles", None) or ())
     if len(verses) != 1 or len(books) != 1:
@@ -9678,7 +9710,7 @@ def dashed_verse_misread(rr, ref, content: str, start: int, end: int, ref_factor
         return max([len(found) for found in runs if any(len(word) > 2 for word in found)], default=0)
 
     proven = []
-    for chapter in _printed_section_values(sections[0].text, True):
+    for chapter in _printed_section_values(pair[1].text, True):
         target = _tanakh_verse(books[0], chapter, verse, ref_factory)
         if target is None:
             continue
@@ -14443,18 +14475,40 @@ def daf_four_b_ref(ref, content, start, end, stop, ref_factory, *, first=False, 
     return {2: ref, 4: four, None: unknown}[_daf_four_b_custom(content, source_title)]
 
 
-# "פ"ב דגיטין [י"ט, ע"א", "ד' כ"ב, ע"א": the last words of a record are one whole page. "ד' ע"א" may be daf 4 or 71.
+# "פ"ב דגיטין [י"ט, ע"א", "ד' כ"ב, ע"א", "ב"מ פ"ג דף ל"ט ב", "יבמות פ"ד דל"ו א'": the last words of a record are
+# one whole page, whose side stands apart from it: "דף קע"א", "(דע"ב)" are daf 171 and 72, "(בע"ב)" no page.
 _PRINTED_PAGE_RE = re.compile(
-    r"(?P<lead>[^()\[\]]*?)(?:(?<![א-ת\"'])(?:דף|ד')[ ]*|[(\[][ ]*(?:(?:דף|ד')[ ]*)?)"
-    r"(?!ד'[ ,])(?P<daf>[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}'?)[ ]*,?[ ]*ע\"(?P<side>[אב])[ ]*[)\]]?")
+    r"(?P<lead>[^()\[\]]*?)(?:(?<![א-ת\"'])|(?P<open>[(\[])[ ]*)(?P<word>(?:דף|ד')[ ]*|ד(?=[א-ת]{1,2}\"[א-ת])|(?<=[(\[ ]))"
+    r"(?!ד'[ ,])(?P<daf>[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}'?)(?:[ ]*,[ ]*|[ ]+)"
+    r"(?:ע\"(?P<side>[אב])|(?P<letter>[אב])'?)[ ]*[)\]]?")
+# Between the tractate and its page: "יומא שם יט א", "ערובין פ' ב' (יט, א)" and, before a bracket or "דף", a chapter's name.
+_PAGE_LOCATOR = (r"(?:ו?שם|[ובדמ]{0,2}(?:ריש|סוף|שלהי|גמרא|גמ')|[ובדמ]{0,2}[רס]?פ\"[א-ת]{1,2}"
+                 r"|[ובדמ]{0,2}(?:פרק|פ')\s+(?:קמא|בתרא|[א-ת]{1,2}'?|[א-ת]\"[א-ת]))")
+_PAGE_AFTER_NAME_RE = re.compile(rf"[\s,]*(?:{_PAGE_LOCATOR}(?:[\s,]+|$))*")
+_MARKED_PAGE_AFTER_NAME_RE = re.compile(
+    rf"[\s,]*(?:{_PAGE_LOCATOR}(?:[\s,]+|$))*(?:[ובדמ]{{0,2}}(?:פרק|פ'|[רס]\"פ)(?:\s+(?!דף)[א-ת][א-ת\"']*){{1,6}}\s*)?")
 
 
-def printed_page_ref(ref, content, start, end, ref_factory):
+def _printed_tractates(text, names):
+    """(tractate, end) of each printed tractate name in ``text``, the last one first, with or without a prefix."""
+    words = list(re.finditer(r"[א-ת][א-ת\"']*", text))
+    for at in range(len(words) - 1, -1, -1):
+        for size in (2, 1):
+            spelled = " ".join(word.group() for word in words[at:at + size])
+            for cut in range(4 if at + size <= len(words) else 0):
+                if spelled[:cut].strip("ובכדלמשה"):
+                    break
+                if spelled[cut:] in names:
+                    yield names[spelled[cut:]], words[at + size - 1].end()
+
+
+def printed_page_ref(ref, content, start, end, ref_factory, names=None):
     """The printed page of a Gemara record that Sefaria opens at another daf; False when it cannot be placed.
 
-    "פ"ב דגיטין [י"ט, ע"א]" was Gittin 59b, "[ד' ס"ז, ע"א]" the 37th daf of an older tractate. The page is
-    read in the tractate the record names; a bare page is linked only where a tractate or its chapter is
-    printed beside it (printed_bracket_sites). None: nothing to correct.
+    "פ"ב דגיטין [י"ט, ע"א]" was Gittin 59b, "(ב"מ פ"ג דף ל"ט ב)" 80b, "[ד' ס"ז, ע"א]" the 37th daf of an older
+    tractate. The page is read in the tractate the record names, or in the one its "שם" goes on with; a bare page
+    is linked only where a tractate or its chapter is printed beside it (printed_bracket_sites). None: nothing to
+    correct.
     """
     index = getattr(ref, 'index', None)
     if ref_factory is None or index is None or not _bavli_tractate_itself(index):
@@ -14463,12 +14517,22 @@ def printed_page_ref(ref, content, start, end, ref_factory):
     printed = _PRINTED_PAGE_RE.fullmatch(' '.join(_fp_plain(content[start:end]).replace("''", '"').split()))
     if target is None or printed is None:
         return None
-    letters = re.sub('[^א-ת]', '', printed['daf'])
-    if not _is_canonical_numeral(letters) or _numeral(letters) == int(target['daf']):
+    names = _tractate_names() if names is None else names
+    letters, marked = re.sub('[^א-ת]', '', printed['daf']), bool(printed['word'] or printed['open'])
+    if (not _is_canonical_numeral(letters) or _numeral(letters) in (1, int(target['daf']))
+            or not printed['word'] and (printed['daf'] in names or printed['daf'] == "ע'")  # "(ע"ז ב)", "שם ע' ב"
+            # "ד' ב א'": "ד'" is the word "דף" or daf 4 (daf_four_b_ref)
+            or printed['letter'] and printed['word'].startswith("ד'") and letters == 'ב'):
         return None
-    if not re.search('[א-ת]{3}', printed['lead']):
-        return False
-    found = _amud_ref(target['tractate'], _numeral(letters), printed['side'], ref_factory)
+    named = list(_printed_tractates(printed['lead'], names))
+    after = _MARKED_PAGE_AFTER_NAME_RE if marked else _PAGE_AFTER_NAME_RE
+    tractate = next((title for title, at in named if after.fullmatch(printed['lead'], at)), None)
+    if (tractate != target['tractate']  # "שם ד' פ"ט ב'": the tractate is the one cited before
+            and not re.fullmatch(r"[\s,]*(?:[ובדמ]{0,2}(?:גמרא|גמ')\s+)?[וד]?שם\s*", printed['lead'])):
+        # "[ד' ס"ז, ע"א]": whose page it is, the record does not say. "סוטה ג ב (דף ב ב)": it opens at the first
+        # page it prints.
+        return False if marked and not named else None
+    found = _amud_ref(target['tractate'], _numeral(letters), printed['side'] or printed['letter'], ref_factory)
     return found if found is not None and target_has_text(found) else False
 
 
@@ -14688,6 +14752,76 @@ def _record_tractates(target_ref: str, ref_factory) -> set:
             raise
         return set()
     return set(_bavli_tractate_itself(index)) | set(getattr(index, 'base_text_titles', None) or ())
+
+
+@functools.lru_cache(maxsize=1)
+def _chapter_full_names():
+    """{the words of a Bavli chapter's name, letters only: its chapter keys}, of the names of several words."""
+    names = collections.defaultdict(set)
+    for name, keys in _paren_chapter_table().items():
+        words = tuple(re.findall('[א-ת]+', re.sub('["\'״׳]', '', name)))
+        if len(words) > 1:
+            names[words] |= keys
+    return dict(names)
+
+
+_CHAPTER_NAME_WORD_RE = re.compile(r"(?:\s|<[^<>]*>|&nbsp;)*([א-ת][א-ת\"'״׳]*)")
+
+
+def completed_chapter_name(content: str, start: int, end: int, target_ref: str):
+    """(Ref or 'drop', start, end) of a record whose chapter's name goes on after it, or None when it does not.
+
+    "פ' השוחט | והמעלה" is the 13th chapter of Zevachim, not "השוחט" of Chullin; "פ' שני | דייני גזירות" is not
+    chapter 2.
+    """
+    if "פ" not in content[max(0, start - 60):end] or re.match('[א-ת"\'״׳]', content[end:]):
+        return None
+    lead = _words_before(content, start).split()[-1:]
+    words = re.findall(r"[א-ת][א-ת\"']*", " ".join([*lead, _fp_plain(content[start:end])]))
+    at = next((i for i in range(len(words) - 1, -1, -1) if _PAREN_CHAPTER_WORD_RE.fullmatch(words[i])), None)
+    if at is None or not 0 < len(words) - 1 - at < 6:
+        return None
+    letters = lambda word: re.sub('["\'״׳]', '', word)
+    name, stop, found = tuple(map(letters, words[at + 1:])), end, None
+    try:
+        full_names, books = _chapter_full_names(), {book: chapters for book, _, chapters in _bavli_chapter_books()}
+    except ImportError:  # unit tests that run without Sefaria's library
+        return None
+    for _ in range(6):
+        word = _CHAPTER_NAME_WORD_RE.match(content, stop)
+        if word is None:
+            break
+        name, stop = (*name, letters(word[1])), word.end()
+        if name in full_names:
+            found = full_names[name], stop
+    if found is None:
+        return None
+    keys, stop = found
+    chapters = {key: books[key[0]][key[1]][0] for key in keys if key[1] < len(books.get(key[0], ()))}
+    # "Zevachim 2a:1-15b:8", "Tosafot on Zevachim 2a:1:1-15a:11:2"; "Mishnah Zevachim 1", "Jerusalem Talmud Yevamot 11:1"
+    target = re.match(r"(?P<of>Mishnah |Jerusalem Talmud |.+ on )?(?P<title>.+?)(?: (?P<number>\d+)(?P<side>[ab])?|$)", target_ref)
+    title, number, side = target["title"], int(target["number"] or 0), target["side"]
+    for (named, index), chapter in chapters.items():
+        if named == title and (index + 1 == number if target["of"] in ("Mishnah ", "Jerusalem Talmud ") else
+                               chapter.sections[0] <= 2 * number - (side != "b") <= chapter.toSections[0]):
+            return None
+    if all(named != title for named, _ in chapters) and any(
+            named == title for named, _ in _printed_tractates(" ".join(words[:at]), _tractate_names())):
+        return None  # "בראש השנה פרק יום טוב | שחל להיות בשבת": another name of a chapter of the tractate printed
+    if len(chapters) != 1 or target["of"] not in (None, "Mishnah "):
+        return 'drop', start, end  # several chapters of that name, or another work's pages on it
+    (chapter,) = chapters.values()
+    return chapter, start, stop
+
+
+_CHAPTER_TARGET_RE = re.compile(r"(?:Mishnah (?P<mishnah>.+) \d+|(?P<bavli>.+?) \d+[ab](?::\d+)?-\d+[ab](?::\d+)?)")
+
+
+def chapter_before_bracket(target_ref: str, following: str):
+    """The tractate of a record on a whole chapter that ends before a bracket, which may print its page, or None."""
+    chapter = _CHAPTER_TARGET_RE.fullmatch(target_ref)
+    return None if chapter is None or not re.match(r"[^()\[\]]*[(\[]", _paren_daf_view(following[:200])) else (
+        chapter["mishnah"] or chapter["bavli"])
 
 
 def printed_tractate_decision(content, site, target_ref, ref_factory, stop=None):
