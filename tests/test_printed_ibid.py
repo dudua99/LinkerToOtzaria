@@ -339,6 +339,53 @@ class OlderCitationTest(Fixture):
         ibid = [('IBID', 'שם'), ('NUMBERED', 'ח.')]
         self.assertEqual(self.links('ואמרו דבר', 'שם ח.', ibid, 'Shabbat 8a'), [(1, 'שם ח.', 'Shabbat 8a')])
 
+    def after_a_verse_it_saw(self, ibid, stale):
+        """The resolver read Isaiah 17:5 and then ``stale`` at the "שם"."""
+        text = f'כדכתיב (ישעיה יז, ה) והיה כאסף, וכתיב ({ibid[0]}) {ibid[1]}'
+        verse = (0, 'ישעיה יז, ה', [('NAMED', 'ישעיה'), ('NUMBERED', 'יז'), ('NUMBERED', 'ה')], ['Isaiah 17:5'])
+        parts = [('IBID', 'שם')] + [('NUMBERED', word) for word in ibid[0].split()[1:]]
+        return [target for _, _, target in self.book([text], [verse, (0, ibid[0], parts, [stale])])]
+
+    def test_after_an_address_it_saw_only_a_quotation_moves_it(self):
+        for ibid, stale, expected in (
+                (('שם', 'ונשאר בו עוללת'), 'Isaiah 17:5', 'Isaiah 17:6'),
+                (('שם', 'קמה וזרעו שבלים'), 'Isaiah 17:5', 'Isaiah 17:5'),
+                (('שם', 'דבר אחר'), 'Isaiah 17:5', 'Isaiah 17:5'),
+                # "(שם י)" is read as verse 10 of the chapter; the words quoted are chapter 10's.
+                (('שם י', 'בגוי חנף אשלחנו'), 'Isaiah 17:7', 'Isaiah 10'),
+                (('שם י', 'דבר אחר'), 'Isaiah 17:7', 'Isaiah 17:7')):
+            with self.subTest(ibid=ibid):
+                self.assertEqual(self.after_a_verse_it_saw(ibid, stale), ['Isaiah 17:5', expected])
+
+    def test_a_reading_this_engine_corrected_is_not_the_antecedent(self):
+        """The resolver's history holds its own reading, not the link made of it."""
+        named = [('NAMED', 'שבת'), ('NUMBERED', "ד'"), ('NUMBERED', 'ע"ב')]
+        for line in ('אמרו [שבת ד\' ע"ב] דבר ואמרו בגמ\' [שם] דבר ועוד (שם ה.) דבר',
+                     'אמרו [שבת ד\' ע"ב] דבר ואמרו בגמ\'| [שם] דבר ועוד (שם ה.) דבר'):
+            lines = line.split('|')
+            at = len(lines) - 1
+            ner = [(0, 'שבת ד\' ע"ב', named, ['Shabbat 72']), (at, 'שם', [('IBID', 'שם')], ['Shabbat 72']),
+                   (at, 'שם ה.', [('IBID', 'שם'), ('NUMBERED', 'ה.')], ['Shabbat 5a'])]
+            for read, expected in (('Shabbat 4b', ['Shabbat 4b', 'Shabbat 4b', 'Shabbat 5a']), (False, [])):
+                with self.subTest(lines=lines, read=read), mock.patch.object(
+                        lb, 'other_work_ref', side_effect=lambda rr, ref, content, start, end, *_a, **_k: (
+                            read and ref_factory(read)) if content[start:end].startswith('שבת') else None):
+                    for size in (1, 100):
+                        self.assertEqual([target for _, _, target in self.book(lines, ner, batch_lines=size)], expected)
+
+    def test_an_address_that_gives_no_place_hides_the_older_one(self):
+        """After a siman the text alone gave, the resolver's "שם" in the tractate before it is too old."""
+        place = lb._PrintedPlace(0, ref_factory('Shabbat 31a'), False, 0, None)
+        text = 'וכתב (או"ח סי\' ב) דבר ועוד (שם ח.) דבר'
+        code = NS(index=NS(title='Shulchan Arukh, Orach Chayim', categories=['Halakhah'], base_text_titles=[]),
+                  sections=[2], toSections=[2], normal=lambda: 'Shulchan Arukh, Orach Chayim 2')
+        at = text.index('שם ח.')
+        for seen, changed in ((False, [None]), (True, [])):
+            marks = [lb._PrintedMark(6, 17, code, False, seen, False),
+                     lb._PrintedMark(at, at + 5, ref_factory('Shabbat 8a'), False, True, True)]
+            found = lb.printed_ibid_citations(text, marks, place, ref_factory, line_index=1)[0]
+            self.assertEqual([ref for _, ref in found], changed)
+
 
 class RelativePageTest(Fixture):
     """"לעיל", "לקמן" before a page, at Shabbat 61a of a book on Shabbat."""
@@ -416,13 +463,21 @@ class StateTest(Fixture):
         self.assertEqual(restored.printed_place._replace(ref=None), context.printed_place._replace(ref=None))
         self.assertEqual(restored.printed_place.ref.normal(), 'Shabbat 31a')
         for bad in ({}, 'Shabbat 31a', {**good['printed_place'], 'doubt': 4}, {**good['printed_place'], 'unseen': 1},
-                    {**good['printed_place'], 'line': -1}, {**good['printed_place'], 'label': 5}):
+                    {**good['printed_place'], 'line': -1}, {**good['printed_place'], 'label': 5}, {**good['printed_place'], 'beyond': [1]}):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 lb.IbidContext().restore_state({**good, 'printed_place': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
-        missing = dict(good)
-        del missing['printed_place']
-        with self.assertRaises(RuntimeError):
-            lb.IbidContext().restore_state(missing, ref_factory, BOOK, 0, rows, 'd' * 64)
+        context.misread_place = ref_factory('Shabbat 72a'), None
+        good = json.loads(json.dumps(context.state(BOOK, 0, rows, 'd' * 64)))
+        restored.restore_state(good, ref_factory, BOOK, 0, rows, 'd' * 64)
+        self.assertEqual((restored.misread_place[0].normal(), restored.misread_place[1]), ('Shabbat 72a', None))
+        for bad in ('Shabbat 72a', [], [None, 'Shabbat 4b'], ['Shabbat 72a', 4]):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                lb.IbidContext().restore_state({**good, 'misread_place': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
+        for name in ('printed_place', 'misread_place'):
+            missing = dict(good)
+            del missing[name]
+            with self.assertRaises(RuntimeError):
+                lb.IbidContext().restore_state(missing, ref_factory, BOOK, 0, rows, 'd' * 64)
 
     def test_a_line_the_gate_lets_pass_changes_nothing(self):
         """A line without a bracket or a citation moves the place only by naming another work, and then

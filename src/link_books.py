@@ -2000,6 +2000,8 @@ class IbidContext:
         self.printed_place = None
         # (refuted tractate title, corrected Ref): process_batch's printed_correction.
         self.printed_correction = None
+        # (Sefaria's reading, the Ref linked instead or None): process_batch's misread_place.
+        self.misread_place = None
 
     def state(self, book_key, batch_start: int, batch, shard_sha256: str) -> dict:
         """The whole cross-batch state, as normalized ref strings.
@@ -2047,6 +2049,8 @@ class IbidContext:
             "printed_correction": None if self.printed_correction is None else {
                 "refuted": self.printed_correction[0], "ref": self.printed_correction[1].normal(),
             },
+            "misread_place": None if self.misread_place is None else [
+                None if ref is None else ref.normal() for ref in self.misread_place],
         }
 
     def restore_state(self, state, ref_factory, book_key, batch_start, batch, shard_sha256) -> None:
@@ -2123,6 +2127,14 @@ class IbidContext:
                     or not isinstance(correction["refuted"], str) or not isinstance(correction["ref"], str)):
                 raise RuntimeError("malformed printed tractate correction state")
             correction = (correction["refuted"], ref_factory(correction["ref"]))
+        if "misread_place" not in state:
+            raise RuntimeError("missing misread place state")
+        misread = state["misread_place"]
+        if misread is not None:
+            if (not isinstance(misread, list) or len(misread) != 2 or not isinstance(misread[0], str)
+                    or not (misread[1] is None or isinstance(misread[1], str))):
+                raise RuntimeError("malformed misread place state")
+            misread = (ref_factory(misread[0]), None if misread[1] is None else ref_factory(misread[1]))
         restored = state["history_restored"]
         if restored is None:
             restored = False
@@ -2139,9 +2151,10 @@ class IbidContext:
                     or type(place["line"]) is not int or place["line"] < 0
                     or not isinstance(place["ref"], str) or type(place["unseen"]) is not bool
                     or type(place["doubt"]) is not int or place["doubt"] not in (0, 1, 2, 3)
+                    or not isinstance(place["beyond"], (list, tuple)) or not all(isinstance(t, str) for t in place["beyond"])
                     or not (place["label"] is None or isinstance(place["label"], str))):
                 raise RuntimeError("malformed printed place state")
-            place = _PrintedPlace(**{**place, "ref": ref_factory(place["ref"])})
+            place = _PrintedPlace(**{**place, "ref": ref_factory(place["ref"]), "beyond": tuple(place["beyond"])})
         self.resolved_refs = resolved
         self.last_emitted_ref = emitted
         self.previous_citation = previous
@@ -2152,6 +2165,7 @@ class IbidContext:
         self.history_stopped = history_stopped
         self.printed_place = place
         self.printed_correction = correction
+        self.misread_place = misread
         self.initialized = True
 
     @staticmethod
@@ -2836,6 +2850,9 @@ def process_batch(
     # While that corrected Ref is the "שם" antecedent, Sefaria's "שם" in the refuted
     # tractate is read at the same address in the printed one.
     printed_correction = getattr(ibid_context, "printed_correction", None)
+    # (Sefaria's reading, the Ref linked instead or None) of the last citation a rule here read
+    # otherwise: Sefaria's "שם" history still holds that reading.
+    misread_place = getattr(ibid_context, "misread_place", None)
     headings = sorted(set(heading_lines or ()).union(
         li for li, content, _ in batch if _BP_HEADING_LINE_RE.match(content or "")))
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
@@ -2868,7 +2885,9 @@ def process_batch(
         emitted = {}  # id(citation) -> (index in records, code-point end) of its first record
         tosefta_shown = {}  # what this line's Tosefta citations were shown as (tosefta_edition_ref)
         line_first_record = len(records)
-        bases = {}  # (start, end, target) of a record -> (citation, its base address, whether it links a commentary there)
+        # (start, end, target) of a record -> (citation, its base address, whether it links a commentary there,
+        # whether Sefaria read that address too)
+        bases = {}
         no_citations = set()  # id of a "citation" that proved to be none
         misread_sides = set()  # id of a "(שם ע"ב)" read as page 72: the bracket is read again below
         printed_sites = None  # printed_bracket_sites, read once per line when first needed
@@ -2956,6 +2975,17 @@ def process_batch(
                     history_stopped = False
                 ref = None if failed else _pick_ref(rr, last_ref)
                 resolver_reading = ref  # Sefaria's own reading, before any correction below
+                if ref is not None and dh_retry is None and misread_place is not None:
+                    if not has_raw_part_type(rr, "IBID"):
+                        misread_place = None  # a new address: the next "שם" goes on from it
+                    elif printed_correction is None and _pi_same_reading(ref, misread_place[0]):
+                        # "[ב"מ ד' ע"ב] ... ואמרו בגמ' [שם]", read as page 72: the "שם" is 4b too, and
+                        # after a reading that was refused it is nothing.
+                        ref = misread_place[1]
+                        if ref is None:
+                            previous = (line_index, rr.raw_entity.span.range[1], True, [], None)
+                            last_ref = recovered_citation = None
+                            continue
                 rebased_from = None
                 if (ref is not None and printed_correction is not None and dh_retry is None
                         and previous is not None and previous[4] is not None
@@ -3070,6 +3100,8 @@ def process_batch(
                         misread_dropped = True
                     elif daf_reading is not None:
                         ref = original_ref = daf_reading
+                if misread_dropped and dh_retry is None and resolver_reading is not None:
+                    misread_place = resolver_reading, None
                 if alias_ref is not None:
                     end = alias_address_end(rr, content, alias_ref)  # "(שמ"א ט, כ)"
                     if end > rr.raw_entity.span.range[1]:
@@ -3741,7 +3773,11 @@ def process_batch(
                     ))
                     emitted.setdefault(id(rr), (len(records) - 1, code_point_end))
                     base = ref if history_ref is None else history_ref
-                    bases[start, end, target_ref] = rr, base, not label_owned and not _in_base_work(target_ref, base)
+                    agreed = resolver_reading is None or _pi_same_reading(resolver_reading, base)
+                    bases[start, end, target_ref] = (
+                        rr, base, not label_owned and not _in_base_work(target_ref, base), agreed)
+                    if dh_retry is None and history_ref is not None:
+                        misread_place = None if agreed else (resolver_reading, history_ref)
                 lemma_dropped = False
                 portion_context = None
                 history_restored = history_stopped = False
@@ -3893,9 +3929,9 @@ def process_batch(
                     (bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end)))
             known = bases.get((record.start, record.end, record.target_ref))
             if known is not None:
-                rr, base, owned = known
+                rr, base, owned, agreed = known
                 marks.append((record, _PrintedMark(
-                    *span, base, owned, not getattr(rr, "text_rebuilt", False),
+                    *span, base, owned, agreed and not getattr(rr, "text_rebuilt", False),
                     has_raw_part_type(rr, "IBID") and not has_raw_part_type(rr, "NAMED"))))
             elif context_ref_factory is not None:
                 try:
@@ -3966,6 +4002,7 @@ def process_batch(
         ibid_context.history_stopped = history_stopped
         ibid_context.printed_place = printed_place
         ibid_context.printed_correction = printed_correction
+        ibid_context.misread_place = misread_place
     if metrics is not None:
         finished = time.perf_counter()
         metrics.update({
@@ -13500,7 +13537,9 @@ def fused_daf_citations(content, taken, ref_factory):
 # ("דף"/"ד'") or an amud; a bare "(ז)" may be a note marker.
 _PAREN_DAF_NUMERAL = rf'(?:[א-ת]{{1,2}}[{_FUSED_DAF_QUOTE}][א-ת]|[א-ת]{{1,3}}[\'׳]?)'
 _PAREN_DAF_AMUD = (rf'[ \t]{{0,8}}[.:]|[ \t]{{0,8}},?[ \t]{{0,8}}[רס]?ע[{_FUSED_DAF_QUOTE}][אב]'
-                   rf'|[ \t]{{0,8}},[ \t]{{0,8}}[אב][\'׳]?|[ \t]{{1,8}}[אב](?:[\'׳]|(?=[ \t]{{0,8}}[)\]]))')
+                   rf'|[ \t]{{0,8}},[ \t]{{0,8}}[אב][\'׳]?|[ \t]{{1,8}}[אב](?:[\'׳]|(?=[ \t]{{0,8}}[)\]]))'
+                   # "(דף טו עמוד א)", "(עג ע''א)"
+                   rf'|[ \t]{{0,8}},?[ \t]{{1,8}}(?:עמוד[ \t]{{1,8}}[אב][\'׳]?|ע[\'׳]{{2}}[אב])(?![א-ת])')
 # "נזירות" is the vow; two-letter abbreviations ("יב'", "עי'") are ordinary words.
 _PAREN_DAF_SKIPPED_ALIASES = frozenset({'נזירות'})
 # Discourse and sages' acronyms a clause may hold before a Gemara location.
@@ -20574,12 +20613,36 @@ def _pa_mishnah_proved(quotes, ref):
                                 or _qe_before_proves(before, ref))
 
 
-def _pa_mishnah_checked(ref_factory, quotes, unit, chapter):
+def _pa_mishnah_beside(content, start, end):
+    """The numbers printed in the brackets next to a citation at ``content[start:end]``: "(ברכות פ"ב מ"ז) <words>
+    ... (שם מ"ב)". Words of 2:7 there are the first bracket's quotation, not a proof against the second."""
+    before, after = content[:start], content[end:]
+    opened, shut = max(before.rfind('('), before.rfind('[')), max(before.rfind(')'), before.rfind(']'))
+    if shut < opened:  # the citation's own bracket
+        before = before[:opened]
+        opened, shut = max(before.rfind('('), before.rfind('[')), max(before.rfind(')'), before.rfind(']'))
+    around = before[opened + 1:shut] if 0 <= opened < shut else ''
+    opening = re.search(r'[(\[]([^()\[\]]*)[)\]]', after)
+    found = set()
+    for word in re.findall(r"[א-ת][א-ת\"']*", _pa_view(f"{around} {opening[1] if opening else ''}")[0]):
+        for number in (word, re.sub(r"^[מה]\"|^[מה](?=[א-ת]+\")", '', word)):
+            letters = re.sub(r'[^א-ת]', '', number)
+            if letters and _is_canonical_numeral(letters):
+                found.add(_numeral(letters))
+    return found
+
+
+def _pa_mishnah_beside_bracket(bracket):
+    return _pa_mishnah_beside(bracket.content, bracket.raw_open, bracket.raw_close + 1)
+
+
+def _pa_mishnah_checked(ref_factory, quotes, unit, chapter, beside=lambda: ()):
     """(ref, proved) of a printed unit against the words quoted at the bracket.
 
     "(אבות ד', כ"ב) יפה שעה אחת בתשובה": the quotation is 4:17 of the library's edition
     and the printed 4:22 holds none of it, so 4:17 is what the writer cites. A quotation
-    found in the chapter but in no single unit leaves the chapter.
+    found in the chapter but in no single unit leaves the chapter. ``beside``: gives the numbers
+    of the citations next to this one, whose quotation the words may be.
     """
     after, before = quotes
     if _pa_mishnah_proved(quotes, unit):
@@ -20594,6 +20657,8 @@ def _pa_mishnah_checked(ref_factory, quotes, unit, chapter):
     found = quote_narrowed_ref(match, chapter, ref_factory)
     if found is None or found.sections[:2] != found.toSections[:2]:
         return chapter, True
+    if unit is not None and found.sections[1] in beside():
+        return unit, False
     return _pa_ref(f"{chapter.normal()}:{found.sections[1]}", ref_factory), True
 
 
@@ -20633,7 +20698,8 @@ def _pa_rambam_halakhah(bracket, tractate, chapter, unit, last, quotes, commenta
     ref = _pa_halacha_ref(bracket, title, chapter, unit, last)
     if ref is None or _pa_mishnah_proved(quotes, commentary) and not _pa_mishnah_proved(quotes, ref):
         return None
-    found = ref if last else _pa_mishnah_checked(bracket.ref_factory, quotes, ref, whole)[0]
+    found = ref if last else _pa_mishnah_checked(
+        bracket.ref_factory, quotes, ref, whole, lambda: _pa_mishnah_beside_bracket(bracket))[0]
     return (ref if found is whole else found,)
 
 
@@ -20656,6 +20722,7 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         elif re.search('כלים', bracket.source_title):
             return None  # the Tosefta's Bava Batra or its Kelim Batra
     quotes = _pa_mishnah_quotes(bracket) if single else ((), ())
+    beside = functools.partial(_pa_mishnah_beside_bracket, bracket)
     if work is None and owner is None and _pa_mishnah_titled(bracket):
         owner = 0, ''
 
@@ -20682,7 +20749,7 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
             return None
         return _pa_tosefta_cited(whole.index.title, chapter, unit, last, quotes,
                                  _pa_tosefta_around(bracket.content, bracket.raw_open, bracket.raw_close + 1)
-                                 if single else ((), ()), bracket.ref_factory)[0]
+                                 if single else ((), ()), bracket.ref_factory, beside)[0]
     if work is None and letter == 'ה' and _PA_MISHNAH_YERUSHALMI_BOOK_RE.search(bracket.source_title):
         work = 'yerushalmi'  # a commentary on it: "וכן הוא ביבמות (פ"ח ה"ב)"
     if work == 'yerushalmi':
@@ -20695,7 +20762,7 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         if not marked and comma and unit <= 2:  # "(ירוש' יומא ה,א)": the Venice edition's daf 5a
             return printed_unit if _pa_mishnah_proved(quotes, printed_unit) else None
         # "(ירושלמי מעשרות פ"ג ה"ז)": other editions divide a chapter into more halakhot.
-        return _pa_mishnah_checked(bracket.ref_factory, quotes, printed_unit, whole)[0] or whole
+        return _pa_mishnah_checked(bracket.ref_factory, quotes, printed_unit, whole, beside)[0] or whole
     if letter == 'ה':
         # No work is named: only the one work whose halakhah holds the words quoted here.
         proved = [found for found in (ref('yerushalmi', chapter, unit), ref('tosefta', chapter, unit))
@@ -20733,7 +20800,7 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         return whole
     if last:
         return mishnah
-    found, proved = _pa_mishnah_checked(bracket.ref_factory, quotes, mishnah, whole)
+    found, proved = _pa_mishnah_checked(bracket.ref_factory, quotes, mishnah, whole, beside)
     if not proved and found is not None and tractate == 'Avot' and unit > _PA_MISHNAH_AVOT_SHARED.get(chapter, 0):
         return whole
     return found
@@ -20914,7 +20981,7 @@ def _pa_tosefta_other_runs(tokens, cited, whole):
             if target.seg_of[found[0][3]] not in own and target.seg_of[found[1]] not in own]
 
 
-def _pa_tosefta_cited(vilna, chapter, unit, last, quotes, around, ref_factory):
+def _pa_tosefta_cited(vilna, chapter, unit, last, quotes, around, ref_factory, beside=lambda: ()):
     """(Ref, proved) of "<Tosefta tractate> chapter:unit" as writers print it.
 
     In this order: the printed halakhah of the Vilna edition, or of Lieberman's, that holds
@@ -20937,7 +21004,7 @@ def _pa_tosefta_cited(vilna, chapter, unit, last, quotes, around, ref_factory):
         for side in ((quotes[0], ()), ((), quotes[1])):
             # Asked of the chapter alone: a stronger run in another halakhah beats the printed one.
             held, proved = _pa_mishnah_checked(ref_factory, side, None, whole)
-            other = held if unit and proved and len(held.sections) > 1 else None
+            other = held if unit and proved and len(held.sections) > 1 and held.sections[1] not in beside() else None
             if _pa_mishnah_proved(side, cited) and (other is None or cited.contains(other)):
                 return cited, True
             chosen.append(other)
@@ -21066,7 +21133,8 @@ def tosefta_edition_ref(ref, content, start, end, ref_factory, *, stop=None, sou
     unit = ref.sections[1:] + ref.toSections[1:]
     unproved = None
     for at in dict.fromkeys(titles):
-        cited, proved = _pa_tosefta_cited(at, ref.sections[0], *(unit or (None, None)), quotes, around, ref_factory)
+        cited, proved = _pa_tosefta_cited(at, ref.sections[0], *(unit or (None, None)), quotes, around, ref_factory,
+                                          lambda: _pa_mishnah_beside(content, start, end))
         if proved:
             shown[key], shown[vilna] = cited, at
             return cited
@@ -22091,15 +22159,19 @@ def _pa_halacha_beside(bracket, table):
     items = _pa_lead_items(bracket.lead_text)
     if not items or items[0][1] in ('.', ';', '?', '!', 'close'):
         return _PaHalachaOwner(False, None, None, False)
-    at, part = 0, None
+    at, part, spelled = 0, None, False
     if table is _PA_HALACHA_WORK_OF and not items[0][1]:
-        part = next((_PA_HALACHA_PART_OF[stem] for _, stem in _pa_stems(items[0][0]) if stem in _PA_HALACHA_PART_OF), None)
+        if len(items) > 1 and not items[1][1]:  # "בשולחן ערוך יורה דעה (סימן ב)"
+            part = next((_PA_HALACHA_PART_OF[f'{stem} {items[0][0]}'] for _, stem in _pa_stems(items[1][0])
+                         if f'{stem} {items[0][0]}' in _PA_HALACHA_PART_OF), None)
+            spelled = part is not None
+        part = part or next((_PA_HALACHA_PART_OF[stem] for _, stem in _pa_stems(items[0][0]) if stem in _PA_HALACHA_PART_OF), None)
         if part is None and len(items) > 1 and not items[1][1] and _pa_halacha_named(items, 1 + (items[1][0] in _PA_HONORIFICS), table):
             # "הש"ך ח"מ (סי' ל')", "בש"ע י"ד (סי' ב')"
             part = next((_PA_HALACHA_WEAK_PARTS[stem] for prefix, stem in _pa_stems(items[0][0])
                          if stem in _PA_HALACHA_WEAK_PARTS and not prefix.endswith('ה') and prefix != 'ו'), None)
-        at = 1 if part else 0
-        if part and (len(items) < 2 or items[1][1]):
+        at = 2 if spelled else 1 if part else 0
+        if part and (len(items) <= at or items[at][1]):
             return _PaHalachaOwner(False, None, part, False)
 
     def passed(at):
@@ -22462,7 +22534,8 @@ def _pa_halacha_rambam_ref(bracket, printed, hilkhot, chapter, law, last, bare, 
     ref = _pa_halacha_ref(bracket, title, chapter, law, last)
     if ref is None or title != base or last or not single:
         return ref
-    return _pa_mishnah_checked(bracket.ref_factory, _pa_mishnah_quotes(bracket), ref, whole)[0]
+    return _pa_mishnah_checked(bracket.ref_factory, _pa_mishnah_quotes(bracket), ref, whole,
+                               lambda: _pa_mishnah_beside_bracket(bracket))[0]
 
 
 def _pa_halacha_doubtful_name(bracket):
@@ -22905,7 +22978,10 @@ def _writer_daf_ref(bracket, title, daf, side):
 # book is, and 3 after something that may be a citation and was not placed: then the words
 # quoted beside the "שם", or the tractate's chapter named before it, must prove the address.
 # "(שם)" alone after such a thing is that very citation, and stays unlinked.
-_PrintedPlace = collections.namedtuple('_PrintedPlace', 'line ref unseen doubt label')
+#
+# beyond: the works of an address printed after the place that no "שם" is read from here ("(או"ח סי' ב)"
+# after "(סוטה ז.)") and that the resolver has not seen: its "שם" links in any other work are too old.
+_PrintedPlace = collections.namedtuple('_PrintedPlace', 'line ref unseen doubt label beyond', defaults=((),))
 # One citation of the line: ``ref`` is its base address (None: not placed), ``owned`` a link to a
 # commentary there, ``seen`` whether the resolver's history has it, ``ibid`` a "שם" without a name.
 _PrintedMark = collections.namedtuple('_PrintedMark', 'start end ref owned seen ibid')
@@ -23263,6 +23339,11 @@ def _pi_transparent(bracket):
         _pi_other_work_re().search(text) is None)
 
 
+def _pi_same_reading(one, other):
+    """Whether two Refs are one address: the same words, or the same page, verse or unit."""
+    return one.normal() == other.normal() or _pi_key(one) is not None and _pi_key(one) == _pi_key(other)
+
+
 def _pi_same_place(one, other):
     return one.normal() == other.normal() or one.index.title == other.index.title and (
         one.contains(other) or other.contains(one))
@@ -23340,8 +23421,15 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         return found, [found[0][3]] if found and found[0][3] is not None else []
 
     def reviewed(mark, bracket):
-        """An existing "שם" link after an address the resolver has not seen, as it stands now."""
-        ref, said = None, []
+        """An existing "שם" link as it stands now. After an address the resolver has seen, only a quotation
+        of the new reading, and none of its own, moves it: it reads "(שמואל ב יא, ג) ... (שם כג) אליעם בן
+        אחיתפל" as 11:23, and never looks for the verse of a "(שם)" alone."""
+        if walk.place.beyond:
+            if mark.ref.index.title in walk.place.beyond or bracket is not None and _pi_proved(bracket, mark.ref):
+                return mark
+            changed.append((mark, None))
+            return mark._replace(ref=None)
+        ref, said, seen = None, [], not walk.place.unseen
         if bracket is not None:
             found, said = read(bracket, at[bracket.open])
             if not found or at[found[0][0]] >= mark.end or at[found[0][1] - 1] < mark.start:
@@ -23349,7 +23437,11 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             else:
                 ref = found[0][2]
         key = _pi_key(walk.place.ref)
-        if ref is not None:
+        if seen:
+            # Words before a "(שם)" alone may be the quotation of the address before it: ``read`` has weighed both.
+            stands = (ref is None or _pi_same_place(ref, mark.ref) or not _pi_proved(bracket, ref)
+                      or not _pi_alone(bracket) and _pi_proved(bracket, mark.ref))
+        elif ref is not None:
             stands = _pi_same_place(ref, mark.ref) or _pi_proved(bracket, mark.ref) and not _pi_proved(bracket, ref)
         elif said:
             stands = any(_pi_same_place(one, mark.ref) for one in said) or _pi_proved(bracket, mark.ref)
@@ -23365,14 +23457,14 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
     def passed(mark, bracket=None):
         """The mark as it stands now, and the place after it."""
         now = mark
-        if mark.ibid and mark.ref is not None and walk.place is not None and walk.place.unseen and (
-                id(mark) not in handled):  # an anchor may touch two brackets
+        if mark.ibid and mark.ref is not None and walk.place is not None and (
+                bracket is not None or walk.place.unseen) and id(mark) not in handled:  # an anchor may touch two brackets
             handled.add(id(mark))
             now = reviewed(mark, bracket)
         spot = None
         if now.ref is not None and _pi_key(now.ref) is not None:
             spot = _PrintedPlace(line_index, now.ref, now is not mark or not mark.seen, 2 if mark.owned else 0, label)
-        walk.move(spot or walk.lost(seen=now.ref is not None and mark.seen), max(mark.end, walk.read_to))
+        walk.move(spot or walk.lost(now.ref, mark.seen), max(mark.end, walk.read_to))
         return now
 
     for raw_open, open_at, close_at, inside in events:
@@ -23471,10 +23563,16 @@ class _PrintedWalk:
     def move(self, place, read_to):
         self.place, self.read_to = place, read_to
 
-    def lost(self, seen=False):
-        """The place after a citation nobody placed: only a proof brings "שם" back to it. ``seen``: the
-        resolver placed it, in a work that gives no place here, so its own "שם" goes on from there."""
-        return self.place and self.place._replace(doubt=3, unseen=self.place.unseen and not seen)
+    def lost(self, ref=None, seen=False):
+        """The place after a citation nobody placed, or one in a work that gives no place here (``ref``):
+        only a proof brings "שם" back to it. ``seen``: the resolver read ``ref`` too, so its own "שם" links go
+        on from there."""
+        if self.place is None:
+            return None
+        if ref is None:
+            return self.place._replace(doubt=3)
+        beyond = () if seen else (ref.index.title, *(getattr(ref.index, 'base_text_titles', None) or ()))
+        return self.place._replace(doubt=3, unseen=not seen, beyond=beyond)
 
     def doubt(self, content, stop):
         """The place's doubt at ``stop``: another work named on the way raises it."""
