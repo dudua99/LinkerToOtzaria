@@ -21507,7 +21507,8 @@ def _pa_tosefta_cited(vilna, chapter, unit, last, quotes, around, ref_factory, b
         for side in ((quotes[0], ()), ((), quotes[1])):
             # Asked of the chapter alone: a stronger run in another halakhah beats the printed one.
             held, proved = _pa_mishnah_checked(ref_factory, side, None, whole)
-            other = held if unit and proved and len(held.sections) > 1 and held.sections[1] not in beside() else None
+            other = held if unit and proved and len(held.sections) > 1 and held.sections[1] not in beside() and not (
+                side[1] and None in beside()) else None
             if _pa_mishnah_proved(side, cited) and (other is None or cited.contains(other)):
                 return cited, True
             chosen.append(other)
