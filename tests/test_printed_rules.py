@@ -676,7 +676,10 @@ def clear_caches():
     for held in vars(lb).values():
         if callable(getattr(held, 'cache_clear', None)):
             held.cache_clear()
-    lb._TARGET_TEXT_CACHE.clear()
+    for held in (lb._TARGET_TEXT_CACHE, lb._QUOTE_OCCURRENCE_CACHE, lb._QE_TOP_TEXT_CACHE, lb._QE_TARGET_CACHE,
+                 lb._QE_SAME_ADDRESS_MISSES):
+        held.clear()  # another test file's words for the same pages
+    lb._QE_TARGET_CACHE_WORDS = 0
 
 
 class Library(unittest.TestCase):
