@@ -251,6 +251,13 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text) + self.named(text), [])
 
+    def test_a_name_between_quotation_marks_owns_the_address(self):
+        for text in ('פליאת ה"אור שמח" (פ"א דמקואות) שהעיר', 'ו"משנה למלך" [בכורים ב יא]', 'ה"תפארת ישראל" (אהלות פ"ז מ"ג)',
+                     '"תפארת ישראל" (אהלות פ"ז מ"ג)', 'ה״אור שמח״ (מעשר שני ג, י)'):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text) + self.named(text), [])
+        self.check((('דתנן "אלו דברים" (פאה פ"א מ"ו)', [('פאה פ"א מ"ו', "Mishnah Peah 1:6")]),))
+
     def test_the_mishnah_of_the_pious_is_avot_and_elsewhere_a_book(self):
         self.check((
             ('והוא אמרם במשנת חסידים (אבות פ"א מ"ז)', [('אבות פ"א מ"ז', 'Pirkei Avot 1:7')]),

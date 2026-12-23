@@ -50,6 +50,14 @@ class ParenDafTest(unittest.TestCase):
         return [(text[s:e], ref.normal()) for s, e, ref in lb.paren_daf_citations(
             text, [], DafRef, source_title=title)]
 
+    def test_a_books_name_between_quotation_marks_before_a_tractate(self):
+        for name in ('פני יהושע', 'ה"פני יהושע"', '"פני יהושע"', 'ה״פני יהושע״'):
+            with self.subTest(name):
+                self.assertEqual(self.cites(f'וכמו שכתב {name} בברכות (דף נא.) ע"ש'), self.cites('וכמו שכתב הפני יהושע בברכות (דף נא.) ע"ש'))
+        clause = lb._paren_daf_clause('וכמו שכתב ה"פני יהושע" בברכות (דף נא.)', len('וכמו שכתב ה"פני יהושע" '))
+        self.assertIn('הפני יהושע', ' '.join(clause[0]))
+        self.assertEqual(self.cites('כדאמרינן "אלו דברים" בברכות (דף נא.)'), [('בברכות (דף נא.)', 'Berakhot 51a')])
+
     def test_a_tractate_before_a_daf_bracket(self):
         for text, expected in (
             ('כדאמרינן בברכות (דף נא.) טרוקו גלי', [('בברכות (דף נא.)', 'Berakhot 51a')]),

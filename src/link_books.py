@@ -13601,6 +13601,10 @@ def _paren_daf_clause(content, start):
     words = _fused_daf_words(content[window:start])
     if window and words:
         words = words[1:]
+    line = ' '.join(words)
+    if _QUOTED_NAME_RE.search(line):  # "וכתב ה"פני יהושע" (דף ז.)"
+        ahead = _fused_daf_words(content[start:start + _QUOTED_AHEAD])
+        words = _without(line, _quoted_name_marks(' '.join([line, *ahead]))).split()
     clause, boundary = [], 'start'
     for word in reversed(words):
         if len(clause) == 8:
@@ -18296,7 +18300,74 @@ def _pa_view(content):
     for i in range(pos, len(content)):
         out.append(content[i])
         at.append(i)
-    return ''.join(out).translate(_PA_CHARS), at
+    text = ''.join(out).translate(_PA_CHARS)
+    marks = _quoted_name_marks(text)
+    if marks:
+        at = [offset for i, offset in enumerate(at) if i not in marks]
+    return _without(text, marks), at
+
+
+# "וכתב ה"לחם משנה" (פי"ח מהל' עדות ה"ב)", "ב"קצות החושן" [רנה ב]": a book's name between quotation marks.
+_QUOTED_NAME_RE = re.compile(r"""(?<![א-ת"'])(?P<prefix>[ושדכבלמה]{0,4})"(?P<name>[א-ת][א-ת'" ]{1,40}?)"(?![א-ת])""")
+_QUOTED_AHEAD = 90  # characters read after a clause to see what its quoted name stands before
+_QUOTED_WORD_BEFORE_RE = re.compile(r"[א-ת][א-ת\"']*(?=[ ]*$)")
+_QUOTED_BOOK_LEAD_RE = re.compile(r"[ושדכבלמ]{0,3}ה?(?:בעל|מחבר|גאון|קדוש|ספר)")
+_QUOTED_BLESSING_RE = re.compile(r"[ושדכה]{0,3}(?:חו?תמ(?:ין|ים|ו)|חו?תם|חתימה|ברכת|בברכת)")
+# What the name stands before: the words up to a bracket, and the head of the address in it.
+_QUOTED_ADDRESS_RE = re.compile(r"[^()\[\]]{0,60}(?:[(\[][^()\[\]]{0,30})?")
+# Titles that are also said in the Talmud, the midrash or the prayers: "וחותמין ב"מגן אברהם" (פסחים קיז:)".
+_QUOTED_AND_SAID = frozenset((
+    'מגן אברהם|לחם משנה|משנה תורה|מגן אבות|תפארת ישראל|מחצית השקל|בית יוסף|בית חדש|קרית ספר|פת לחם|פרי חדש|חק נתן|מאירת עינים|'
+    'שלמי חגיגה|זית רענן|עולת שבת|אילת השחר|איילת השחר|חכמת אדם|שאגת אריה|באר היטב|שערי תשובה|עין יעקב|צפנת פענח|אור זרוע|'
+    'לחם חמודות|אנשי שם|שפתי כהן').split('|'))
+
+
+@functools.lru_cache(maxsize=1)
+def _quoted_names():
+    """(the names of writers and works, those of them that are also a phrase of the sages,
+    a book of Scripture that is cited, a tractate) for _quoted_name_marks."""
+    tables = (_PA_WRITERS, _PA_HALACHA_WORK_OF, _PA_HALACHA_ON_RAMBAM_OF)
+    names, phrases = _pa_books()
+    tractates = '|'.join(re.escape(name).replace(r'\ ', '[ ]+') for name in sorted(_PA_MISHNAH_LOOKUP, key=len, reverse=True))
+    return (names | {_pa_name(name.split()) for table in tables for name in table}, phrases | _QUOTED_AND_SAID,
+            re.compile(rf"""(?:[(\[][ ]*|(?<![א-ת"'])(?=[^ ]+[ ]*[(\[])){_PA_TANAKH_PREFIX}{_PA_TANAKH_NAME}"""),
+            re.compile(rf"""(?<![א-ת"'])ו?[שדכ]?[בדלמ]?(?:{tractates})(?![א-ת"'])"""))
+
+
+def _quoted_book(text, match):
+    """Whether the marks are around a book's name, and not around words of the source the next address cites:
+    "תמה ה"מגיד משנה" [שבת יד א]", but "נקראו "צאן קדשים" (יחזקאל לו, לח)"."""
+    names, said, scripture, tractate = _quoted_names()
+    name, prefix = _pa_name(match['name'].split()), match['prefix']
+    if name not in names:
+        return False
+    word = _QUOTED_WORD_BEFORE_RE.search(text, max(0, match.start() - 20), match.start())
+    word = word[0] if word else ''
+    if (prefix.endswith('ה') or re.fullmatch('ה[א-ת]+', match['name'])  # "ו"המקנה" [קידושין כד ב]"
+            or _QUOTED_BOOK_LEAD_RE.fullmatch(word) or _PAREN_DAF_BOOK_WORD_RE.fullmatch(word) or _PA_SEE_RE.fullmatch(word)):
+        return True
+    said, within = name in said, prefix.endswith('ב')
+    address = _QUOTED_ADDRESS_RE.match(text, match.end())[0]
+    if scripture.search(address):
+        return within and (not said or name in _PA_WRITERS)  # "ב"העמק דבר" [שמות כט לג]"
+    # "וב"שער המלך" [מעילה ו ה]" is the book; "וחותמין ב"מגן אברהם" (פסחים קיז:)" the blessing.
+    return not said or tractate.search(address) is None or within and _QUOTED_BLESSING_RE.fullmatch(word) is None
+
+
+def _quoted_name_marks(text):
+    """The offsets of the quotation marks around the names of books in ``text``: without them the name is
+    read as any other."""
+    marks, match = set(), _QUOTED_NAME_RE.search(text)
+    while match is not None:
+        named = _quoted_book(text, match)
+        if named:
+            marks.update((match.start('name') - 1, match.end('name')))
+        match = _QUOTED_NAME_RE.search(text, match.end() if named else match.start('name'))
+    return marks
+
+
+def _without(text, marks):
+    return ''.join(char for i, char in enumerate(text) if i not in marks) if marks else text
 
 
 _pa_line_view = functools.lru_cache(maxsize=2)(_pa_view)  # every pass over a line reads the same view
@@ -18710,7 +18781,8 @@ def _pa_lead_text(content, raw_open):
     note = text.rfind(_PA_FOOTNOTE_OPEN)
     if note >= 0:
         text = text[note + len(_PA_FOOTNOTE_OPEN):]
-    return _pa_view(text)[0]
+    view, at = _pa_view(text + content[raw_open:raw_open + _QUOTED_AHEAD])
+    return view[:bisect.bisect_left(at, len(text))]
 
 
 def _pa_lead_items(text):

@@ -138,6 +138,19 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('ועיין בהגהות על הרמב"ם (פ"ב מהל\' שבת ה"ג) ע"ש',),
         ])
 
+    def test_a_name_between_quotation_marks(self):
+        self.check([
+            ('וכתב ה"לחם משנה" (פי"ח מהל\' עדות ה"ב) דמותר', "Lechem Mishneh on Mishneh Torah, Testimony 18:2"),
+            ('וב"משנה למלך" (פרק כ"ד מהלכות שבת הלכה ז)', "Mishneh LaMelech on Mishneh Torah, Sabbath 24:7"),
+            ('כתב ה״מגן אברהם״ (סי׳ ש״ח ס״ק ה׳)', "Magen Avraham 308:5"),
+            ('כתב ה"<b>מגן אברהם</b>" (סי\' ש"ח ס"ק ה\')', "Magen Avraham 308:5"),
+            ('דבר (ה"מגן אברהם" סי\' ש"ח ס"ק ה\')', "Magen Avraham 308:5"),
+            ('ביאר ב"קצות החושן" [רנה ב]', "Ketzot HaChoshen on Shulchan Arukh, Choshen Mishpat 255:2"),
+            ('"קצות החושן" [רנה ב]', "Ketzot HaChoshen on Shulchan Arukh, Choshen Mishpat 255:2"),
+            # A book that is not in the library keeps its address from the Rambam.
+            ('וכתב ה"מרכבת המשנה" (פ"ח מהלכות שבת הל"ד) ע"ש',),
+        ])
+
     def test_a_quotation_moves_the_halakhah(self):
         self.check([('וכתב הרמב"ם (פט"ו מהל\' אישות ה"ו) לא ישא אדם אשה ודעתו לגרשה ולא תהיה יושבת תחתיו',
                      "Mishneh Torah, Marriage 15:7")])
