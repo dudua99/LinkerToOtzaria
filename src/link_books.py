@@ -20923,12 +20923,21 @@ def _pa_mishnah(bracket, pos, prev):
         return end, ('mishnah', printed, tractate, chapter, last or unit, letter), lambda: _pa_mishnah_resolve(
             bracket, printed, tractate, chapter, marked, unit, letter, last, comma, single, daf)
 
+    def two_pages(start, tractate, address):
+        """"(סנהדרין נג. נד.)", "(שבת כא: לג:)": pages, for the tractate has no such chapter or mishnah."""
+        end, chapter, marked, unit, letter, _ = address
+        if marked or letter or not unit or not re.search(r'[א-ת][.:] ', text[start:end]):
+            return False
+        work, owner = _pa_mishnah_governor(bracket)  # "בירושלמי (סוטה ט. יג.)", "הרמב"ם (שבת כג. יד.)": no pages
+        return (work in (None, 'gemara') and getattr(owner, 'names', None) != ('רמב"ם',)
+                and _pa_mishnah_ref(bracket, 'mishnah', tractate, chapter, unit) is None)
+
     name = _PA_MISHNAH_NAME_RE.match(text, pos, close)
     if name is not None:
         printed = next((work for work in ('yerushalmi', 'tosefta', 'mishnah') if name[work]), '')
         tractate = _PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name['name'])]
         for *address, inner in _pa_mishnah_address(text, name.end(), close):
-            if inner is not None:
+            if inner is not None or not printed and two_pages(name.end(), tractate, address):
                 continue
             carried = printed
             if not printed and prev and prev[1]:

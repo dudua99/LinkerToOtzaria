@@ -173,6 +173,7 @@ class PrintedMishnahAddressTest(unittest.TestCase):
         code, commentary = "Mishneh Torah, Sabbath 8:4", "Rambam on Mishnah Shabbat 8:4"
         for text, expected in (
                 ('לשון הרמב"ם (שבת ח. ד.) הזומר', [code]),
+                ('לשון הרמב"ם (שבת ח. לא.) הזומר', ["Mishneh Torah, Sabbath 8:31"]),  # no such mishnah, yet no pages
                 ('כמה משניות, וכתב הרמב"ם (שבת ח, ד) דחייב', [code]),
                 ('כתב הרמב"ם (שבת פ"ח ד) דחייב', [code]),
                 ('כתב הרמב"ם במשניות (שבת ח, ד) דחייב', [commentary]),
