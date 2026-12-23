@@ -14270,18 +14270,45 @@ def daf_four_b_ref(ref, content, start, end, stop, ref_factory, *, first=False, 
     return {2: ref, 4: four, None: unknown}[_daf_four_b_custom(content, source_title)]
 
 
-# "פ"ב דגיטין [י"ט, ע"א", "ד' כ"ב, ע"א": the last words of a record are one whole page. "ד' ע"א" may be daf 4 or 71.
+# "פ"ב דגיטין [י"ט, ע"א", "ד' כ"ב, ע"א", "ב"מ פ"ג דף ל"ט ב", "יבמות פ"ד דל"ו א'": the last words of a record are
+# one whole page, whose side stands apart from it: "דף קע"א", "(דע"ב)" are daf 171 and 72, "(בע"ב)" no page.
 _PRINTED_PAGE_RE = re.compile(
-    r"(?P<lead>[^()\[\]]*?)(?:(?<![א-ת\"'])(?:דף|ד')[ ]*|[(\[][ ]*(?:(?:דף|ד')[ ]*)?)"
-    r"(?!ד'[ ,])(?P<daf>[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}'?)[ ]*,?[ ]*ע\"(?P<side>[אב])[ ]*[)\]]?")
+    r"(?P<lead>[^()\[\]]*?)(?:(?<![א-ת\"'])|(?P<open>[(\[])[ ]*)(?P<word>(?:דף|ד')[ ]*|ד(?=[א-ת]{1,2}\"[א-ת])|(?<=[(\[ ]))"
+    r"(?!ד'[ ,])(?P<daf>[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}'?)(?:[ ]*,[ ]*|[ ]+)"
+    r"(?:ע\"(?P<side>[אב])|(?P<letter>[אב])'?)[ ]*[)\]]?")
+# Between the tractate and its page: "יומא שם יט א", "ערובין פ' ב' (יט, א)" and, before a bracket or "דף", a chapter's name.
+_PAGE_LOCATOR = (r"(?:ו?שם|[ובדמ]{0,2}(?:ריש|סוף|שלהי|גמרא|גמ')|[ובדמ]{0,2}[רס]?פ\"[א-ת]{1,2}"
+                 r"|[ובדמ]{0,2}(?:פרק|פ')\s+(?:קמא|בתרא|[א-ת]{1,2}'?|[א-ת]\"[א-ת]))")
+_PAGE_AFTER_NAME_RE = re.compile(rf"[\s,]*(?:{_PAGE_LOCATOR}(?:[\s,]+|$))*")
+_MARKED_PAGE_AFTER_NAME_RE = re.compile(
+    rf"[\s,]*(?:{_PAGE_LOCATOR}(?:[\s,]+|$))*(?:[ובדמ]{{0,2}}(?:פרק|פ'|[רס]\"פ)(?:\s+(?!דף)[א-ת][א-ת\"']*){{1,6}}\s*)?")
 
 
-def printed_page_ref(ref, content, start, end, ref_factory):
+def _tractates_in_lead(lead, names, after):
+    """(the tractate printed right before a page, whether ``lead`` names any tractate at all)."""
+    words, named = list(re.finditer(r"[א-ת][א-ת\"']*", lead)), False
+    for at in range(len(words) - 1, -1, -1):
+        for size in (2, 1):
+            if at + size > len(words):
+                continue
+            spelled = " ".join(word.group() for word in words[at:at + size])
+            for cut in range(4):
+                if spelled[:cut].strip("ובכדלמשה"):
+                    break
+                if spelled[cut:] in names:
+                    named = True
+                    if after.fullmatch(lead, words[at + size - 1].end()):
+                        return names[spelled[cut:]], True
+    return None, named
+
+
+def printed_page_ref(ref, content, start, end, ref_factory, names=None):
     """The printed page of a Gemara record that Sefaria opens at another daf; False when it cannot be placed.
 
-    "פ"ב דגיטין [י"ט, ע"א]" was Gittin 59b, "[ד' ס"ז, ע"א]" the 37th daf of an older tractate. The page is
-    read in the tractate the record names; a bare page is linked only where a tractate or its chapter is
-    printed beside it (printed_bracket_sites). None: nothing to correct.
+    "פ"ב דגיטין [י"ט, ע"א]" was Gittin 59b, "(ב"מ פ"ג דף ל"ט ב)" 80b, "[ד' ס"ז, ע"א]" the 37th daf of an older
+    tractate. The page is read in the tractate the record names, or in the one its "שם" goes on with; a bare page
+    is linked only where a tractate or its chapter is printed beside it (printed_bracket_sites). None: nothing to
+    correct.
     """
     index = getattr(ref, 'index', None)
     if ref_factory is None or index is None or not _bavli_tractate_itself(index):
@@ -14290,12 +14317,21 @@ def printed_page_ref(ref, content, start, end, ref_factory):
     printed = _PRINTED_PAGE_RE.fullmatch(' '.join(_fp_plain(content[start:end]).replace("''", '"').split()))
     if target is None or printed is None:
         return None
-    letters = re.sub('[^א-ת]', '', printed['daf'])
-    if not _is_canonical_numeral(letters) or _numeral(letters) == int(target['daf']):
+    names = _tractate_names() if names is None else names
+    letters, marked = re.sub('[^א-ת]', '', printed['daf']), bool(printed['word'] or printed['open'])
+    if (not _is_canonical_numeral(letters) or _numeral(letters) in (1, int(target['daf']))
+            or not printed['word'] and (printed['daf'] in names or printed['daf'] == "ע'")  # "(ע"ז ב)", "שם ע' ב"
+            # "ד' ב א'": "ד'" is the word "דף" or daf 4 (daf_four_b_ref)
+            or printed['letter'] and printed['word'].startswith("ד'") and letters == 'ב'):
         return None
-    if not re.search('[א-ת]{3}', printed['lead']):
-        return False
-    found = _amud_ref(target['tractate'], _numeral(letters), printed['side'], ref_factory)
+    tractate, named = _tractates_in_lead(
+        printed['lead'], names, _MARKED_PAGE_AFTER_NAME_RE if marked else _PAGE_AFTER_NAME_RE)
+    if (tractate != target['tractate']  # "שם ד' פ"ט ב'": the tractate is the one cited before
+            and not re.fullmatch(r"[\s,]*(?:[ובדמ]{0,2}(?:גמרא|גמ')\s+)?[וד]?שם\s*", printed['lead'])):
+        # "[ד' ס"ז, ע"א]": whose page it is, the record does not say. "סוטה ג ב (דף ב ב)": it opens at the first
+        # page it prints.
+        return False if marked and not named else None
+    found = _amud_ref(target['tractate'], _numeral(letters), printed['side'] or printed['letter'], ref_factory)
     return found if found is not None and target_has_text(found) else False
 
 

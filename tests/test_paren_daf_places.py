@@ -83,7 +83,9 @@ class PlaceTest(Case):
             self.assertEqual([target for _, target in self.cites("כדאמרינן בשבת (ד' ג') הכי")], ['Shabbat 3'])
 
     def test_a_record_opens_at_the_page_printed_in_it(self):
-        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+        mock.patch.object(lb, 'target_has_text', side_effect=lambda ref: ref.normal() != 'Shabbat 159b').start()
+        names = {'שבת': 'Shabbat', 'ב"מ': 'Bava Metzia', 'ב"ק': 'Bava Kamma', 'בבא קמא': 'Bava Kamma', 'סוטה': 'Sotah',
+                 'יבמות': 'Yevamot', 'סנהדרין': 'Sanhedrin', 'ע"ז': 'Avodah Zarah', 'ברכות': 'Berakhot', 'סנה"ד': 'Sanhedrin'}
         for anchor, ref, expected in (
                 ('פ"ב דשבת [י"ט, ע"א', 'Shabbat 59b', 'Shabbat 19a'),
                 ('פ״ב דשבת [<b>י״ט</b>, ע״א]', 'Shabbat 59b', 'Shabbat 19a'),
@@ -95,11 +97,37 @@ class PlaceTest(Case):
                 ("שבת (ד' ע\"א)", 'Shabbat 71a', None),
                 ('שבת דף ע"ב', 'Shabbat 72', None),
                 ('שבת (דף י"ט ע"א - כ\' ע"ב)', 'Shabbat 21a', None),
-                ('שבת [ב, מב:', 'Shabbat 43a', None)):
+                ('שבת [ב, מב:', 'Shabbat 43a', None),
+                # The side as a bare letter, the tractate abbreviated, the word "דף" as one letter.
+                ("שבת פ\"ב דף ל\"ט ב'", 'Shabbat 80b', 'Shabbat 39b'),
+                ('ב"מ פ"ג דף ל"ט ב', 'Bava Metzia 80b', 'Bava Metzia 39b'),
+                ("יבמות פ\"ד דל\"ו א'", 'Yevamot 77b', 'Yevamot 36a'),
+                ("ביבמות שם (מ\"ז א'", 'Yevamot 97a', 'Yevamot 47a'),
+                ("במס' סוטה פ' ב' (יט, א", 'Sotah 29b', 'Sotah 19a'),
+                ('סנהדרין פרק זה בורר (לא, א', 'Sanhedrin 29a', 'Sanhedrin 31a'),
+                # "שם" goes on with the tractate cited before it, when it has such a page.
+                ("שם ד' פ\"ט ב'", 'Sanhedrin 48b', 'Sanhedrin 89b'),
+                ('שם סד א', 'Berakhot 48b', 'Berakhot 64a'),
+                ('שם קנט ב', 'Shabbat 110a', False),
+                ('שם שם ט ב', 'Chullin 62b', None),
+                # The side stands apart from the daf.
+                ('שבת (דע"ב)', 'Shabbat 72', None),
+                ('שבת דף קכ"א', 'Shabbat 121', None),
+                ('שבת (בע"ב)', 'Shabbat 4', None),  # on its second side
+                ('שבת סע"ב', 'Shabbat 60b', None),
+                # Not one page, or not the page of the record.
+                ("שבת ד' א' ב'", 'Shabbat 4', None),
+                ("ב\"ק ד' ב א'", 'Bava Kamma 4b', None),
+                ('סוטה ג ב (דף ב ב', 'Sotah 3b', None),
+                ('שבת דף י"ז (ע"א ב', 'Shabbat 17b', None),
+                ('בגמ\' (ע"ז ב', 'Avodah Zarah 2', None),
+                ('בבא קמא ע"א', 'Bava Kamma 71', None),
+                ("שם ע' א'", 'Yevamot 23a', None),
+                ("ברכות מ, סנה\"ד עב, ב", 'Berakhot 41a', None)):
             with self.subTest(anchor=anchor, ref=ref):
                 text = f'כדאיתא {anchor} ועוד'
                 start = text.index(anchor)
-                found = lb.printed_page_ref(DafRef(ref), text, start, start + len(anchor), DafRef)
+                found = lb.printed_page_ref(DafRef(ref), text, start, start + len(anchor), DafRef, names)
                 self.assertEqual(found and found.normal(), expected)
 
     def test_the_resolvers_whole_daf_two(self):
