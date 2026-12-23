@@ -2085,14 +2085,14 @@ class EighthReviewTest(Fixtures, unittest.TestCase):
         rr = citation(text, 'בתורת כהנים (להלן פסוק לז', [('NAMED', 'בתורת כהנים'), ('RELATIVE', 'להלן'),
                                                           ('NUMBERED', 'פסוק לז')], failed=True)
         self.assertEqual(self.records(book, [(236, text, 'Ramban on Leviticus 13:5:1')], [(text, [rr])]), [])
-        self.assertTrue(lb.names_another_work('אבל בתורת כהנים (', factory))
+        self.assertTrue(lb.entity_names_another_work('אבל בתורת כהנים (', factory))
         # Free text the parser trips on names nothing; it never fails the book.
         def tripping(_name):
             raise ValueError('not an address')
-        self.assertFalse(lb.names_another_work('כמו שנאמר בזה (', tripping))
+        self.assertFalse(lb.entity_names_another_work('כמו שנאמר בזה (', tripping))
         for words in ("ועוד אפרשנו בפ' לא תבערו אש (", 'כמו שנאמר באסתר (', 'בהך פרשה ('):
             with self.subTest(words=words):
-                self.assertFalse(lb.names_another_work(words, factory))
+                self.assertFalse(lb.entity_names_another_work(words, factory))
 
     def test_a_continuing_locator_keeps_the_writer(self):
         # Gur Aryeh on Exodus 30:16 (1325): both verses are where Rashi said it.
