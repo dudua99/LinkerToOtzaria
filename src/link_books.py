@@ -2907,6 +2907,8 @@ def process_batch(
         printed_sites = None  # printed_bracket_sites, read once per line when first needed
         site_spans = []  # (index in records, its own span) of a record shown over a printed site
         named_readings = None  # what the books printed before the line's brackets make of them, when first needed
+        owned_readings = None  # and the writers named beside them
+        own_numbers = set()  # id of a citation whose numbers are its owner's: the text passes read it as if it had no link
         reread = set()  # id of a citation read in the work printed there: the resolver has not seen that address
         citations = list(recoverable_citations(linker, doc.resolved_refs, content, relative_source,
                                                context_ref_factory))
@@ -3358,7 +3360,7 @@ def process_batch(
                 # A recovered verse citation may close a commentator's words (under his
                 # heading) or quote the commentary the source explains: show those.
                 display_ref = None
-                label_owned = False  # the section's heading, not the words around, names the commentary
+                label_owned = False  # shown at a commentary, while "שם" goes on from the base address without a doubt
                 if alias_ref is not None or regrouped_alias:
                     open_at, close_end = _citation_bounds(content, start, end)
                     label = heading_labels.get(line_index) if heading_labels else None
@@ -3703,6 +3705,21 @@ def process_batch(
                         target_ref = onkelos.normal()
                 if display_ref is not None:
                     target_ref = display_ref.normal()  # the verse stays the "שם" antecedent
+                elif (target_ref == ref.normal() and relative_direction is None and local_target_ref is None
+                      and dh_retry is None and named_book is None):
+                    if owned_readings is None:
+                        owned_readings = owned_address_readings(
+                            content, context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
+                            source_ref=relative_source)
+                    owned = owned_address_ref(ref, start, end, owned_readings)
+                    if owned is False:
+                        own_numbers.add(id(rr))
+                        if resolver_reading is not None:
+                            misread_place = resolver_reading, None
+                        continue
+                    if owned is not None and not cites_own_location(owned, relative_source):
+                        # "רבינו בחיי [בראשית ב, ד] ... [שם]": the verse stays the "שם" antecedent.
+                        target_ref, label_owned = owned.normal(), True
                 if heading_work_contradicts(heading_labels.get(line_index) if heading_labels else None, ref,
                                             context_ref_factory, _bracket_lead(content, start)):
                     continue  # "(ברכות לג א)" under "תלמוד ירושלמי" is the Yerushalmi's Vilna daf
@@ -3957,7 +3974,7 @@ def process_batch(
         # model resolved and a rule above rejected whole stays rejected, unless the model
         # only guessed a place that does not exist: "(אבות ד כח)", "(רפ"ד דחלה)" as 3:284.
         rejected = [rr.raw_entity.span.range for rr in doc.resolved_refs
-                    if id(rr) not in emitted and id(rr) not in misread_sides
+                    if id(rr) not in emitted and id(rr) not in misread_sides and id(rr) not in own_numbers
                     and not getattr(rr, "resolution_failed", False)
                     and not getattr(rr, "is_ambiguous", False)
                     and (getattr(rr, "ref", None) is None or target_has_text(rr.ref))]
@@ -19018,7 +19035,7 @@ _WORKS_ON_MISHNAH = tuple((
 # Their address is a halakhah of Mishneh Torah: "אור שמח (מעשר שני ג, י)".
 _WORKS_ON_RAMBAM = tuple((
     'אור שמח|כסף משנה|כס"מ|לחם משנה|לח"מ|מגיד משנה|משנה למלך|מל"מ|משנ"ל|משנל"מ|אבן האזל|מרכבת המשנה|דרך אמונה|'
-    'שער המלך|שעה"מ|מעשה רקח|הר המוריה|קרית ספר|יד החזקה|צפנת פענח|צפנת פנעח|הלכותיו').split('|'))
+    'או"ש|משל"מ|מלמ"ל|שער המלך|שעה"מ|מעשה רקח|הר המוריה|קרית ספר|יד החזקה|צפנת פענח|צפנת פנעח|הלכותיו').split('|'))
 _WORKS_ON_SCRIPTURE = tuple((
     'שוחר טוב|עץ חיים|שכל טוב|לקח טוב|הכתב והקבלה|פענח רזא|צרור המור|מגלה עמוקות|מנחת שי|תורה תמימה|אדרת אליהו|פת לחם|'
     'ילקוט הגרשוני|משכיל לדוד|עבד המלך').split('|'))
@@ -20467,9 +20484,9 @@ def _pa_tanakh_owner(bracket):
         if _PA_TANAKH_SCRIPTURE_RE.fullmatch(words[i]) or _PA_TANAKH_NAMED_RE.fullmatch(words[i]):
             return None  # "כתיב (...)", "בש"א (ב, ג)"
         back = len(words) - 1 - i
-        if _pa_tanakh_work_word(words[i]):
-            return back, words[i]
         owner = _pa_owner(bracket)
+        if _pa_tanakh_work_word(words[i]):
+            return owner if owner is not None and owner[1] == words[i] else (back, words[i])
         if owner is not None and owner[0] <= back and not (  # but "ובבית הלוי עה"ת (בראשית ג, כב)"
                 owner[2:3] == ('work',) and frozenset(owner.names) & _pa_tanakh_phrases() and words[-1] != 'עה"ת'):
             return owner
@@ -23480,6 +23497,14 @@ def _pa_separate_parts(bracket):
         coded = coded or code
 
 
+def _pa_parts(bracket):
+    """[(bracket, its items)] when it is read as a whole, else of each part between semicolons."""
+    items = _pa_items(bracket)
+    if items or bracket.text.find(';', bracket.open, bracket.close) < 0:
+        return [(bracket, items)]
+    return list(_pa_separate_parts(bracket))
+
+
 def _pa_bracket_links(bracket, items, at, taken, rejected, shared=False):
     """The links of a parsed bracket: one agreed target each, on no span that is taken or was refused."""
     text, content, result = bracket.text, bracket.content, []
@@ -23516,13 +23541,61 @@ def printed_address_citations(content, taken, ref_factory, *, linker=None, sourc
     for open_at, close_at in _pa_brackets(text):
         bracket = _PrintedBracket(text, open_at, close_at, content, at[open_at], at[close_at], ref_factory,
                                   linker, source_title, source_ref, tagged)
-        items = _pa_items(bracket)
-        if items or text.find(';', open_at, close_at) < 0:
-            result += _pa_bracket_links(bracket, items, at, taken, rejected)
-            continue
-        for part, items in _pa_separate_parts(bracket):
-            result += _pa_bracket_links(part, items, at, taken, rejected, shared=True)
+        for part, items in _pa_parts(bracket):
+            result += _pa_bracket_links(part, items, at, taken, rejected, shared=part is not bracket)
     return result
+
+
+# Books whose numbers beside a tractate's name are their own simanim, "חזו"א (ב"ק י ח)", "קוב"ש (כתובות נד)", or the
+# chapters and halakhot of Mishneh Torah, "אור שמח (תרומות ד ב)".
+_PA_OWN_NUMBERS = frozenset({*_WORKS_ON_RAMBAM, *(
+    'אבי עזרי|חזון איש|חזו"א|קובץ שיעורים|קובץ שעורים|קוב"ש|קובץ הערות|קהלות יעקב|קהילות יעקב|קה"י|ברכת שמואל|ברכ"ש').split('|')
+    } - {'הלכותיו'})
+# There "דף", "ע"א" or a lone "טז." still shows a page, and "פ"ב מ"ג" a mishnah.
+_PA_PLACE_PRINTED_RE = re.compile(
+    r"(?<![א-ת])ב?דף |(?<![א-ת])ע(?:\"|מוד |'[ ]?)[אב](?![א-ת\"'])|[א-ת]:|(?<![א-ת])מ(?:\"|'[ ]?|שנה )[א-ת]|^[^.]*[א-ת]\.[ ]*$")
+
+
+def owned_address_readings(content, ref_factory, *, linker=None, source_title='', source_ref=None):
+    """[(start, end, Ref or None, own)] of each address in a bracket that has a clear owner (_pa_owner).
+
+    Ref: what printed_address_citations makes of it. ``own``: its numbers are the owner's, no page and no mishnah.
+    """
+    if ref_factory is None or not _PA_FAMILIES or not _PA_PREFILTER_RE.search(content):
+        return []
+    text, at = _pa_line_view(content)
+    result = []
+    for open_at, close_at in _pa_brackets(text):
+        bracket = _PrintedBracket(text, open_at, close_at, content, at[open_at], at[close_at], ref_factory,
+                                  linker, source_title, source_ref)
+        owner = _pa_owner(bracket)
+        if owner is None or owner[2:3] not in (('writer',), ('work',)) or not owner.clear:
+            continue
+        for part, items in _pa_parts(bracket):
+            links = {start: ref for start, _, ref in _pa_bracket_links(part, items, at, (), (), shared=part is not bracket)}
+            own = owner[0] == 0 and bool(_PA_OWN_NUMBERS.intersection(owner.names)) and (
+                _PA_PLACE_PRINTED_RE.search(text[part.open + 1:part.close]) is None)
+            result += [(at[start], _pa_raw_end(content, text, at, end), links.get(at[start]), own) for start, end, _ in items]
+    return result
+
+
+def owned_address_ref(ref, start, end, readings):
+    """What an existing link to ``ref`` becomes where its address has an owner, as a new link there would.
+
+    "וכתב רש"י (בראשית ו, ו)": Rashi on that verse. False: the numbers are not of ``ref``'s work, "חזו"א (ב"ק י ח)".
+    None: it stays, also where the library lacks the owner's text on the page.
+    """
+    touched = [reading for reading in readings if reading[0] < end and start < reading[1]]
+    if len(touched) != 1 or not ref.sections:
+        return None
+    _, _, found, own = touched[0]
+    title, size = ref.index.title, len(ref.sections)
+    if own and (title in _pi_mishnah_titles() or _bavli_tractate_itself(ref.index)):
+        return False
+    if (found is None or title not in (getattr(found.index, 'base_text_titles', None) or ())
+            or not list(ref.sections) <= list(found.sections[:size]) <= list(found.toSections[:size]) <= list(ref.toSections)):
+        return None
+    return found
 
 
 # -- A writer's own words on a daf-only bracket ("בתוס' ב"ב (דף מט ע"ב ד"ה כדרב כהנא)") --
