@@ -48,6 +48,7 @@ class ReportedChapterCitationsTest(unittest.TestCase):
         # Only the NER citations are under test: the text pass over "בגיטין (דף עד.)" would add
         # its own (correct) link, or not, depending on which test filled its caches first.
         mock.patch.object(lb, 'paren_daf_citations', return_value=[]).start()
+        mock.patch.object(lb, 'paren_daf_misnumbered', return_value=False).start()
         self.books = BOOKS
         mock.patch.object(lb, '_bavli_chapter_books', side_effect=lambda: self.books).start()
         mock.patch.object(lb, '_book_chapters', side_effect=lambda title: next(

@@ -55,7 +55,6 @@ class Ref:
 class Chapter:
     def __init__(self, title, first, last):
         self.title, self.first, self.last = title, first, last
-        self.sections, self.toSections = (first,), (last,)
 
     def overlaps(self, ref):
         return ref.index.title == self.title and self.first <= ref.sections[0] <= self.last
