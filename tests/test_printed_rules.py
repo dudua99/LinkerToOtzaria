@@ -887,7 +887,7 @@ class OwnedAddressTest(Library):
         mock.patch.dict(CHAPTERS, {'Rashi on Genesis': 50}).start()
         mock.patch.dict(PAGES, {'Meiri on Berakhot': 64}).start()
 
-    def targets(self, *lines):
+    def links(self, *lines, **more):
         """The links of a book; "{print=>target}" is a citation as the resolver reads it, "{#...}" one of numbers alone."""
         texts, made = [], {}
         for line in lines:
@@ -902,7 +902,38 @@ class OwnedAddressTest(Library):
         resolver = NS(bulk_link=lambda batch, **_: [
             NS(resolved_refs=[Resolver.built(text, *cite) for cite in read.get(text, ())]) for text in batch],
             _ref_resolver=NOTHING._ref_resolver)
-        return [target for *_, target in self.link(NS(lines=texts), resolver)]
+        return self.link(NS(lines=texts), resolver, *more.values())
+
+    def targets(self, *lines):
+        return [target for *_, target in self.links(*lines)]
+
+    PIECES = (
+        '({שבת לא ע"א=>Shabbat 31a})', '(סוטה ז.)', '({סוטה ז.=>Sotah 7a})', '(כתובות יג: ; שם יד.)', '({בראשית ו, ו=>Genesis 6:6})',
+        '(תהלים ו ג)', '(משנה סוטה פ"ב מ"ג)', '({רש"י סוטה ח.=>Rashi on Sotah 8a})', '({רש"י בראשית ו ז=>Rashi on Genesis 6:7})',
+        '(רמב"ם הלכות דעות פ"ג)', '(כ"ב ע"ב)', '(כל זה)', '(טו כד)', '(בתמיה)', '(סוטה פ"ב)', 'עיין סוטה דף ט ע"א', 'עיין סוטה ט.',
+        '(שם)', '({@שם=>Shabbat 31a})', '({@שם=>Rashi on Sotah 7a})', '(שם ח.)', '({@שם ח.=>Sotah 8a})', '({@שם ח.=>Rashi on Sotah 8a})',
+        '(שם ע"ב)', '(שם ז)', '({@שם ז=>Genesis 6:7})', '(שם, ז)', '(שם פ"ב מ"ג)', '(שם; סוטה ח.)', '(שם ט., {סוטה ח.=>Sotah 8a})',
+        '({@שם=>Shabbat 31a}; {סוטה ח.=>Sotah 8a})', '(שם ברש"י)', '(ושם פרק ב)', '[שם]', '(שם', 'שם)', 'רש"י', 'וכתב רש"י', 'הריטב"א שם', 'בתוס\'',
+        'הרמב"ם', 'וה"ה', 'כסף משנה', '({תרומות ג ו=>Mishnah Terumot 3:6})', 'בגמ\'', 'במשנה', '<i class="footnote">', '</i>', 'ועוד אמרו בזה')
+
+    def test_pieces_in_any_order(self):
+        """No order of writers, addresses and "שם", linked or not, to a text or to a writer on it, raises, gives two links on
+        one print, or depends on where the lines are cut. One exception loses a book."""
+        tractates = [title for title in PAGES if ' on ' not in title]
+        table = {title: {'רש"י': (f'Rashi on {title}',)} for title in (*tractates, 'Genesis')}
+        mock.patch.object(lb, '_pa_commentaries', lambda: (table, frozenset(), frozenset({'בראשית'}))).start()
+        mock.patch.dict(PAGES, {f'Rashi on {title}': PAGES[title] for title in tractates}).start()
+        quotes = [' '.join(words(unit).split()[1:6]) for unit in ('Shabbat 8a:1', 'Sotah 8a:1', 'Genesis 6:7', 'Shabbat 31b:1')]
+        chain = [piece for piece in self.PIECES if re.match(r'[(\[]\{?(?:@?שם|שבת|סוטה|רש"י סוטה)', piece)] + ['וכתב רש"י', 'פירש"י', 'וכן פירש"י']
+        for seed in range(SEED, SEED + BOOKS):
+            rng = random.Random(seed)
+            lines = [' '.join(rng.choice(pieces) for _ in range(rng.randint(2, 9)))
+                     for pieces in ((*self.PIECES, *quotes), (*chain, *quotes)) for _ in range(2)]
+            with self.subTest(seed=seed):
+                whole = self.links(*lines)
+                spans = sorted(link[:3] for link in whole)
+                self.assertFalse([pair for pair in zip(spans, spans[1:]) if pair[0][0] == pair[1][0] and pair[1][1] < pair[0][2]], lines)
+                self.assertEqual(self.links(*lines, batch=rng.choice((1, 2, 3))), whole, lines)
 
     def same(self, *cases):
         for line, *expected in cases:

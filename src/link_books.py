@@ -12923,12 +12923,17 @@ def _fp_parts_kinds(rr) -> list:
 # "ושתי הלחם משנה א' פ"ב דפרה" is a mishnah after the name of a chapter.
 _CODE_COMMENTATOR_LEAD_RE = re.compile(r"(?<![א-ת])(?<!שתי )(?:[ושדכבלמ]{0,3}ה)?[ושדכבלמ]{0,3}(?P<name>מגיד|כסף|לחם)[ ]*(?P<whole>משנה)?$")
 
+# "וכתב בכסף משנה דבגמרא (ערכין טז ע"ב)": what he cites.
+_CODE_COMMENTATOR_CITES_RE = re.compile(r"[ (\[]*[ושדכבלמ]{0,3}ה?(?:משנ|מתני|גמרא|גמ'|ש\"ס|בבלי|תלמוד|מסכת|מס')")
+
 
 def cut_commentator_misread(ref, content: str, start: int, end: int) -> bool:
     """"מגיד משנה (שבת יב ב)", tagged from "משנה" or from "שבת" on: the Maggid Mishneh, the Kesef Mishneh or the
     Lechem Mishneh on Hilkhot Shabbat 12:2, not the Mishnah."""
     lead = _CODE_COMMENTATOR_LEAD_RE.search(_words_before(content, start, 60))
-    if lead is None or (re.match(r"[ (\[]*משנה(?![א-ת\"'])", _fp_plain(content[start:end])) is None) != bool(lead['whole']):
+    anchor = _fp_plain(content[start:end])
+    if lead is None or (re.match(r"[ (\[]*משנה(?![א-ת\"'])", anchor) is None) != bool(lead['whole']) or lead['whole'] and (
+            _CODE_COMMENTATOR_CITES_RE.match(anchor)):
         return False
     # "לחם משנה (שבת קיז ע"ב)": the two loaves.
     return ref.index.title.startswith('Mishnah ') or lead['name'] != 'לחם' and bool(_bavli_tractate_itself(ref.index))
@@ -24825,7 +24830,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             found = verse if verse and verse[0][2] is not None else found
         elder, said = walk.elder, found and found[0][2]
         if elder is not None and elder.ref.index.title != walk.place.ref.index.title and not _pi_alone(bracket) and not (
-                said and (_pi_proved(bracket, said) or _pi_key(said)[:3] == _pi_key(walk.place.ref)[:3])):  # "(כתובות צט.) ... (שם ע"ב)"
+                said and (_pi_proved(bracket, said) or (_pi_key(said) or ())[:3] == _pi_key(walk.place.ref)[:3])):  # "(כתובות צט.) ... (שם ע"ב)"
             # "בפ' כל הנשבעין (שבועות דף מז.) ... בפרק השואל (ב"מ דף צז:) ... ור"א פליג עליה (שם מח.) וקאמר יורשין נשבעין":
             # the tractate discussed, past one cited on the way.
             page = _pi_links(bracket, elder, 3)
