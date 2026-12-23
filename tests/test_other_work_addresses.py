@@ -99,6 +99,18 @@ def siman(anchor, part, number):
     return anchor, [('NAMED', part), ('NUMBERED', number)]
 
 
+class CutCommentatorTest(OtherWorkCase):
+    def test_a_commentator_on_the_code_is_not_the_mishnah(self):
+        for text, target, misread in (
+                ('ראה מגיד משנה שבת יב ב', 'Mishnah Shabbat 12:2', True), ('והכסף משנה (שבת יב ב)', 'Mishnah Shabbat 12:2', True),
+                ('ובלחם <b>משנה שבת יב ב</b>', 'Mishnah Shabbat 12:2', True), ('המגיד משנה (שבת ב. ב.)', 'Shabbat 2a', True),
+                ('בדין לחם משנה (שבת קיז ע"ב)', 'Shabbat 117b', False), ('וראה משנה שבת יב ב', 'Mishnah Shabbat 12:2', False),
+                ('ושתי הלחם משנה שבת יב ב', 'Mishnah Shabbat 12:2', False), ('מגיד משניות שבת יב ב', 'Mishnah Shabbat 12:2', False)):
+            with self.subTest(text=text):
+                self.assertEqual(lb.cut_commentator_misread(Ref(target), text, text.index('משני' if 'משני' in text else 'משנה'),
+                                                            len(text)), misread)
+
+
 class ResponsaTest(OtherWorkCase):
     def misread(self, text, anchor, target="Shulchan Arukh, Yoreh De'ah 81"):
         start = text.index(anchor)

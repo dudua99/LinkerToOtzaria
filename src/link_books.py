@@ -12905,12 +12905,28 @@ def _fp_parts_kinds(rr) -> list:
     return [kind for kind, _text in _fp_parts(rr)]
 
 
+# "ושתי הלחם משנה א' פ"ב דפרה" is a mishnah after the name of a chapter.
+_CODE_COMMENTATOR_LEAD_RE = re.compile(r"(?<![א-ת])(?<!שתי )(?:[ושדכבלמ]{0,3}ה)?[ושדכבלמ]{0,3}(?P<name>מגיד|כסף|לחם)[ ]*$")
+
+
+def cut_commentator_misread(ref, content: str, start: int, end: int) -> bool:
+    """"מגיד משנה (שבת יב ב)", tagged from "משנה" on: the Maggid Mishneh, the Kesef Mishneh or the Lechem Mishneh
+    on Hilkhot Shabbat 12:2, not the Mishnah."""
+    if re.match(r"[ (\[]*משנה(?![א-ת\"'])", _fp_plain(content[start:end])) is None:
+        return False
+    lead = _CODE_COMMENTATOR_LEAD_RE.search(_words_before(content, start, 60))
+    # "לחם משנה (שבת קיז ע"ב)": the two loaves.
+    return lead is not None and (ref.index.title.startswith('Mishnah ') or (
+        lead['name'] != 'לחם' and bool(_bavli_tractate_itself(ref.index))))
+
+
 def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book_title, previous_refs, ref_factory):
     """None: ``ref`` stands; False: the address is of a work this one is not; or the work's Ref."""
     if getattr(ref, "index", None) is None or getattr(ref, "sections", None) is None:
         return None
     if responsa_code_misread(ref, content, start, end) or abbreviation_work_misread(
-            rr, ref, content, start, end, source_ref, book_title) or ibid_side_misread(ref, content, start, end):
+            rr, ref, content, start, end, source_ref, book_title) or ibid_side_misread(ref, content, start, end) or (
+            cut_commentator_misread(ref, content, start, end)):
         return False
     for reading in (midrash_on_book_ref(ref, content, start, end, ref_factory),
                     yerushalmi_list_ref(ref, content, start, end, ref_factory),

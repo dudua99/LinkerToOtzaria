@@ -186,6 +186,8 @@ All counts are of the last full run (2,831,110 records).
   prove another tractate by the quotation (`מפרק כל הבשר (ק"ו ע"א) דאמרינן ...` is Chullin,
   read first in the tractate cited before). A tractate these rules did choose is not replaced
   by it again.
+- `cut_commentator_misread`: `מגיד משנה שבת יב ב`, `הכסף משנה (פ"ג)`, tagged from `משנה` on, is that commentary on
+  Mishneh Torah, not the Mishnah (53 of the 54 such records).
 - `ibid_side_misread`: `[שם ע"ב]` read as daf, chapter or siman 72 (50 records).
 
 ### Marked portions (`marked_portion_ref`)
