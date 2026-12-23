@@ -3935,17 +3935,20 @@ def process_batch(
                     # "ביומא (כ"ה) [ס"ה]" is page 65, linked over both. Where the model read the new address
                     # too, that citation is the link; where the old one cannot be corrected there is none.
                     begins, stops = rejected_at[0].span('new')
+                    was_base = ref if history_ref is None else history_ref
+                    paged = bool(_bavli_tractate_itself(was_base.index)
+                                 or _commented_tractates(was_base, context_ref_factory))
+                    named_at = [corrected_address(name, rejected_at, paged) for name in (target_ref, was_base.normal())]
+                    now_at, base_at = (name and _pa_ref(name, context_ref_factory) for name in named_at)
+                    # A new reading that is no place of the work is none ("(קי"ט) [קס"ה]", a verse added), and a
+                    # citation over both is mostly read by the new one.
+                    if all(named_at) and not (now_at and base_at) or end > begins and not all(named_at):
+                        rejected_at = None
+                if rejected_at is not None:
                     if any(other is not rr and not getattr(other, "resolution_failed", False)
                            and not getattr(other, "is_ambiguous", False)
                            and begins <= other.raw_entity.span.range[0] < stops for other in doc.resolved_refs):
                         continue
-                    was_base = ref if history_ref is None else history_ref
-                    paged = bool(_bavli_tractate_itself(was_base.index)
-                                 or _commented_tractates(was_base, context_ref_factory))
-                    now_at = corrected_address(target_ref, rejected_at, paged)
-                    now_at = now_at and _pa_ref(now_at, context_ref_factory)
-                    base_at = corrected_address(was_base.normal(), rejected_at, paged)
-                    base_at = base_at and _pa_ref(base_at, context_ref_factory)
                     if last_ref is not None and last_ref is history_ref:
                         last_ref = base_at or None
                     if recovered_citation is not None and recovered_citation is history_ref:
@@ -3953,7 +3956,7 @@ def process_batch(
                     if not now_at or not base_at:
                         misread_place = was_base, None
                         continue
-                    ref, target_ref, end = base_at, now_at.normal(), corrected_span_end(rejected_at)
+                    ref, target_ref, end = base_at, now_at.normal(), max(end, corrected_span_end(rejected_at))
                     history_ref = None if history_ref is None else base_at
                     resolver_reading = resolver_reading or was_base
                 if (named_book is None and target_ref == ref.normal() and relative_direction is None
@@ -6939,6 +6942,7 @@ _CR_UNIT_RE = re.compile("|".join((
     rf"(?P<number>(?<![א-ת\"']){_CR_NUMBER})")))
 _CR_GAP_RE = re.compile(r"[ ,]*")
 _CR_LETTERED = frozenset({'number', 'page', 'chapter', 'siman', 'seif', 'note'})
+_CR_NUMBERED_RE = re.compile(r"(?:סימן|סי['׳]?|סעיף|אות|מצוה|שורש|כלל|תשובה|רמז)[\s(\[]*$")
 # Numerals that are words: "שמות (י"ג) [לא] יאכל".
 _CR_WORDS = frozenset('לא לו לה לי לך לכם מה מי כי כל של יש גם בה בו בא זה על עד אל אם את רב שם הם הן אף או אך'.split())
 
@@ -6974,13 +6978,27 @@ def _cr_units(text):
     return None
 
 
-def _cr_corrects(old, title, new) -> bool:
-    """Whether the numbers ``new`` are the right reading of ``old``; ``title``: words stand before ``old``."""
+def _cr_corrects(old, title, new, numbered=False, sided=False) -> bool:
+    """Whether the numbers ``new`` are the right reading of ``old``; ``title``: words stand before ``old``;
+    ``numbered``: "סימן", "אות" and the like stand before the parenthesis; ``sided``: "ע"ב" after the bracket."""
     kinds, right = [kind for kind, _ in old], [kind for kind, _ in new]
     word = re.sub(r"[^א-ת\"']", '', new[0][1])
     if title:
         # "(שבת לא ע"א) [לב ע"א]", but "(משלי טז) [ו]", "(דברים יד) [לא]".
         return len(kinds) > 1 and len(right) > 1 and kinds == right and not word.startswith('ו')
+    if right[0] == 'number':
+        was = (_pa_mz_number(re.sub("^.* ", '', old[0][1])) or 0) if kinds[0] in ('number', 'page') else 0
+        # "(דף ע"ג ע"ב) [ת"ש]", "[ר"ח] אמר", "(לא) [שלא]": words, but "סימן (קי"א) [רי"ג]", "(ט) [רס"ט]".
+        if not (numbered or sided) and kinds[0] in ('number', 'page', 'side') and re.fullmatch('[רשת]"[א-ת]|[א-ת]{2,4}', word) and (
+                _pa_mz_number(word) or 0) > 180 and was < 150:
+            return False
+        if word in ('נ"א', 'ס"א') and right[1:2] == ['number'] and not (
+                len(kinds) == 1 and re.fullmatch("[אב]'?", new[1][1])):
+            return False  # "[נ"א ה']": other books read 5, but "(ס"ח) [ס"א ב']" is page 61b
+        if (kinds == ['siman'] or kinds == ['number'] and was > 180 and not numbered) and re.fullmatch(
+                'ס"[א-ט]', word) or kinds == ['chapter'] and re.fullmatch('מ"[א-ת]', word):
+            # "(סימן קפ"ב) [ס"ה]", "(פ"ב) [מ"ג]": the se'if and the mishnah are added; "סימן (נ"ז) [ס"ב]" is siman 62.
+            return False
     if right == ['number']:
         if len(kinds) > 1 and '"' not in word:
             return False  # "(ס"ה ע"א) [מה]"
@@ -6989,12 +7007,16 @@ def _cr_corrects(old, title, new) -> bool:
     if len(word) > 1 and word.startswith('ו') and not old[0][1].startswith('ו') and not _is_canonical_numeral(
             re.sub('[^א-ת]', '', word)):
         return False  # "[ופ"ג]", "[וסי' ד]": one more
+    if kinds[0] == 'chapter' and 'law' in kinds and 'side' in right or (
+            kinds[:2] == ['number', 'number'] and 'דף' in new[0][1] and not re.fullmatch("[אב]'?", old[1][1])):
+        return False  # "(פ"ג מ"ב) [י"ט ע"ב]", "(ה' ח') [דף ט']": the page is added
     if kinds[0] == right[0] or all(re.match("[ובדמלכה]{0,2}פ\"", unit[0][1]) for unit in (old, new)):
         return True  # "(פ"ז) [פ"ד ע"א]": pages 87 and 84
     if kinds == ['side'] and right in (['number', 'side'], ['page', 'side']):
         return True  # "(ע"א) [ע"ב ע"א]": page 71
-    if 'side' in (kinds[0], right[0]) or 'number' not in (kinds[0], right[0]):
-        return False
+    if 'side' in (kinds[0], right[0]) or 'number' not in (kinds[0], right[0]) or (
+            right[0] in ('seif', 'note') and not re.fullmatch('ס"[א-ת]{1,2}', old[0][1])):
+        return False  # "(קפ"ב) [סעיף ה]": added, but "(ס"ח) [סעיף י"ח]"
     # A bare number is of the other's kind, "(כ"ו) [פ"ו]", "(ט"ו) [ט"ז ע"א]"; "(פ"ב) [מט, ב]" is another edition's page.
     return {kinds[0], right[0]} <= _CR_LETTERED and not (kinds[0] == 'chapter' and len(right) > len(kinds))
 
@@ -7014,10 +7036,18 @@ def _cr_corrections(content: str) -> tuple:
         if old is None or new is None or new[0]:
             continue
         glued = re.search(r"[א-ת][א-ת\"'׳״]*$", content[max(0, start - 12):start])
-        if glued and (len(glued[0]) > 2 or not re.search("[\"']", old_view)):
+        if glued and glued[0] not in ('דף', 'סימן', 'פרק') and (len(glued[0]) > 2 or not re.search("[\"']", old_view)):
             continue  # "הו(א)[ה]", but "ב(פי"א)[פי"ב]"
         titled = old_view[:old[0]].strip(' ,') != ''
-        if _cr_corrects(old[1], titled, new[1]):
+        sides = [unit[1] for unit in (old[1][-1], *new[1]) if unit[0] == 'side']
+        if len(old[1]) > 1 and [kind for kind, _ in new[1]] == ['side'] and len(sides) == 2 and (
+                len(set(_cr_values([('side', side)], True, True)[0] for side in sides)) == 2):
+            # "(ל ע"ב) [ע"א]": only the side is corrected.
+            found.append((pair, start + 1 + at[old_view.rindex(sides[0])], True, old[1][-1:], new[1]))
+            continue
+        numbered = _CR_NUMBERED_RE.search(re.sub('<[^<>]*>', '', content[max(0, start - 60):start])) is not None
+        sided = re.match(r'\s*ע["״][אב]', content[end:end + 8]) is not None  # "דף (כ"ז) [ר"ז] ע"ב", of the Zohar
+        if _cr_corrects(old[1], titled, new[1], numbered, sided):
             found.append((pair, start + 1 + at[old[0]], titled, old[1], new[1]))
     return tuple(found)
 
@@ -7065,8 +7095,8 @@ def _in_chapter_of(place, ref) -> str:
 
 
 def rejected_reading(content: str, start: int, end: int):
-    """The correction whose old reading ends the citation content[start:end], "ביומא (כ"ה" before ") [ס"ה]", or None."""
-    return next((one for one in _cr_corrections(content) if one[1] < end < one[0].start('new')), None)
+    """The correction that the citation content[start:end] ends in, "ביומא (כ"ה" before ") [ס"ה]", or None."""
+    return next((one for one in _cr_corrections(content) if start < one[0].start('new') and one[1] < end <= one[0].end()), None)
 
 
 def corrected_span_end(correction) -> int:
@@ -7083,15 +7113,16 @@ _CR_MARK_RES = {kind: re.compile(rf"^[ובדמלכה]{{0,2}}(?:{mark})") for kin
 _CR_ADDRESS_RE = re.compile(r"^(?P<title>.*[^\d:]) (?P<address>\d+[ab]?(?::\d+)*)$")
 
 
-def _cr_values(units, paged, whole):
+def _cr_values(units, paged, whole, coded=False, marked=False):
     """What the numbers of an address say, 13 of "פי"ג", "a" of "ע"א", None for one that is no plain number; up to
     the page of a print or the note after the address: "[ס"ה דף י"ז ע"ד]", "[ל' ע"א סקי"ג]".
 
-    ``paged``: the work is cited by its pages; ``whole``: "פ"ז" is the number 87.
+    ``paged``: the work is cited by its pages; ``whole``: "פ"ז" is the number 87; ``coded``: the work is the Shulchan
+    Arukh, where "קע"ט ס"ג" is 179:3; ``marked``: so is "ס"ג" alone.
     """
     values = []
     for kind, printed in units:
-        if values and (kind == 'page' or values[-1] in ('a', 'b')):
+        if values and (kind == 'page' or values[-1] in ('a', 'b') or kind == 'note' and coded):
             break
         fourth = None if paged or kind != 'page' else re.match(r"[ובדמלכה]{0,2}ד' ?(.+)", printed)
         if kind == 'side':
@@ -7103,6 +7134,8 @@ def _cr_values(units, paged, whole):
         else:
             if kind in _CR_MARK_RES and not (kind == 'chapter' and whole):
                 printed = _CR_MARK_RES[kind].sub('', printed)
+            elif coded and (values or marked):
+                printed = re.sub('^ס"(?=[א-ת])', '', printed)
             value = _pa_mz_number(printed.lstrip('"'))
             values.append({1: 'a', 2: 'b'}.get(value, value) if paged and values else value)  # "[לה, א]"
     return values
@@ -7117,8 +7150,16 @@ def corrected_address(target: str, correction, paged: bool = False):
     if place is None:
         return None
     parts = [int(part) if part.isdigit() else part for part in re.findall(r"\d+|[ab]", place['address'])]
-    for whole in (True,) if paged else (True, False) if place['title'].endswith('Psalms') else (False, True):
-        was, now = (_cr_values(units, paged, whole) for units in correction[3:])
+    old, new = correction[3:]
+    coded = place['title'].startswith('Shulchan Arukh')
+    if paged or place['title'].endswith('Psalms'):
+        ways = (True, False), (False, False)
+    elif old[0][0] == 'number' and new[0][0] == 'chapter' and re.match('[ובדמלכה]{0,2}פ"', new[0][1]):
+        return None  # "לאוין (כ"א) [פ"א]": 81, "(כ"ו) [פ"ו]": chapter 6
+    else:
+        ways = (False, False), (True, False), *([(False, True)] if coded else [])
+    for way in ways:
+        was, now = (_cr_values(units, paged, way[0], coded, way[1]) for units in (old, new))
         if None in was or None in now or parts[-len(was):] != was:
             continue
         fixed = parts[:-len(was)] + now

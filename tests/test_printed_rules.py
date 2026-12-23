@@ -1192,6 +1192,12 @@ class OwnedAddressTest(Library):
                 (['{בתהלים (פ"ו ט\'=>Psalms 86:9}) [פ"ט ז\'] ועוד'], ['Psalms 89:7']),
                 # The numbers of the link are not those corrected: which place it is is not known.
                 (['{בבראשית (ד\' ב\'=>Genesis 5:2}) [י"ז ז\'] ועוד'], []),
+                (['{בסוטה (ל ע"ב=>Sotah 30b}) [ע"א] ועוד'], ['Sotah 30a']),
+                (['{סוטה (ל\' ע"ב) [ל"א ע"א]=>Sotah 30b} ועוד'], ['Sotah 31a']),  # the model read over both
+                (['{סוטה (ל\' ע"ב) [ל"א ע"א]=>Sotah 31a} ועוד'], ['Sotah 31a']),
+                (['{בשו"ע או"ח (סימן קפ"ב=>Shulchan Arukh, Orach Chayim 182}) [ס"ה] ועוד'], ['Shulchan Arukh, Orach Chayim 182']),
+                (['{בכתובות (ע"ג ע"ב=>Ketubot 73b}) [ת"ש] ועוד'], ['Ketubot 73b']),  # a word
+                (['{בתהלים (קי"ט=>Psalms 119}) [קס"ה] ועוד'], ['Psalms 119']),  # no such psalm: the verse is added
                 # Another citation, and a side added.
                 (['({סוטה ח ע"א=>Sotah 8a}) [{שבת לא ע"א=>Shabbat 31a}]'], ['Sotah 8a', 'Shabbat 31a']),
                 (['{בסוטה (ח=>Sotah 8}) [ע"ב] ועוד'], ['Sotah 8'])):
