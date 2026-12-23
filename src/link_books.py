@@ -6624,7 +6624,7 @@ _TALMUD_TARGET_RE = re.compile(r"^(.+?) (\d+)([ab])(?::[\d:]+)?(?:-(\d+)([ab]))?
 
 
 def _numeral(letters: str) -> int | None:
-    values = [_GEMATRIA[c] for c in letters]
+    values = [_GEMATRIA[c] for c in re.sub("^ם", "ס", letters)]  # _numeral_letters
     if not values or len(values) > 3:
         return None
     # A numeral's letters never ascend ("קנג"); טו/טז are the one spelled exception.
@@ -24644,6 +24644,9 @@ def _pi_numeral(word):
     return re.fullmatch(r"[א-ת]{1,3}", word) is not None and _is_canonical_numeral(word)
 
 
+_PI_NUMBERS_RE = re.compile(r"[ ]*[א-ת]{1,3}(?:[\"'][א-ת]?)?(?:[ ,.:-]+[א-ת]{1,3}(?:[\"'][א-ת]?)?)+[ .:]*")
+
+
 def _pi_transparent(bracket):
     """Whether a bracket that gave no link surely cites nothing: "(בתמיה)", "[את]", "(ג)", "(נ"א דבר)"."""
     text = bracket.text[bracket.open + 1:bracket.close]
@@ -24932,6 +24935,8 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             walk.read_to = max(shut, walk.read_to)
             continue
         if opening is None:
+            if _PI_NUMBERS_RE.fullmatch(text, open_at + 1, close_at):
+                walk.verse = None  # "(ויקרא ד, ג) ... (טו כד)": an address of a book named earlier still
             if any(mark.start < raw_open or mark.end > shut for mark in inside) or not _pi_transparent(bracket):
                 works = _pi_printed_works(text, open_at + 1, close_at)
                 if not works:  # "בתהילים (פרק י"ב)", which may be the Midrash's

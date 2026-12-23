@@ -869,7 +869,9 @@ class OwnedAddressTest(Library):
         quote = words("Genesis 6:7")
         self.same((f'נאמר ({{בראשית ו, ו=>Genesis 6:6}}) וכן ({{שבת לא ע"א=>Shabbat 31a}}) אף שנאמר {quote} ({{@שם ז=>Genesis 6:7}}) ועוד',
                    'Genesis 6:6', 'Shabbat 31a', 'Genesis 6:7'))
-        self.assertEqual(self.targets(f'נאמר (בראשית ו, ו) וכן (שבת לא ע"א) אף שנאמר (שם ז) ועוד'), ['Genesis 6:6', 'Shabbat 31a'])
+        self.assertEqual(self.targets('נאמר (בראשית ו, ו) וכן (שבת לא ע"א) אף שנאמר (שם ז) ועוד'), ['Genesis 6:6', 'Shabbat 31a'])
+        self.assertEqual(self.targets(f'נאמר (בראשית ו, ו) וכן (שבת לא ע"א) והיה (טו כד) ונאמר {quote} (שם ז) ועוד'),
+                         ['Genesis 6:6', 'Shabbat 31a'])
 
     def test_a_sham_before_a_linked_item(self):
         self.assertEqual(self.targets('הנה ({שבת לא ע"א=>Shabbat 31a}) ועוד (שם; {בראשית ו, ו=>Genesis 6:6}) ועוד'),
