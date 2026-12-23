@@ -50,7 +50,10 @@ result or emits nothing instead of guessing.
   parenthesis, a quoted verse of that portion next to it
   (`_bp_quoted_verse`), or a line or bold heading that is the name alone
   (or with its special Shabbat / new month). A numeral-valued name
-  (`נח`, `צו`) alone counts only in bold.
+  (`נח`, `צו`) alone counts only in bold. A name of three letters or more
+  that a verse is announced from (`שנאמר (משפטים) כי תצא אש וגו'`,
+  `כתיב בתורה (נשא)`) needs no further proof; a two-letter one is also a
+  word or a chapter number (`שנאמר (נח) הלא פרוס`, Isaiah 58) and does.
 - `parenthesized_emendation`: in `(old) [new]` the parenthesized word is
   the reading the editor rejects, never a citation.
 - When a portion word is dropped, the ibid history it replaced is
@@ -59,16 +62,31 @@ result or emits nothing instead of guessing.
   that began before the last heading is never restored past it, whether
   the portion word or emendation came before the heading or after it
   (`_history_crosses_heading`).
-- `portion_ibid_ref`: a `(שם …)` after a dropped portion word continues
-  the book of that portion. Sefaria's reading is kept only when it is one
+- `portion_ibid_ref`: a `(שם …)` that prints numbers, after a dropped
+  portion word, continues the book of that portion only when that book is
+  also the work printed last before it (`printed_work`: the last citation
+  that printed its own title, or a tractate printed at a daf bracket,
+  linked or not). When another work, or one no citation could read, was
+  printed last, Sefaria's reading in the portion's book is not linked: only
+  the word that is no citation suggested it (`(מלכים א יז א) ... וירא -
+  ... (שם יט ג)`). When a heading lies between that print and the `שם`,
+  no printed work is known, and Sefaria's reading is linked only if its
+  verse holds the portion word itself. In both cases the words the line
+  explains outweigh what was printed before it: when the line opens with
+  distinctive words of the very verse the `שם` prints (`line_lemma_ref`:
+  `יעקב שלם - ... (שם לג יח)` is Genesis 33:18, not Exodus 33:18; `וירא ה'
+  כי שנואה לאה - ... (שם כט לא)` below a heading), it is linked. Sefaria's reading is kept only when it is one
   verse inside the portion and the address prints its chapter or the
   verse holds the lemma; a lemma of several words must be in the verse
   even then. After a dropped multi-word lemma, `lemma_ibid_agrees`
   requires an ibid that inherits the chapter (`(שם שם ה)`) to reach the
   lemma's verse (an ibid that prints its chapter passes); a citation that
   names its work is never that ibid, however many lines later it comes;
-  and a bare
-  `(שם)` after a dropped lemma at the start of a line is skipped. Verse comparisons use the
+  the check does not apply when the `שם` reaches the work printed last and
+  that is not the portion's book (`(שמואל ב יב א) ... (שם שם כה)`); and a
+  bare `(שם)` is skipped after a dropped lemma at the start of a line, and
+  wherever Sefaria reads it as the first verse of the dropped portion
+  (nobody printed that verse). Verse comparisons use the
   qeri (the ketiv is removed).
 
 ### Shulchan Arukh commentator notes, #7642 (`tests/test_sa_commentator_note.py`)
@@ -198,16 +216,42 @@ result or emits nothing instead of guessing.
   printed site or resolved citation. The decision is made as the record is
   emitted, before it becomes the `שם` antecedent: a moved record is the
   antecedent in the printed tractate, and a dropped one is no antecedent.
-  After a move, a citation whose tractate came from Sefaria's history
-  (`(שם ו' ע"א)`, `(דף ו' ע"א)`, `רש"י שם`) and that Sefaria read in the
-  refuted tractate, or in a commentary on it, is read at the same address
-  in the printed tractate (`_printed_correction_title`), and then passes
-  every ordinary check. When that address does not exist there, a `שם` is
-  not linked, while a bare daf keeps Sefaria's reading: no `שם` sends it
-  there, and the writer is back in his own tractate (`בזבחים בפרק דם
-  חטאת [צ"ד ע"ב] ... כדאמרינן [קנ"ב ע"א]` in a Shabbat compilation). A tractate printed at the citation itself, or the refuted
-  tractate's name printed again, governs instead. The state crosses
-  batches and checkpoints (`printed_correction`, `IBID_STATE_SCHEMA` 7).
+  After a move, the correction governs later citations while the
+  corrected record is their antecedent and no heading (tagged, or a plain
+  `<work>:` line) lies between them (`printed_correction_live`). It reaches
+  a citation Sefaria read in the refuted tractate, or in a commentary on
+  it, that points back to the antecedent: a `שם` (`(שם ו' ע"א)`, `רש"י
+  שם`, `בגמרא שם`), or a bare address right after `שם`/`התם` (`והתם [נ"ב
+  ע"ב]`). Its address is what the citation prints, completed from the
+  corrected antecedent, never a number Sefaria completed from the refuted
+  history (`printed_correction_ref`, `printed_daf_side`): `שם` alone is
+  the antecedent, `שם ע"ב` its daf at amud b, `שם ו' ע"א` daf 6a. A
+  chapter (`פ"ב`), an ambiguous `ד' ע"ב`, or an address the printed
+  tractate lacks gives no link; a chapter of the refuted tractate (`שם
+  בפרק החולץ`) keeps Sefaria's reading. A bare daf with no such word keeps
+  Sefaria's reading, judged by its own quotation like any untitled address
+  (`quote_sibling_ref`): the printed tractate having that daf is no
+  evidence (`דהתנן [ל"ט ע"ב] לא ילעוס חטין` is Pesachim 39b inside a
+  Menachot correction). A tractate printed at the citation itself, or the
+  refuted tractate's name printed again, governs instead.
+- A refuted reading is never continued, corrected or not: when the printed
+  tractate is not linked (it may be the day, `בשבת`; a section heading or a
+  writer owns it; it lacks the address), and below a heading, the state is
+  "refuted, nothing in its place", and a `שם` or `רש"י שם` that Sefaria
+  reads in the refuted tractate is not linked until another citation, unless
+  its own quotation proves another tractate at the printed address
+  (`quote_sibling_ref`; תשובות מהר"ם 974, `(שם ט"ז ע"א) בהדי זה חומר בשבועות
+  מבנדרים` is Nedarim 16a), which the next `שם` then continues. This
+  is decided where the citation is read, before any rule can drop it.
+- An address in a bracket right after a writer (`בפני יהושע בכתובות (דף
+  ז.)`, `ובהפלאה בכתובות (דף ז.)`) is the writer's page, not the Gemara's,
+  unless the Gemara is named after him (`קושית החתם סופר הנ"ל בהא דחולין
+  (דף ק' ע"ב)`, `הלכות בית הבחירה ... בגמ' דידן בפסחים (דף ס"ו ע"ב)`).
+- The state crosses batches and checkpoints (`printed_correction`,
+  `printed_work`, `IBID_STATE_SCHEMA` 8).
+- A tractate name that can only be the tractate (after `מס'` / `מסכת`, a
+  chapter's own name, or a name that is no common word) governs its
+  bracket without a quotation; `בשבת` alone still needs one.
 - `neutral_parenthesized_address`: a word that names no work before a
   complete bracketed address (`בפסוק (דברים ז, יב)`, `במדרש [שמו"ר א,
   כז]`), each word fitting only its own kind of work; it runs last, after
@@ -249,10 +293,33 @@ result or emits nothing instead of guessing.
   source labels and the history boundaries, so a plain `משנה תורה:` line
   that the labels read as a heading closes the restored history too, and
   the context probe flags such lines.
-- Incremental relink: a line that is a heading or holds an unplaced daf
-  address is flagged as moving the ibid context, and adding or removing
-  one forces the book's context probe to fail (full book), as an added
-  citation already did.
+- Fourth review: every book carries ibid context (`requires_book_context`
+  is true for any book). Sefaria reads every citation that prints no title
+  from its history, not only a `שם` (a bare `(דף ו' ע"א)` is the previous
+  citation's tractate), and so does the printed-tractate correction; the
+  old `שם`-token gate let a transport seam or a line plan change such a
+  link. It left out 445 of 8,372 books (27,157 of 8,068,680 lines); those
+  books are now resolved with their history across batches, are never
+  split between workers, and are reused line by line only through the
+  context probe. The printed-tractate correction stops at a heading, needs
+  a back-reference for a bare daf, and builds its address from the
+  printed parts (see Daf-only brackets above).
+- Own review before the fourth push. Instead of fixing the reported
+  examples one by one, the rules the reviews kept coming back to were
+  written as properties and checked on random books
+  (`tests/test_engine_invariants.py`): the output does not depend on batch
+  size or on a checkpoint; later lines never change earlier links; an
+  incremental relink equals the full one; a linked `שם` is in the work
+  printed last; the engine's own history never links below a heading; and a
+  character outside the BMP only moves offsets. Their common root was that
+  the tractate or work a line prints was recorded only when a link was
+  emitted, so every early exit lost it. It is now recorded where the
+  citation is read. Two independent adversarial reviews of the whole branch
+  found the remaining cases (each has a test).
+- Incremental relink: a line that is a heading, or prints a daf in any
+  bracket or fused to its `ד` (`moves_ibid_context`), is flagged as moving
+  the ibid context, and adding or removing one forces the book's context
+  probe to fail (full book), as an added citation already did.
 - `printed_daf_members` read the last character of the last character
   (`token[-1]...[-1]`), not of the token.
 - UTF-16 offsets in lines with characters outside the BMP are read from
@@ -270,17 +337,17 @@ result or emits nothing instead of guessing.
   re-run on every changed book and was identical to the published output
   (noise floor 0).
 
-Final engine (`engine_src=021924e8893e92bc`) against the published
-release, whole library (8,372 books): the first review's engine
-(`c63ab4440bfeab47`) run on every book (0 failed), plus the second and
-third reviews' changes, measured below on every book they can reach.
+Final engine (`engine_src=763a8f96e1bc12a5`) against the published release, whole
+library: every book was linked by the fourth review's engine (8,372 books,
+0 failed), and the 303 books its last two corrections can reach were linked
+again with the final one (see "Fourth review" below).
 
 | change | links |
 |---|---|
-| added | 83,365 |
-| removed | 7,075 |
-| re-targeted (same span) | 467 |
-| re-spanned (added / removed) | 1,252 / 973 |
+| added | 83,304 |
+| removed | 7,016 |
+| re-targeted (same span) | 452 |
+| re-spanned (added / removed) | 1,314 / 1,035 |
 
 Blind QA, in two rounds:
 
@@ -345,21 +412,19 @@ against Sefaria's text:
 - 2 are the second review's known changes (the Maharsham's 66:113 and
   Avnei HaEfod's 66:134, kept because the resolver read 134 and the words
   are in the citation's own sentence).
-- 24 re-targets are right: a `שם` or bare daf after a corrected tractate
-  now follows it (`בפסחים פרק מקום שנהגו [נ"א ע"א] ... והתם [נ"ב ע"ב]`
-  is Pesachim 52b, 9 times, not Bava Batra; `באלו עוברין [מ"ד ע"א]` is
-  Pesachim 44a; Bava Batra 57b, Chullin 78b and 94a, Avodah Zarah 29b,
-  32a, 37b and 67b, Shevuot 31a, Eruvin 102, and a misprinted daf now in
-  the right tractate, Zevachim).
+- 24 re-targets: a `שם` or bare daf after a corrected tractate followed it.
+  The fourth review keeps this for a `שם` / `התם` only (`בפסחים פרק מקום
+  שנהגו [נ"א ע"א] ... והתם [נ"ב ע"ב]` is Pesachim 52b, not Bava Batra); a
+  bare daf is Sefaria's reading again, right or wrong, as published.
 - 3 removals are wrong links: a `שם` after a record the printed tractate
   dropped no longer continues it (Shabbat 22b for Nedarim 22b, Pesachim
   44b for Avodah Zarah 44b; and Leviticus 3:1 for a Chullin baraita).
 - 6 re-targets move a wrong link to another wrong one (the writer meant
   his own tractate, and neither Sefaria's history nor the corrected one
   holds it).
-- 1 is a regression: `מפ' כל המנחות באות מצה [נ"ז ע"ב] ... וליתא דהתנן
-  [ל"ט ע"ב] לא ילעוס חטין` was Pesachim 39b and is now Menachot 39b; the
-  writer returns to the Pesachim sugya without a `שם`.
+- 1 was a regression, closed by the fourth review: `מפ' כל המנחות באות מצה
+  [נ"ז ע"ב] ... וליתא דהתנן [ל"ט ע"ב] לא ילעוס חטין` is Pesachim 39b, as
+  published, not Menachot 39b.
 
 The heading change moves no link in the library (the only plain heading
 line is in `אספקלריה אותיות נ - ת`). The 13/113 evidence bound, called on
@@ -367,8 +432,44 @@ every two-letter note (8,436) with the previous and the final code,
 changes only Avnei HaEfod without a resolver reading; with the resolver's
 reading, in the full run, it stays 66:134.
 
+### Fourth review
+
+The whole library was linked with the fix and compared with the third
+review's output: 188 links change (88 removed, 83 added, 17 re-targeted), each
+read in its text.
+
+- Added: mostly a chapter's own name with its daf (`פ' כלל גדול (ע"ד סע"א)`
+  is Shabbat 74a), which needs no quotation.
+- Removed: a bare `(שם)` read as the first verse of a portion, and a writer's
+  own page (`בקרן אורה בזבחים (דף כ"ד)`) read as the Gemara's.
+- Re-targeted: mostly bare dapim, back to the published reading.
+
+The measurement found these losses of right links, each closed with a test
+before the push:
+
+- Six verses of אספקלריה that the line's own opening words prove
+  (`line_lemma_ref`).
+- תשובות מהר"ם 974, Nedarim 16a: a `שם` proven by its own quotation.
+- באר יצחק 279 (Chullin 100b) and נחל איתן, הלכות אישות 70 (Pesachim 66b):
+  the Gemara named after a writer.
+
+The last three were fixed after the full run. The 303 books those two
+corrections can reach (a published Bavli link printed as a `שם` or a bare daf
+is gone, or anything changed against the third review) were linked again with
+the final engine (0 failed): exactly these three links came back and no other
+link moved.
+
+`--adopt-fingerprint` must not be used for this change: it moves the output.
+
 ## Not fixed (open)
 
+- A bare daf with no `שם` before it follows Sefaria's history, right or
+  wrong, exactly as in the published output (see Daf-only brackets).
+- A `שם` after a daf the model did not tag (`ביבמות דל"ג ... שם`) continues
+  the citation before that daf. In a sample of 22 of the library's 140 such
+  places the great majority are right: the untagged daf is usually an aside.
+- `תנן התם [daf]` is a common opening, and `התם` there points back to
+  nothing; only a live printed-tractate correction reads it as a back-reference.
 - A hyphen between chapter and verse (`(ויקרא כב-כד)`).
 - Two-word parasha names.
 - Verse quotations in the Talmud without an address (needs a QUOTATION

@@ -114,6 +114,16 @@ class BarePortionNameTest(unittest.TestCase):
         self.assertFalse(self.misread("לדבקה בו שנאמר (עקב) ובו תדבק:", "עקב", EIKEV))
         self.assertFalse(self.misread("ומיעוט שבחו בפניו שנ' (נח) נח איש צדיק תמים", "נח", NOACH))
 
+    def test_an_announced_portion_needs_no_long_quotation(self):
+        # Sefer Mitzvot Gadol: "שנאמר (משפטים) כי תצא אש וגו'".
+        self.assertFalse(self.misread("לדון בנזקי האש שנאמר (משפטים) כי תצא אש וגו':", "משפטים", MISHPATIM))
+        self.assertFalse(self.misread("קיימו מקרא שכתוב בתורה (קדושים), והייתם לי", "קדושים", KEDOSHIM))
+        # Not announced: the same short words prove nothing.
+        self.assertTrue(self.misread("לדון בנזקי האש (משפטים) כי תצא אש", "משפטים", MISHPATIM))
+        # A name of two letters is also a chapter number: Isaiah 58, Psalms 96.
+        self.assertTrue(self.misread("שנאמר (נח) הלא פרוס לרעב לחמך", "נח", NOACH))
+        self.assertTrue(self.misread("שנאמר (צו) שירו לה' שיר חדש", "צו", TZAV))
+
     def test_quoted_verse_before_the_name(self):
         self.assertFalse(self.misread("פוץ, ויפץ ד' אותם (נח). אוץ, אץ לך", "נח", NOACH))
 
@@ -380,7 +390,7 @@ class PortionIbidTest(unittest.TestCase):
         self.assertIsNone(self.ibid("שם כב ב", [("IBID", "שם"), ("NUMBERED", "כב"), ("NUMBERED", "ב")],
                                     [Verse("Genesis 22:2")], vayera, "וירא", ("בלק",)))
 
-    def test_same_chapter_or_bare_ibid_needs_the_lemma_in_the_verse(self):
+    def test_same_chapter_needs_the_lemma_and_a_bare_ibid_is_no_address(self):
         Verse = self.Verse
         vayigash = portion("Genesis", [44, 18], [47, 27], "Genesis 44:18-47:27")
         parts = [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יח")]
@@ -389,7 +399,9 @@ class PortionIbidTest(unittest.TestCase):
         self.assertIsNone(self.ibid("שם שם לא", [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "לא")],
                                     [Verse("Genesis 18:31")], vayera, "וירא", ("ה", "כי", "שנואה", "לאה")))
         miketz = portion("Genesis", [41, 1], [44, 17], "Genesis 41:1-44:17")
-        self.assertEqual(self.ibid("שם", [("IBID", "שם")], [Verse("Genesis 41:1")], miketz, "מקץ"), "Genesis 41:1")
+        # A bare "(שם)" prints no address: the verse is only the resolver's guess from the
+        # portion's first line, so nothing is linked.
+        self.assertIsNone(self.ibid("שם", [("IBID", "שם")], [Verse("Genesis 41:1")], miketz, "מקץ"))
 
     def test_named_citation_is_not_an_ibid(self):
         Verse = self.Verse
@@ -409,15 +421,16 @@ class PortionIbidBatchTest(unittest.TestCase):
                                  "Numbers 8:2": "דבר אל אהרן ואמרת אליו בהעלתך את הנרות"}).start()
         mock.patch.dict(BOOKS, {"Numbers": "דבר אל בני ישראל בהעלתך את הנרות"}).start()
 
-    def run_lines(self, lines, docs):
+    def run_lines(self, lines, docs, texts=None):
         from unittest import mock
         from test_recovery_evidence import Verse
         linker = types.SimpleNamespace(bulk_link=lambda *_a, **_k: docs)
         with mock.patch.object(link_books, "clause_names_elsewhere", return_value=False), \
-                mock.patch.object(link_books, "_bp_portion_text", lambda normal: ""):
+                mock.patch.object(link_books, "_bp_portion_text", lambda normal: (texts or {}).get(normal, "")):
             records, _ = link_books.process_batch(
                 linker, link_books.BookKey("Sefaria", "ספר"), [(i, line, None) for i, line in enumerate(lines)],
-                lambda _: None, context_ref_factory=Verse)
+                lambda _: None, context_ref_factory=Verse, heading_lines=link_books.heading_line_indices(
+                    [(i, line, None) for i, line in enumerate(lines)]))
         return [(r.line_index, r.target_ref) for r in records]
 
     @staticmethod
@@ -463,6 +476,29 @@ class PortionIbidBatchTest(unittest.TestCase):
         # Without the heading the restored history still links it.
         lines[1] = "ועוד דברים"
         self.assertEqual(self.run_lines(lines, docs), [(0, "Genesis 48:8"), (3, "Genesis 48:8")])
+
+    def test_the_lines_own_lemma_proves_the_verse_a_shem_prints(self):
+        # Aspaklaria א-מ 101951-101960: "<h4>מלבי"ם</h4> / וירא ה' כי שנואה לאה - ... (שם כט לא)".
+        # No work is known below the heading, and Genesis 29:31 is outside Vayera, yet the
+        # line explains that very verse.
+        from test_recovery_evidence import Verse, VERSES, citation
+        texts = {n: link_books.bare_portion_words(v) for n, v in VERSES.items()}
+        # 84626: "(שם לג יח)" may be Genesis or Exodus; "יעקב שלם" chooses.
+        for lemma, linked, others in (("וירא יוסף כי ישית", True, ()), ("וירא יוסף כי ישית", True, ("Leviticus 11:4",)),
+                                      ("וירא ה' כי שנואה", False, ()), ("וירא", False, ())):
+            lines = ["כתיב ויקח יוסף (בראשית מח יג)", "<h4>מלבי\"ם</h4>",
+                     lemma + " - ועוד בזה (שם מח יז)"]
+            docs = [types.SimpleNamespace(resolved_refs=[citation(lines[0], "בראשית מח יג", [
+                        ("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "יג")], refs=[Verse("Genesis 48:13")])]),
+                    types.SimpleNamespace(resolved_refs=[]),
+                    types.SimpleNamespace(resolved_refs=[
+                        citation(lines[2], "וירא", [("NAMED", "וירא")], refs=[
+                            self.portion("Genesis", (18, 1), (22, 24), "Genesis 18:1-22:24")]),
+                        citation(lines[2], "שם מח יז", [("IBID", "שם"), ("NUMBERED", "מח"), ("NUMBERED", "יז")],
+                                 refs=[Verse(n) for n in ("Genesis 48:17", *others)])])]
+            with self.subTest(lemma=lemma, others=others):
+                self.assertEqual(self.run_lines(lines, docs, texts),
+                                 [(0, "Genesis 48:13")] + ([(2, "Genesis 48:17")] if linked else []))
 
     def test_same_chapter_ibid_after_a_lemma_must_reach_its_verse(self):
         # Aspaklaria 52114: "וירא ה' - ... (שם שם ה)" after a misprinted "(בראשית יא ד)".
@@ -512,6 +548,113 @@ class PortionIbidBatchTest(unittest.TestCase):
             with self.subTest(span=span):
                 self.assertEqual([(r.line_index, r.target_ref) for r in records],
                                  [(1, "Genesis 48:8"), (2, "Genesis 48:13")])
+
+    def test_an_ibid_continues_the_printed_work_not_the_dropped_portions_book(self):
+        # Aspaklaria, Tanchuma Buber: "(במדבר ו ב) ... ויחי - ... (שם מח ח)". Only the word that is
+        # no citation gave Sefaria the book of Genesis; the "שם" is the printed one's.
+        # With nothing printed before it, no work is known for it at all.
+        from unittest import mock
+        from test_recovery_evidence import Verse, VERSES, citation
+        numbers = ("במדבר ו ב", [("NAMED", "במדבר"), ("NUMBERED", "ו"), ("NUMBERED", "ב")], "Numbers 6:2")
+        genesis = ("בראשית מח יג", [("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "יג")], "Genesis 48:13")
+        full = ("שם מח ח", [("IBID", "שם"), ("NUMBERED", "מח"), ("NUMBERED", "ח")], "Genesis 48:8")
+        bare = ("שם", [("IBID", "שם")], "Genesis 47:28")
+        opening = ("שם מז כח", [("IBID", "שם"), ("NUMBERED", "מז"), ("NUMBERED", "כח")], "Genesis 47:28")
+        for printed, ibid, linked in ((numbers, full, False), (genesis, full, True), (None, full, False),
+                                      (numbers, bare, False), (numbers, opening, False),
+                                      # ... unless the verse itself opens with the lemma.
+                                      (None, opening, True)):
+            lines = [f"ועוד דבר בזה ({printed[0]})" if printed else "ועוד דבר בזה", f"ויחי - עוד בענין זה ({ibid[0]})"]
+            first = [citation(lines[0], printed[0], printed[1], refs=[Verse(printed[2])])] if printed else []
+            docs = [types.SimpleNamespace(resolved_refs=first), types.SimpleNamespace(resolved_refs=[
+                citation(lines[1], "ויחי", [("NAMED", "ויחי")], refs=[
+                    self.portion("Genesis", (47, 28), (50, 26), "Genesis 47:28-50:26")]),
+                citation(lines[1], ibid[0], ibid[1], refs=[Verse(ibid[2])])])]
+            expected = ([(0, printed[2])] if printed else []) + ([(1, ibid[2])] if linked else [])
+            resolver = types.SimpleNamespace(_ibid_history=types.SimpleNamespace(last_refs=[]),
+                                             reset_ibid_history=lambda: None)
+            linker = types.SimpleNamespace(_ref_resolver=resolver, bulk_link=lambda texts, docs=docs, lines=lines, **_k: [
+                docs[lines.index(text)] for text in texts])
+            with mock.patch.dict(VERSES, {"Genesis 47:28": "ויחי יעקב בארץ מצרים שבע עשרה שנה"}), \
+                    mock.patch.object(link_books, "clause_names_elsewhere", return_value=False), \
+                    mock.patch.object(link_books, "_bp_portion_text",
+                                      lambda n: link_books.bare_portion_words(VERSES.get(n, ""))):
+                for cut in (0, 1):  # in one batch, and with the history carried between two
+                    context, found = link_books.IbidContext(), []
+                    rows = [(i, line, None) for i, line in enumerate(lines)]
+                    for batch in ([rows[:1], rows[1:]] if cut else [rows]):
+                        found += link_books.process_batch(
+                            linker, link_books.BookKey("Sefaria", "ספר"), batch, lambda _: None,
+                            context_ref_factory=Verse, ibid_context=context)[0]
+                    with self.subTest(printed=printed, ibid=ibid[0], cut=cut):
+                        self.assertEqual([(r.line_index, r.target_ref) for r in found], expected)
+
+
+    def test_a_bare_ibid_read_as_the_portions_first_verse_is_no_address(self):
+        # Aspaklaria 58185-58186: "... (קרח)" closes an excerpt and "... (שם)" the next one. The
+        # printed work is the portion's own book, yet no one printed Numbers 16:1.
+        from test_recovery_evidence import Verse, citation
+        lines = ["כתיב (בראשית מח יג) ועוד", "ועוד דבר אחר בזה. (ויחי)", "ועוד ענין אחר לגמרי. (שם)"]
+        for reading, linked in (("Genesis 47:28", False), ("Genesis 48:13", True)):
+            docs = [types.SimpleNamespace(resolved_refs=[citation(lines[0], "בראשית מח יג", [
+                        ("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "יג")], refs=[Verse("Genesis 48:13")])]),
+                    types.SimpleNamespace(resolved_refs=[citation(lines[1], "ויחי", [("NAMED", "ויחי")], refs=[
+                        self.portion("Genesis", (47, 28), (50, 26), "Genesis 47:28-50:26")])]),
+                    types.SimpleNamespace(resolved_refs=[citation(lines[2], "שם", [("IBID", "שם")],
+                                                                  refs=[Verse(reading)])])]
+            from test_recovery_evidence import VERSES
+            from unittest import mock
+            with self.subTest(reading=reading), mock.patch.dict(VERSES, {"Genesis 47:28": "ויחי יעקב בארץ מצרים"}):
+                self.assertEqual(self.run_lines(lines, docs),
+                                 [(0, "Genesis 48:13")] + ([(2, reading)] if linked else []))
+
+    def test_a_lemma_of_another_book_does_not_judge_the_printed_work(self):
+        # Aspaklaria נ-ת 10662: "(שמואל ב יב א) ... וישלח ביד נתן הנביא ... (שם שם כה)".
+        from test_recovery_evidence import Verse, citation
+        for word, book, first, last, normal, linked in (
+                ("ויחי", "Leviticus", (14, 1), (15, 33), "Leviticus 14:1-15:33", True),
+                ("ויחי", "Genesis", (47, 28), (50, 26), "Genesis 47:28-50:26", False)):
+            lines = ["כתיב (בראשית מח ח) ועוד", f"{word} ביד נתן הנביא - ועוד בזה (שם שם יג)"]
+            docs = [types.SimpleNamespace(resolved_refs=[citation(lines[0], "בראשית מח ח", [
+                        ("NAMED", "בראשית"), ("NUMBERED", "מח"), ("NUMBERED", "ח")], refs=[Verse("Genesis 48:8")])]),
+                    types.SimpleNamespace(resolved_refs=[
+                        citation(lines[1], word, [("NAMED", word)], refs=[self.portion(book, first, last, normal)]),
+                        citation(lines[1], "שם שם יג", [("IBID", "שם"), ("IBID", "שם"), ("NUMBERED", "יג")],
+                                 refs=[Verse("Genesis 48:13")])])]
+            with self.subTest(book=book):
+                self.assertEqual(self.run_lines(lines, docs),
+                                 [(0, "Genesis 48:8")] + ([(1, "Genesis 48:13")] if linked else []))
+
+    def test_what_was_printed_above_a_heading_is_another_sources(self):
+        # Aspaklaria 3005: under "<h4>בעל הטורים</h4>", "וירא - נמולו אתו ... (שם יח א)" is
+        # Genesis 18:1 (the verse holds "וירא"), whatever the author above cited last.
+        from unittest import mock
+        from test_recovery_evidence import Verse, VERSES, citation
+        for heading, address, expected in (
+                ("<h4>בעל הטורים</h4>", ("מז", "כח", "Genesis 47:28"), [(0, "Numbers 6:2"), (2, "Genesis 47:28")]),
+                ("<h4>בעל הטורים</h4>", ("מח", "ח", "Genesis 48:8"), [(0, "Numbers 6:2")]),
+                ("ועוד דברים", ("מז", "כח", "Genesis 47:28"), [(0, "Numbers 6:2")])):
+            chapter, verse, target = address
+            lines = ["ועוד דבר בזה (במדבר ו ב)", heading, f"ויחי - עוד בענין זה (שם {chapter} {verse})"]
+            docs = [types.SimpleNamespace(resolved_refs=[citation(lines[0], "במדבר ו ב", [
+                        ("NAMED", "במדבר"), ("NUMBERED", "ו"), ("NUMBERED", "ב")], refs=[Verse("Numbers 6:2")])]),
+                    types.SimpleNamespace(resolved_refs=[]),
+                    types.SimpleNamespace(resolved_refs=[
+                        citation(lines[2], "ויחי", [("NAMED", "ויחי")], refs=[
+                            self.portion("Genesis", (47, 28), (50, 26), "Genesis 47:28-50:26")]),
+                        citation(lines[2], f"שם {chapter} {verse}", [
+                            ("IBID", "שם"), ("NUMBERED", chapter), ("NUMBERED", verse)], refs=[Verse(target)])])]
+            linker = types.SimpleNamespace(bulk_link=lambda *_a, docs=docs, **_k: docs)
+            with mock.patch.dict(VERSES, {"Genesis 47:28": "ויחי יעקב בארץ מצרים שבע עשרה שנה"}), \
+                    mock.patch.object(link_books, "clause_names_elsewhere", return_value=False), \
+                    mock.patch.object(link_books, "_bp_portion_text",
+                                      lambda n: link_books.bare_portion_words(VERSES.get(n, ""))):
+                records, _ = link_books.process_batch(
+                    linker, link_books.BookKey("Sefaria", "ספר"), [(i, line, None) for i, line in enumerate(lines)],
+                    lambda _: None, context_ref_factory=Verse)
+            with self.subTest(heading=heading, address=address):
+                self.assertEqual([(r.line_index, r.target_ref) for r in records], expected)
+
 
 class RestoredHistoryStopsAtUnplacedAddressTest(unittest.TestCase):
     def test_unplaced_daf_after_a_restore_ends_the_chain(self):

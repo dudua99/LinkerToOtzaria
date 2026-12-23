@@ -631,6 +631,14 @@ _CONTEXT_QUOTES = "\"'\u05f3\u05f4\u2018\u2019\u201c\u201d\u201e`\u00b4"
 _CONTEXT_UNPLACED_DAF_RE = re.compile(
     r"\(\s*(?:דף\s+|ד[" + _CONTEXT_QUOTES + r"]\s+)?[א-ת]{1,3}[" + _CONTEXT_QUOTES + r"]?[א-ת]?\s*"
     r"(?:ע[" + _CONTEXT_QUOTES + r"]\s*[אב]|עמוד\s+[אב]|[.:])\s*\)")
+# A superset of every site of link_books.printed_bracket_sites and fused_daf_sites: a daf bracket
+# ("(דף קל"ח)", "[מ"ו ב']", "(ו, ב)") or a fused daf ("ביבמות דל"ג"). A tractate printed at one
+# is the work printed last for a later "שם" (process_batch's printed_work), tagged or not.
+_CONTEXT_PRINTED_DAF_RE = re.compile(
+    r"[(\[]\s*(?:(?:דף|ד[" + _CONTEXT_QUOTES + r"])\s*[א-ת]|[א-ת" + _CONTEXT_QUOTES + r"]{1,5}\s*"
+    r"(?:[.:]|,?\s*[רס]?ע[" + _CONTEXT_QUOTES + r"]|,\s*[אב]|\s[אב][" + _CONTEXT_QUOTES + r"]))"
+    r"[^()\[\]]{0,16}[)\]]"
+    r"|\sד(?:ק[ט-צ]?|[ט-צ])[" + _CONTEXT_QUOTES + r"][א-צ](?![א-ת])")
 
 
 def moves_ibid_context(content: str) -> bool:
@@ -638,7 +646,8 @@ def moves_ibid_context(content: str) -> bool:
 
     A heading ends the history (no "שם" reaches back across it), as does a plain
     "<work>:" line that the book's tagged headings make one, and a printed daf
-    address no citation placed ends a restored one (link_books.process_batch). A
+    address no citation placed ends a restored one, and a tractate printed at a daf is
+    the work printed last (link_books.process_batch). A
     context probe may reuse an unchanged line only if no such line was added, dropped
     or moved, so these lines are flagged with the entity lines. A superset is safe:
     it only sends more books through a whole-book pass.
@@ -646,10 +655,8 @@ def moves_ibid_context(content: str) -> bool:
     content = content or ""
     if _CONTEXT_HEADING_RE.match(content) or _plain_section_work(content) is not None:
         return True  # a plain "<work>:" line may be a heading (plain_section_heading_lines)
-    if "(" not in content:
-        return False
-    plain = _CONTEXT_POINTING_RE.sub("", _CONTEXT_TAG_RE.sub(" ", content))
-    return bool(_CONTEXT_UNPLACED_DAF_RE.search(plain))
+    plain = " " + _CONTEXT_POINTING_RE.sub("", _CONTEXT_TAG_RE.sub(" ", content))
+    return bool(_CONTEXT_UNPLACED_DAF_RE.search(plain) or _CONTEXT_PRINTED_DAF_RE.search(plain))
 
 
 def requires_book_context(current_rows: list[tuple[int, str, str]]) -> bool:

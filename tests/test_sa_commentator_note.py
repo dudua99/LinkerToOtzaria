@@ -113,6 +113,39 @@ class SaCommentatorNoteTest(unittest.TestCase):
         self.assertLinks("ולק\"מ וכמ\"ש בש\"ך ס\"ק ה' ע\"ש", "בש\"ך ס\"ק ה'", f'{SK_YD} 371:5')
         self.assertLinks("ולק\"מ. ט\"ז ס\"ק ט\"ז. ש\"ך", "ט\"ז ס\"ק ט\"ז", f'{TZ_YD} 371:16')
 
+    def test_a_place_just_outside_the_bracket_is_the_notes_place(self):
+        for text, anchor in (
+            ("ועיין בסי' ק\"י (ש\"ך ס\"ק ה') מה שכתב", "ש\"ך ס\"ק ה'"),
+            ("ועיין בסי' ק\"י סעיף ב' [בש\"ך ס\"ק ה']", "בש\"ך ס\"ק ה'"),
+            ("(סי' ק\"י) בט\"ז ס\"ק ג' כתב", "בט\"ז ס\"ק ג'"),
+            ("ועיין בסי' ק\"י (סעיף ב') בש\"ך ס\"ק ה'", "בש\"ך ס\"ק ה'"),
+            ("ע' בסי' שאח\"ז (ש\"ך סק\"ה)", "ש\"ך סק\"ה"),
+            ("ועיין בחו\"מ (ש\"ך ס\"ק ה')", "ש\"ך ס\"ק ה'"),
+        ):
+            self.assertIsNone(find(text, anchor), text)
+        # A direction alone is still this siman ("העתקתיו לקמן (ש"ך ס"ק ס"א)", Rabbi Akiva Eger YD 190).
+        self.assertLinks("העתקתיו לקמן (ש\"ך ס\"ק ה')", "ש\"ך ס\"ק ה'", f'{SK_YD} 371:5')
+        # A sentence that names no place, or an earlier one, leaves the source's own siman.
+        self.assertLinks("ולק\"מ וכן כתבו (ש\"ך ס\"ק ה')", "ש\"ך ס\"ק ה'", f'{SK_YD} 371:5')
+        self.assertLinks("עיין סי' ק\"י. וכן כתבו (ש\"ך ס\"ק ה')", "ש\"ך ס\"ק ה'", f'{SK_YD} 371:5')
+
+    def test_ateret_zekenim_is_not_the_taz(self):
+        for text in ("ועיין בעט\"ז ס\"ק ג'", "והעט\"ז ס\"ק ג'"):
+            self.assertIsNone(find(text, text.split()[-3] + " ס\"ק ג'"), text)
+        for word in ("עט\"ז", "ועט\"ז", "ועבט\"ז"):
+            self.assertLinks(f"ולק\"מ {word} ס\"ק ג'", f"{word} ס\"ק ג'", f'{TZ_YD} 371:3')
+
+    def test_an_unnamed_note_is_the_sources_own_base_commentators(self):
+        text = "(ס\"ק ג) ויחתוך הפת קודם הברכה"
+        with mock.patch.object(lb, '_qe_may_prove', return_value=True), \
+                mock.patch.object(lb, '_qe_holds_run', return_value=False), \
+                mock.patch.object(lb, 'quote_evidence', return_value=NS(proves=True)):
+            oc = ('Shulchan Arukh, Orach Chayim',)
+            taz = lb.sa_comment_opening_note(text, [], source('Levushei Serad', oc), NoteRef)
+            self.assertEqual(taz[0].normal(), 'Turei Zahav on Shulchan Arukh, Orach Chayim 371:3')
+            self.assertIsNone(lb.sa_comment_opening_note(
+                text, [], source('Machatzit HaShekel on Orach Chayim', oc + ('Magen Avraham',)), NoteRef))
+
     def test_numerals_are_not_the_taz_or_the_shakh(self):
         for text, anchor in [
             ("עיין סימן ט\"ז ס\"ק ג' שם", "ט\"ז ס\"ק ג'"),
