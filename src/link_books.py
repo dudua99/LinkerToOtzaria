@@ -6958,6 +6958,9 @@ def _cr_units(text):
                 kind = 'law' if units and units[-1][0] == 'chapter' or unit[0][0] == 'ה' else 'number'
             if kind in ('number', 'page') and _pa_mz_number(unit['daf'] if kind == 'page' else unit[0]) is None:
                 break
+            if kind not in ('side', 'number', 'page') and '"' in unit[0].partition(' ')[2] and (
+                    _pa_mz_number(unit[0].rpartition(' ')[2]) is None):
+                break  # "בפ' מהג"מ", "מהל' נזק"מ": the name of hilkhot, but "בפרק בתרא"
             units.append((kind, unit[0]))
             pos = unit.end()
             if kind == 'number' and re.match(":[א-ת]", text[pos:pos + 2]):
