@@ -110,6 +110,17 @@ class CutCommentatorTest(OtherWorkCase):
                 self.assertEqual(lb.cut_commentator_misread(Ref(target), text, text.index('משני' if 'משני' in text else 'משנה'),
                                                             len(text)), misread)
 
+    def test_the_model_tagged_the_address_alone(self):
+        for text, anchor, target, misread in (
+                ('(וראה כסף משנה תרומות ג ו)', 'תרומות ג ו', 'Mishnah Terumot 3:6', True),
+                ('הכסף משנה (שבת יב ב)', 'שבת יב ב', 'Mishnah Shabbat 12:2', True), ('המגיד משנה (שבת ב. ב.)', 'שבת ב', 'Shabbat 2a', True),
+                ('(כסף משנה; תרומות ג ו)', 'תרומות ג ו', 'Mishnah Terumot 3:6', False),
+                ('ובכסף משנה (משנה תרומות ג ו)', 'משנה תרומות ג ו', 'Mishnah Terumot 3:6', False),
+                ('בדין לחם משנה (שבת קיז ע"ב)', 'שבת קיז', 'Shabbat 117b', False), ('(ראה משנה תרומות ג ו)', 'תרומות ג ו', 'Mishnah Terumot 3:6', False)):
+            with self.subTest(text=text):
+                at = text.index(anchor)
+                self.assertEqual(lb.cut_commentator_misread(Ref(target), text, at, at + len(anchor)), misread)
+
 
 class SamekhMisprintTest(OtherWorkCase):
     def test_a_final_mem_that_opens_a_numeral(self):

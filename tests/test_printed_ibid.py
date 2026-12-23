@@ -408,6 +408,20 @@ class OlderCitationTest(Fixture):
             with self.subTest(ibid=ibid):
                 self.assertEqual(self.after_a_verse_it_saw(ibid, stale), ['Isaiah 17:5', expected])
 
+    def test_a_number_the_resolver_took_from_an_older_book_is_read_as_printed(self):
+        """The model may miss an address, tag it for a resolver that fails on it, or find it: "(שם X)" is one place."""
+        text = 'אמרו (סוטה ז.) דבר, ונאמר (שבת לא ע"א) דבר, ועוד (שם לג ע"ב) דבר'
+        sota = (0, 'סוטה ז.', [('NAMED', 'סוטה'), ('NUMBERED', 'ז.')], ['Sotah 7a'])
+        named = [('NAMED', 'שבת'), ('NUMBERED', 'לא'), ('NUMBERED', 'ע"א')]
+        parts = [('IBID', 'שם'), ('NUMBERED', 'לג'), ('NUMBERED', 'ע"ב')]
+        for number, ner in enumerate((
+                [], [sota], [sota, (0, 'שבת לא ע"א', named, [])], [sota, (0, 'שם לג ע"ב', parts, ['Sotah 33b'])],
+                [sota, (0, 'שבת לא ע"א', named, []), (0, 'שם לג ע"ב', parts, ['Sotah 33b'])],
+                [(0, 'שבת לא ע"א', named, []), (0, 'שם לג ע"ב', parts, ['Berakhot 33b'])],
+                [sota, (0, 'שבת לא ע"א', named, ['Shabbat 31a']), (0, 'שם לג ע"ב', parts, ['Shabbat 33b'])])):
+            with self.subTest(number):
+                self.assertEqual(sorted(self.targets(text, ner=ner)), ['Shabbat 31a', 'Shabbat 33b', 'Sotah 7a'])
+
     def test_a_reading_this_engine_corrected_is_not_the_antecedent(self):
         """The resolver's history holds its own reading, not the link made of it."""
         named = [('NAMED', 'שבת'), ('NUMBERED', "ד'"), ('NUMBERED', 'ע"ב')]
@@ -473,10 +487,42 @@ class OlderCitationTest(Fixture):
         for between, kept in (
                 ('(שם פרק תשעים)', False), ('(כ"ב ע"ב)', False), ('עיין סוטה דף ט ע"א', False), ('עיין סוטה ט, ע"א', False),
                 ('עיין שבת דף ט ע"א', False), ('עיין שבת דף ל"א ע"ב', True), ('(בתמיה)', True), ('ועוד אמרו', True),
-                ('ומסכת סוטה', True)):
+                ('ומסכת סוטה', True), ('עיין סוטה ט.', False), ('עיין שבת ל"א.', True), ('ואסור בשבת לא.', True)):
             with self.subTest(between=between), mock.patch.object(lb, '_tractate_names', lambda: {'סוטה': 'Sotah', 'שבת': 'Shabbat'}):
                 self.assertEqual(self.walked(f'ועוד {between} דבר ועוד (שם) דבר', ('(שם)', 'Shabbat 31a', True))[0],
                                  [] if kept else [('(שם)', None)])
+
+    def test_what_follows_the_ibid_in_its_bracket_does_not_save_it(self):
+        for ibid in ('(שם; סוטה ח.)', '(שם ברש"י)', '(שם)'):
+            for between, kept in (('(כ"ב ע"ב)', False), ('ועוד', True)):
+                with self.subTest(ibid=ibid, between=between):
+                    marks = [('שם', 'Shabbat 31a', True)] + [('סוטה ח.', 'Sotah 8a', False)] * ('סוטה' in ibid)
+                    self.assertEqual(self.walked(f'ועוד {between} דבר ועוד {ibid} דבר', *marks)[0], [] if kept else [('שם', None)])
+
+    def test_a_page_in_running_words_on_the_line_before(self):
+        ibid = [(2, 'שם', [('IBID', 'שם')], ['Shabbat 31a'])]
+        with mock.patch.object(lb, '_tractate_names', lambda: {'סוטה': 'Sotah', 'שבת': 'Shabbat'}):
+            for line, kept in (('עיין סוטה דף ט ע"א ועוד', False), ('(דבר) ועיין סוטה ט. ועוד', False), ('עיין שבת דף ל"א ע"א', True),
+                               ('סתם שורה', True)):
+                with self.subTest(line=line):
+                    found = self.targets('אמרו (שבת לא ע"א) דבר', line, 'ועוד דבר (שם) דבר', ner=[self.NAMED, *ibid])
+                    self.assertEqual(found, ['Shabbat 31a'] * (1 + kept))
+
+    def test_an_ibid_before_a_linked_item_after_a_comma(self):
+        for text, expected in (('ועוד (שם ט., סוטה ח.) דבר', ['Shabbat 9a']), ('ועוד (שם ט.; סוטה ח.) דבר', ['Shabbat 9a']),
+                               ('ועוד (שם, סוטה ח.) דבר', [])):  # there, in Sotah
+            with self.subTest(text=text):
+                self.assertEqual(self.walked(text, ('סוטה ח.', 'Sotah 8a', False)), ([], expected))
+
+    def test_the_tractate_discussed_past_one_cited_on_the_way(self):
+        """Only the words quoted bring "שם" back over the tractate cited last, and never "(שם ע"ב)" from its own page."""
+        text = 'אמרו (שבת לא ע"א) דבר ועיין (סוטה ז.) דבר, ועוד ({}) דבר'
+        for ibid, quoted, expected in (('שם לג.', {}, 'Sotah 33a'), ('שם לג.', {'Shabbat 33a': 2}, 'Shabbat 33a'),
+                                       ('שם לג.', {'Shabbat 33a': 2, 'Sotah 33a': 2}, 'Sotah 33a'),
+                                       ('שם ע"ב', {'Shabbat 31b': 2}, 'Sotah 7b'), ('שם ז:', {'Shabbat 7b': 2}, 'Sotah 7b')):
+            self.quoted = quoted
+            with self.subTest(ibid=ibid, quoted=quoted):
+                self.assertEqual(self.targets(text.format(ibid)), ['Shabbat 31a', 'Sotah 7a', expected])
 
     def test_a_lone_ibid_goes_on_from_a_siman_the_resolver_read(self):
         """The unplaced address before the siman does not matter after it."""

@@ -57,7 +57,7 @@ lacks another owner's text on it. `חזו"א (יו"ד סי' פ"א)` is not the S
 and a number is the code, whenever a tractate's name is also that of hilkhot and the code holds the place. It is the
 commentary on the Mishnah where that is named beside it (`בפיה"מ`, `פירש הרמב"ם`), where the number is marked as a
 mishnah (`מ"ד`), where the quotation is the commentary's, or where there are no such hilkhot (`אהלות`). A chapter
-alone is either, and is not linked. Right after `בפיה"מ`, `(שבת פ"ג)` is never the code, unless `הל'` is printed in the bracket.
+alone is the code's too. Right after `בפיה"מ`, `(שבת פ"ג)` is never the code, unless `הל'` is printed in the bracket.
 
 Whose numbers they are, further:
 
@@ -233,14 +233,19 @@ All counts are of the last full run (2,831,110 records).
   `שם` that a rule dropped is such a citation too. After a heading no new `שם` link goes back to what stands before it; the
   resolver's own are left as they are. A footnote has a
   chain of its own, and the text goes on after it from where it stood before it. An address in running words
-  (`עיין סוטה דף ט ע"א`) that was not linked puts the place in doubt.
+  (`עיין סוטה דף ט ע"א`, `עיין סוטה ט.`) that was not linked puts the place in doubt, and a `(שם)` alone after it, on that line or
+  the next, never goes back over it.
 - An address that names its work but gives no place (`(סוטה פ"ב)`, which may be the Gemara's
   chapter or the Mishnah's; `בתהלים (פרק ה)`) hides the older one: until the next place, a `שם` is
   linked only in one of those works, or with a proof (`_PrintedPlace.beyond`); a `(שם)` alone is that unplaced address,
   and needs the proof in any work.
 - `(במדבר ה, ג) ... (מכות יג.) ... (שם ב)` is the verse cited before the page only where its own words, three or more, stand
-  beside the bracket.
-- `(שם; רמ"א יו"ד רמב, טז)` with the Rema linked: the `שם` is read as if it stood in a bracket of its own.
+  beside the bracket. So too the page of the tractate discussed, past another one cited on the way (`(שבועות מז.) ... (ב"מ צז:)
+  ... (שם מח.)`), when the words quoted are not on the page of the last one; `(שם ע"ב)` is always the other side of the last page.
+- `(שם; רמ"א יו"ד רמב, טז)`, `(שם ט., סוטה ח.)`: each item between semicolons is read as if it stood in a bracket of its own,
+  for a new link and for the resolver's; after a comma, only a `שם` with an address of its own (`(שם, סוטה ח.)` is there, in Sotah).
+- `(שם לג ע"ב)` that the resolver took from an older book, because it failed on the address before it or never saw it, and that
+  was refused for that, is read by what is printed, as if it had no link (`_NUMBERED_SHAM_RE`).
 - `וה"ה (שם)`, `והכס"מ (שם)` after a citation that was not placed: who wrote on the Rambam proves the resolver's link to the
   Rambam (`_pi_on_the_code`).
 - A `שם` after a Shulchan Arukh siman is left to the resolver: about 260 such brackets in the

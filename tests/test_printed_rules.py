@@ -818,6 +818,7 @@ class PrintedFormsTest(Library):
          ['Jerusalem Talmud Ketubot 2:3', 'Pirkei Avot 5', 'Proverbs 19:5']),
         ('הנה (ראה ערך הדחה; שבת ח ב; ומקורות נוספים) ועוד', ['Shabbat 8b']),
         ('הנה (רמב"ם גזרות פ"ב; שבת ל ב; ועוד מקורות) ועוד', []),  # or Hilkhot Shabbat 30:2
+        ('הנה (ראה רמב"ם גזרות פ"ב; וכן עיין שבת ח ב) ועוד', []), ('הנה (ראה רמב"ם גזרות פ"ב; ועיין גם שבת ח ב) ועוד', []),
         ('הנה (רמב"ם גזרות פ"ב; יבמות ל ב; ועוד מקורות) ועוד', ['Yevamot 30b']),  # there are no such hilkhot
         ('הנה (רמב"ם שם; ירושלמי ברכות פ"א ה"ב; ועוד) ועוד', ['Jerusalem Talmud Berakhot 1:2']),
         ('הנה (רמב"ם שם; עיין בראשית ה, ג; ועוד) ועוד', ['Genesis 5:3']),
@@ -979,6 +980,8 @@ class OwnedAddressTest(Library):
         self.assertEqual(self.targets('נאמר (בראשית ו, ו) וכן (שבת לא ע"א) אף שנאמר (שם ז) ועוד'), ['Genesis 6:6', 'Shabbat 31a'])
         self.assertEqual(self.targets(f'נאמר (בראשית ו, ו) וכן (שבת לא ע"א) והיה (טו כד) ונאמר {quote} (שם ז) ועוד'),
                          ['Genesis 6:6', 'Shabbat 31a'])
+        self.assertEqual(self.targets(f'נאמר (בראשית ו, ו) וכן (שבת לא ע"א) והיה (כל זה) ונאמר {quote} (שם ז) ועוד'),
+                         ['Genesis 6:6', 'Shabbat 31a', 'Genesis 6:7'])
 
     def test_a_sham_before_a_linked_item(self):
         self.assertEqual(self.targets('הנה ({שבת לא ע"א=>Shabbat 31a}) ועוד (שם; {בראשית ו, ו=>Genesis 6:6}) ועוד'),
