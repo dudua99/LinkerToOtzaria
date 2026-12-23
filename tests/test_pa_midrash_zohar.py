@@ -182,6 +182,46 @@ class MidrashTest(_Case):
                     ('פירש מהרז"ו שם (ב"ר פס"ג ב\')',), ('וכתב הנזר הקדש (ב"ר פס"ג ב\')',),
                     ('כמו שאמר רבי יוסף (ב"ר פס"ג ב\')', 'Bereshit Rabbah 63:2')))
 
+    def test_name_before_the_bracket(self):
+        self.check((
+            ('ובפרקי דרבי אליעזר (פרק לד) אין', 'Pirkei DeRabbi Eliezer 34'),
+            ('ובאבות דרבי נתן (פי"ז): וכל', 'Avot DeRabbi Natan 17'), ('במדרש תהלים (פרק ה)', 'Midrash Tehillim 5'),
+            ('בבראשית רבה (ח, ה)', 'Bereshit Rabbah 8:5'), ('שבשמו"ר [פ"ג ט\']', 'Shemot Rabbah 3:9'),
+            ('הבראשית רבה (פרשה ח), ובב"ר שם (פי"ב ג\')', 'Bereshit Rabbah 8', 'Bereshit Rabbah 12:3'),
+            ('בשמות רבה (פ"א; ג, ט)', 'Shemot Rabbah 1', 'Shemot Rabbah 3:9'),
+            ('המדרש רבה ויקרא (פי"א)', 'Vayikra Rabbah 11'), ('במד"ר (וארא פ"ז)', 'Shemot Rabbah 7'),
+            ('בשמות רבה (ג)', 'Shemot Rabbah 3'), ('בב"ר (בראשית פרשה ח)', 'Bereshit Rabbah 8'),
+            ('במ"ר (שמות ג, ט)', 'Shemot Rabbah 3:9'), ('בשמות רבה (שמות ג, ט)',), ('בב"ר (בראשית מ"ט)',),  # the verse
+            ('בב"ר (פ"ד ה)',), ('בב"ר (יב, יז)',),  # as "(ב"ר פ"ד ה)", "(ב"ר יב, יז)"
+            ('וברבה (פ"א)',), ('רב ספרא (פ"ח)',), ('בספרי (פ"ח)',), ('באבות (פ"ב)',), ('בב"ר וכן פירש רש"י (ח, ה)',),
+            ('בש"ר (ב) יוחאי',), ('בש"ר (כ"ח:)',), ('כתב המתנות כהונה בב"ר (ח, ה)',), ('בב"ר (שם)',),
+            ('בבראשית רבה (סוטה ה.)',), ('בב"ר (ח, ה ובהערה)',),
+        ), lb.midrash_named_citations)
+        self.assertEqual(self.cites('\U0001F600 ב<b>ב״ר</b>&nbsp;(ח, ה) ועוד', lb.midrash_named_citations),
+                         [('ב״ר</b>&nbsp;(ח, ה)', 'Bereshit Rabbah 8:5')])
+
+    def test_midrash_rabbah_without_its_book_must_be_proven(self):
+        cases = 'במ"ר (פ"ז)', 'במד"ר (ז, ד)', 'במדרש רבה (פ"ז)', 'ובמד"ר שם (פ"ז)'
+        self.check([(text,) for text in cases], lb.midrash_named_citations)
+        self.proven = ('Shemot Rabbah 7', 'Shemot Rabbah 7:4')
+        for text in cases:
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text, lb.midrash_named_citations)[0][1][:15], 'Shemot Rabbah 7')
+
+    def test_a_midrash_named_before_the_bracket_governs_its_numbers(self):
+        for text, numbers, wrong, right in (
+                ('ובפרקי דר\' אליעזר (פרק לד) אין', 'פרק לד', 'Exodus 34', 'Pirkei DeRabbi Eliezer 34'),
+                ('דבב"ר [ח, ה] אמר', 'ח, ה', 'Isaiah 8:5', 'Bereshit Rabbah 8:5'),
+                ('באבות דרבי נתן (פל"א מ"ג) אמר', 'פל"א מ"ג', 'Genesis 31:43', False),
+                ('במ"ר (פי"א, ב) אמר', 'פי"א, ב', 'Genesis 11:2', False),
+                ('בבראשית רבה (ח, ה) אמר', 'ח, ה', 'Bereshit Rabbah 8:5', None),
+                ('בת"כ (וע"ע ב"ב ק"כ א\') אמר', 'ב"ב ק"כ א\'', 'Bava Batra 120a', None),  # a work of its own
+                ('ולשון תורת כהנים (בהר כה, לט) אמר', 'בהר כה, לט', 'Leviticus 25:39', None)):
+            with self.subTest(text=text), mock.patch.object(lb, '_qe_holds_run', lambda *_: False):
+                start = text.index(numbers)
+                found = lb.named_book_ref(text, start, start + len(numbers), _Ref(wrong), lb.named_before_readings(text, _Ref))
+                self.assertEqual(found and found[2].normal(), right)
+
 
 class ZoharTest(_Case):
     def test_forms(self):

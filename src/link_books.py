@@ -4025,6 +4025,7 @@ def process_batch(
                 (printed_address_citations, (), {
                     'rejected': rejected, 'tagged': [rr.raw_entity.span.range for rr in doc.resolved_refs]}),
                 (mishnah_named_citations, (), {'rejected': rejected}),
+                (midrash_named_citations, (), {'rejected': rejected}),
                 (zohar_name_citations, (), {'rejected': rejected}),
                 (tanakh_name_before_citations, resolved_spans, {})):
             for start, end, ref in cites(
@@ -20772,7 +20773,7 @@ def named_before_readings(content, ref_factory, *, linker=None, source_title='',
     """
     where = {'linker': linker, 'source_title': source_title, 'source_ref': source_ref}
     unread = []
-    result = [(*found, None) for read in (tanakh_name_before_citations, mishnah_named_citations)
+    result = [(*found, None) for read in (tanakh_name_before_citations, mishnah_named_citations, midrash_named_citations)
               for found in read(content, (), ref_factory, unread=unread, **where)]
     result += [(*found, None) for found in zohar_name_citations(content, (), ref_factory, **where)]
     result += [(start, end, None, titles) for start, end, titles in unread]
@@ -22424,6 +22425,75 @@ def zohar_name_citations(content, taken, ref_factory, *, linker=None, source_tit
         volume = ' אבג'.index(volume) if volume else portion and min(_PA_MZ_PORTIONS[before['portion']][1], 3)
         given = ('zohar', volume, None, portion, _pa_zohar_text(before))
         result += _pa_bracket_links(bracket, _pa_items(bracket, (_pa_zohar,), given), at, taken, rejected)
+    return result
+
+
+# "ובפרקי דרבי אליעזר (פרק לד)", "בבראשית רבה (ח, ה)", "במדרש רבה וירא (פמ"ח)": the name, and perhaps the
+# portion, stand right before the bracket. "רב ספרא (ב"מ לא:)" is a man, and "ספרי" any books.
+_PA_MIDRASH_BEFORE_RE = re.compile(
+    r"(?<![א-ת\"'])ו??[שדכ]??[בהלמ]??(?P<name>(?:(?P<any>ב?מ\"ר|ב?מד\"ר|מדרש רבה|מדרש רבא)|"
+    + '|'.join(names for _, names, _ in _PA_RABBAH + _PA_MIDRASH_CHAPTERS)
+    + r"|תנחומא|תנח'|ילקוט שמעוני|ילק\"ש|ילקו\"ש|תורת כהנים|תו\"כ|ת\"כ)(?![א-ת\"'])"
+    r"(?:[ ,]+(?:" + _PA_MZ_PORTION + '|(?:' + '|'.join(_PA_RABBAH_SCROLLS) + r")(?![א-ת\"'])))?)(?:[ ]+שם)?[ ,:]*$")
+_PA_MIDRASH_TITLES = frozenset(title for title, _, _ in _PA_RABBAH + _PA_MIDRASH_CHAPTERS)
+# "ב"ר (בראשית מ"ט)", "שמות רבה (שמות ג, ב)" is the verse expounded; "מ"ר (שמות ג, ב)" names the midrash.
+_PA_MIDRASH_VERSE_RE = re.compile(
+    r"[ ]*(?:ספר )?(?:בראשית|שמות|ויקרא|במדבר|דברים|" + '|'.join(_PA_RABBAH_SCROLLS) + r")[ ,]+(?!פ|אות|סי)")
+# What may stand beside the numbers in "(פל"א מ"ג)", "(פרק כז)"; "(ב"ב ק"כ א')" and "(בהר כה, לט)" name a work.
+_PA_MIDRASH_COUNT_RE = re.compile(
+    r"פרק|פרשה|פרש'|פר'|מזמור|סימן|סי'|אות|פסקא|פיסקא|משנה|הלכה|ריש|סוף|[רס]\"פ|"
+    r"(?:[רס]|סו)?פ" + _PA_MZ_GLUED + r"|[הסמ]" + _PA_MZ_GLUED)
+_PA_MIDRASH_LONE_RE = re.compile(r"[ ]*(?!(?:[רס]|סו)?פ[\"א-ת])[א-ת]*[\"']?[א-ת]?'?[ .:]*")
+
+
+def _pa_any_rabbah(bracket, inside):
+    """The one Midrash Rabbah whose section ``inside`` holds the words quoted beside the bracket, or None: "במ"ר (פ"ח)"
+    is Bamidbar Rabbah or "in Midrash Rabbah"."""
+    refs = []
+    for _, names, _ in _PA_RABBAH:
+        address = f"{names.rpartition('|')[2]} {inside}"
+        named = _PrintedBracket(address, -1, len(address), bracket.content, bracket.raw_open, bracket.raw_close,
+                                bracket.ref_factory, bracket.linker, bracket.source_title, bracket.source_ref)
+        refs += [resolve() for end, _, resolve in _pa_rabbah(named, 0, None) if end == len(address)]
+    return _pa_mz_quoted(bracket, refs)
+
+
+def midrash_named_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None,
+                            rejected=(), unread=None):
+    """(start, end, Ref) of the addresses in a bracket right after a midrash's name.
+
+    The contract of printed_address_citations; the bracket is read as the name's own continuation,
+    "(בראשית רבה ח, ה)". ``unread``: as in tanakh_name_before_citations.
+    """
+    if ref_factory is None or not _PA_PREFILTER_RE.search(content):
+        return []
+    text, at = _pa_line_view(content)
+    result = []
+    for open_at, close_at in _pa_brackets(text):
+        name = _PA_MIDRASH_BEFORE_RE.search(text, max(0, open_at - 60), open_at)
+        if name is None or not name['any'] and _PA_MIDRASH_VERSE_RE.match(text, open_at + 1, close_at):
+            continue
+        start, stop = name.span('name')
+        view = text[:stop] + ' ' * (open_at + 1 - stop) + text[open_at + 1:]
+        bracket = _PrintedBracket(view, start, close_at, content, at[name.start()], at[close_at], ref_factory,
+                                  linker, source_title, source_ref)
+        span = at[start], at[close_at] + 1
+        if name['any'] and _PA_RABBAH_ANY_RE.match(view, start, close_at) is None:
+            items = [(start, close_at, [lambda: _pa_any_rabbah(bracket, text[open_at + 1:close_at].strip(' .,:'))])]
+        else:
+            items = _pa_items(bracket, (_pa_rabbah, _pa_midrash), None, start)
+        links = _pa_bracket_links(bracket, items, at, taken, rejected)
+        if len(items) == 1:
+            links = [(*span, ref) for _, _, ref in links]
+            # "ר' זעירא בש"ר (ב) יוחאי", "בר"ר (כ"ח:)": such a name with a lone number may be another word.
+            if '"' in name['name'] and _PA_MIDRASH_LONE_RE.fullmatch(text, open_at + 1, close_at) and not (
+                    links and _pa_mz_quotes(bracket, links[0][2])):
+                continue
+        result += links
+        if unread is not None and not links and all(
+                _PA_MIDRASH_COUNT_RE.fullmatch(word) or _is_canonical_numeral(re.sub(r"[\"']", '', word))
+                for word in re.findall(r"[^ ,.:;()\[\]-]+", text[open_at + 1:close_at])):
+            unread.append((*span, _PA_MIDRASH_TITLES))
     return result
 
 
