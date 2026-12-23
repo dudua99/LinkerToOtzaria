@@ -6992,9 +6992,9 @@ def _cr_corrects(old, title, new, numbered=False, sided=False) -> bool:
         if not (numbered or sided) and kinds[0] in ('number', 'page', 'side') and re.fullmatch('[רשת]"[א-ת]|[א-ת]{2,4}', word) and (
                 _pa_mz_number(word) or 0) > 180 and was < 150:
             return False
-        if word in ('נ"א', 'ס"א') and right[1:2] == ['number'] and not (
+        if word in ('נ"א', 'ס"א') and right[1:2] == ['number'] and len(right) > len(kinds) and not (
                 len(kinds) == 1 and re.fullmatch("[אב]'?", new[1][1])):
-            return False  # "[נ"א ה']": other books read 5, but "(ס"ח) [ס"א ב']" is page 61b
+            return False  # "(דף ח) [נ"א ט]": other books read 9, but "(ס"ח) [ס"א ב']" is page 61b, "(נ"ה ז') [נ"א ח']" 51:8
         if (kinds == ['siman'] or kinds == ['number'] and was > 180 and not numbered) and re.fullmatch(
                 'ס"[א-ט]', word) or kinds == ['chapter'] and re.fullmatch('מ"[א-ת]', word):
             # "(סימן קפ"ב) [ס"ה]", "(פ"ב) [מ"ג]": the se'if and the mishnah are added; "סימן (נ"ז) [ס"ב]" is siman 62.
