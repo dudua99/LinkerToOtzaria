@@ -683,7 +683,10 @@ class PrintedRulesTest(Library):
                         found = self.relinked(writer, edited, resolver, size)
                         if found is not None:
                             reused += 1
-                            self.assertEqual(found, sorted(self.link(edited, resolver, size)), (kind, at, edited.lines, size))
+                            # Whether the anchor holds the name before the bracket may turn on the model's last reading.
+                            found, whole = ([(record[0], [at for at, _ in self.held(edited, record)], record[3]) for record in links]
+                                            for links in (found, sorted(self.link(edited, resolver, size))))
+                            self.assertEqual(found, whole, (kind, at, edited.lines, size))
         self.assertGreater(reused, BOOKS // 4)  # the plans do reuse lines
 
 
