@@ -128,6 +128,12 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
 - A new link and an existing one get one decision: an address whose work is printed right before
   its bracket (`named_before_readings`) replaces the resolver's reading of the same numbers in
   the work cited last (`בתהלים (ה ז)` after Job), or removes it where the rule abstains.
+- A proof is stronger than a doubt. A rule that drops a link because nothing decides it, or because another work is named
+  beside it, does not drop a link whose place the quotation proves: a run of two adjoining words that no other verse of
+  Tanakh has, however common each of them is (`_quoted_nowhere_else`: `בפסוק ג' כתיב "על גפי"` is Proverbs 9:3), or one
+  of three that no other daf of the tractate has (`quoted_on_daf_alone`). `other_work_ref`, `untitled_verse_ref`,
+  `printed_scripture_ref`, the biblical `שם` and the daf after a chapter or a writer ask it. Measured on the
+  933,451 links of `main` that their own words prove.
 - One item that a rule refuses leaves the other items of its list as they are.
 - A bracket reads the same through niqqud, direction marks and plain tags inside it (`_paren_daf_letters`).
 - Words between two addresses belong to one of them: a quotation of the neighbour's place, in the same bracket or the
@@ -193,7 +199,8 @@ All counts are of the last full run (2,831,110 records).
   Two words that no other verse N of these books has are enough for the resolved verse
   (71 of 72 such records were right; the wrong one leaned on `היום הזה`, now excluded).
 - `printed_scripture_ref`: `ש"א פי"ז` of a book of gates is no Samuel, `וברבה שמות פ"מ` is Shemot Rabbah, `ירמיה י"ז
-  פ"ה` is 17:5, and `(תהלים פ' ב')` is 80:2 or psalm 2 by the words quoted.
+  פ"ה` is 17:5, and `(תהלים פ' ב')` is 80:2 or psalm 2 by the words quoted, or psalm 2 where the line prints another book's chapter
+  with the same `פ'` (`בס' שמואל פ' א', בכתובים בס' תלים פ' א'`).
 - `midrash_on_book_ref` (`מד' תהלים פ"קו`), `yerushalmi_list_ref`.
 - `page_four_misread`: `(שבת ד' ע"א)` is page 4a or daf 71 (`ד'` for `דף`); 1,384
   records had 71 or 72. The words around it are weighed against both pages: about 820 move
@@ -245,7 +252,8 @@ All counts are of the last full run (2,831,110 records).
 - A bracket that opens with `שם` and has no link is read by the printed-address families as if
   the place stood in the same bracket: `(שם ו ע"ב)`, `(שם שם ב)`, `(שם פסוק ג)`, `(שם פ"ב מ"ג)`,
   `[שם]`. `(שם ה)` after a verse is a chapter or a verse: the one that exists, or that the
-  quoted words are in. A bare `(שם)` after a verse is that verse, or the verse of its chapter
+  quoted words are in. After a chapter alone (`(דברים א)`) it is a chapter, as it is some 6,000 times to 50 where the
+  quotation tells, unless the quotation is that verse's. A bare `(שם)` after a verse is that verse, or the verse of its chapter
   quoted there; with no quotation it is left alone.
 - What needs a proof (the quoted words, or a chapter of that tractate named before the
   bracket): a writer or another work named on the way, a place that is a commentator's, a

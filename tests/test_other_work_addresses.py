@@ -563,11 +563,13 @@ class OwnTractateTest(OtherWorkCase):
                 mock.patch.object(lb, '_tractate_names', lambda: self.NAMES), \
                 mock.patch.object(lb, '_quote_family', lambda _index: 'bavli'), \
                 mock.patch.object(lb, 'quote_inherits_work', lambda *_a: True), \
+                mock.patch.object(lb, 'quoted_at_target', lambda ref, *_a: ref.normal() == 'Chullin 28a' and proven), \
                 mock.patch.object(lb, 'quote_same_address', lambda ref, title, _f: Ref(ref.normal().replace(ref.index.title, title))), \
                 mock.patch.object(lb, 'quote_sibling_ref', lambda _t, _rr, ref, _f: (
                     Ref('Chullin 27a') if ref.normal() == 'Kiddushin 27a' else None)):
-            self.assertEqual(self.links(text, *cites, book='קובץ שיטות קמאי על ב"ק'),
-                             [('כ"ז ע"א', 'Chullin 27a'), ('כ"ח ע"א', 'Chullin 28a')])
+            for proven, second in ((True, [('כ"ח ע"א', 'Chullin 28a')]), (False, [])):
+                with self.subTest(proven=proven):
+                    self.assertEqual(self.links(text, *cites, book='קובץ שיטות קמאי על ב"ק'), [('כ"ז ע"א', 'Chullin 27a'), *second])
 
     def test_the_books_own_page_before_a_word_that_is_a_tractates_name(self):
         text = 'משומד לע"ז או מחלל שבתות, דתניא (כ"ז ע"א) המניח את הכד ברשות הרבים'

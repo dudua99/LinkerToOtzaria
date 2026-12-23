@@ -3066,7 +3066,8 @@ def process_batch(
                         and rr.raw_entity.span.range[0] < covered[1]):
                     continue  # its "שם" history is the extended citation's
                 # A quotation's correction of the history's work is consumed here: only
-                # an emitted, untitled, history-resolved citation passes it on (below).
+                # an emitted, untitled, history-resolved citation passes it on (below). Its last item is False after
+                # a tractate that the words around the address gave: the next one needs a quotation of its own.
                 inherited_rebase = None
                 if dh_retry is None:
                     if quote_rebase is not None and quote_rebase[0] == line_index:
@@ -3277,15 +3278,14 @@ def process_batch(
                         other = quote_sibling_ref(
                             quote_after_citation(content, end, next((at for at in citation_starts if at >= end), None)),
                             rr, ref, context_ref_factory) or False
-                    if (other is False and inherited_rebase is not None and quote_untitled_address(rr)
-                            and quote_rebased_ref(ref, inherited_rebase[1:], context_ref_factory) is not None
-                            and (_tractate_before_bracket(content, start, _tractate_names()) or inherited_rebase[2:])[0]
-                            == inherited_rebase[2]):
-                        other = None  # the tractate a quotation gave the citation before it: read below
+                    if other is False and inherited_rebase is not None and quote_untitled_address(rr):
+                        rebased = quote_rebased_ref(ref, inherited_rebase[1:3], context_ref_factory)
+                        if rebased is not None and quoted_at_target(rebased, content, start, end, context_ref_factory):
+                            other = rebased  # the tractate that the citation before it was corrected to
                     work_replaced = other is not False and other is not None
                     if (work_replaced and quote_untitled_address(rr) and _bavli_tractate_itself(ref.index)
                             and _bavli_tractate_itself(other.index) and ref.index.title != other.index.title):
-                        passed_rebase = (line_index, ref.index.title, other.index.title)
+                        passed_rebase = (line_index, ref.index.title, other.index.title, False)
                     if other is False and ibid_side_misread(ref, content, start, end):
                         misread_sides.add(id(rr))
                     if other is False:
@@ -3537,14 +3537,15 @@ def process_batch(
                         tokens = quote_after_citation(content, end, quote_stop)
                         rebased = None
                         if inherited_rebase is not None and quote_inherits_work(rr, ref):
-                            rebased = quote_rebased_ref(ref, inherited_rebase[1:], context_ref_factory)
-                            if rebased is not None and quote_evidence(tokens, ref).proves:
+                            rebased = quote_rebased_ref(ref, inherited_rebase[1:3], context_ref_factory)
+                            if rebased is not None and (quote_evidence(tokens, ref).proves or not (
+                                    inherited_rebase[3] or quoted_at_target(rebased, content, start, end, context_ref_factory))):
                                 rebased = None  # its own quotation keeps the history's work
                         if rebased is None:
                             rebased = quote_sibling_ref(tokens, rr, ref, context_ref_factory)
                         if rebased is not None:
                             # Passed on only once this record is emitted.
-                            passed_rebase = (line_index, ref.index.title, rebased.index.title)
+                            passed_rebase = (line_index, ref.index.title, rebased.index.title, True)
                             ref, quote_proven = rebased, True
                 # A recovered verse citation may close a commentator's words (under his
                 # heading) or quote the commentary the source explains: show those.
@@ -25767,6 +25768,11 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
     def passed_over(ref, stop):
         return _pi_passed_over(ref, content[walk.read_to:stop])
 
+    def proves_itself(mark, bracket):
+        """Whether the words quoted beside a link are its target's; a "שם" in a footnote has no bracket."""
+        return (_pi_proved(bracket, mark.ref) if bracket is not None else
+                quoted_at_target(mark.ref, content, mark.start, mark.end, ref_factory))
+
     def reviewed(mark, bracket):
         """An existing "שם" link as it stands now. After an address the resolver has seen, only a quotation
         of the new reading, and none of its own, moves it: it reads "(שמואל ב יא, ג) ... (שם כג) אליעם בן
@@ -25779,7 +25785,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         alone = other_page or lone and (bool(walk.place.beyond) or walk.place.unplaced)
         if walk.place.beyond or key is None or alone:
             if not otherwise and not other_page and (not alone and mark.ref.index.title in (walk.place.beyond or (walk.place.ref.index.title,))
-                                  or bracket is not None and (_pi_proved(bracket, mark.ref) or _pi_on_the_code(bracket, mark.ref))):
+                                  or proves_itself(mark, bracket) or bracket is not None and _pi_on_the_code(bracket, mark.ref)):
                 return mark
             changed.append((mark, None))
             return mark._replace(ref=None)
@@ -25809,7 +25815,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             # "בירושלמי [פ"ב דנדה] ... [שם בד' כ"א]": the page is of the same tractate.
             stands = (mark.ref.index.title in (walk.place.ref.index.title, key[0] == 'mishnah' and key[2])
                       or bracket is not None and _pi_proved(bracket, mark.ref))
-        if stands:
+        if stands or bracket is None and proves_itself(mark, bracket):
             return mark
         changed.append((mark, ref))
         return mark._replace(ref=ref)
