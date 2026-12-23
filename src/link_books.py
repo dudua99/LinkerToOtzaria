@@ -22735,6 +22735,8 @@ def _pa_halacha_code(bracket, pos, prev):
                     _PA_HALACHA_NUMERAL_RE.search(text, max(0, start - 9), start)
                     and not _PA_HALACHA_BOOK_ON_CODE_RE.search(bracket.source_title)):
                 number = None  # "קומתו" (מ"א מ', ב')", "בריש פרקין (מ"א סח,א)": Kings or a page as well as a siman
+            if number and not labelled and bare['num'] in ('ע"א', 'ע"ב'):
+                number = None  # "ב"ש [מ"ה ע"ב]": a page of the chapter Beit Shammai, not Beit Shmuel 45:72
             if number and not (labelled and number == siman + 1) and not (
                     'shaarei teshuvah' in (work, outer) and not labelled and siman < 5):  # R. Yonah's, by gate and paragraph
                 for stop in glossed(bare.end()):
