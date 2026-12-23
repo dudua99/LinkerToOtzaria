@@ -260,7 +260,11 @@ class IncrementalE2ETest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "differs from the exact current"):
             inc.run_incremental(args)
 
-    def test_changed_book_sends_only_unmatched_lines_to_ner(self):
+    def test_a_changed_book_without_entity_flags_is_relinked_whole(self):
+        # Every book is contextual (requires_book_context): an unchanged line is reused
+        # only by a context probe over the prior pass's NER-entity flags, which this
+        # bundle-less engine never records (see test_context_probe.IncrementalContextProbeTest,
+        # which also checks the prior-artifact guard on reuse).
         _snapshot(self.snap, [
             (*self.A, 0, "א"),
             (*self.A, 1, "ב"),
@@ -275,31 +279,8 @@ class IncrementalE2ETest(unittest.TestCase):
         ])
         self.assertEqual(inc.run_incremental(self._args()), 1)
         item = self.requested_payloads[-1][0]
-        self.assertEqual(item["ner_ranges"], [[1, 2]])
-        self.assertEqual(item["reuse"], [[0, 0], [2, 2]])
-
-    def test_line_reuse_refuses_unexpected_prior_artifact(self):
-        _snapshot(self.snap, [
-            (*self.A, 0, "א"),
-            (*self.A, 1, "ב"),
-        ])
-        inc.run_incremental(self._args())
-        # The fake engine emitted no artifact, so the accepted line baseline records
-        # that absence. Injecting a file afterwards must not be treated as a valid store.
-        artifact = os.path.join(self.repo, book_key_to_relpath(BookKey(*self.A)))
-        write_artifact(artifact, [
-            LinkRecord(
-                BookKey(*self.A), 0, 0, 1, "Genesis 1:1",
-                source_hash="0" * 16,
-            )
-        ])
-        os.remove(self.snap)
-        _snapshot(self.snap, [
-            (*self.A, 0, "א"),
-            (*self.A, 1, "חדש"),
-        ])
-        with self.assertRaisesRegex(RuntimeError, "expected no prior artifact"):
-            inc.run_incremental(self._args())
+        self.assertEqual(item["ner_ranges"], [[0, 3]])
+        self.assertEqual(item.get("reuse", []), [])
 
     def test_failed_engine_does_not_advance_baseline(self):
         # A book linked against a snapshot must NOT be marked done unless the run succeeded —

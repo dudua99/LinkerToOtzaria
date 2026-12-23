@@ -3,6 +3,7 @@ import sqlite3
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -260,6 +261,9 @@ class WorkerMemoryTest(unittest.TestCase):
         class Linker:
             def __init__(self):
                 self.calls = []
+                # Every book carries Sefaria's ibid history (requires_book_context).
+                self._ref_resolver = types.SimpleNamespace(
+                    _ibid_history=types.SimpleNamespace(last_refs=[]), reset_ibid_history=lambda: None)
 
             def bulk_link(self, texts, book_context_refs=None, type_filter=None, **_):
                 self.calls.append((list(texts), list(book_context_refs), type_filter))

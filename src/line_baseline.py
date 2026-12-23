@@ -33,15 +33,6 @@ DIRECTORY_NAME = "line-baseline"
 _HEX16 = re.compile(r"[0-9a-f]{16}\Z")
 _HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 _HEX64 = re.compile(r"[0-9a-f]{64}\Z")
-# ``שם`` is resolved from the preceding citation(s), so an unchanged line can no
-# longer be reused safely when another line in the same book changed.  Keep this
-# deliberately broad: a needless full-book pass costs time; a stale ibid target is
-# a silent wrong link.  The linker is still free to reject ordinary uses of the word.
-_IBID_TOKEN_RE = re.compile(r"(?<![א-ת])ו?[בכלמש]?שם(?![א-ת])")
-# The recognizer reads a pointed "שָׁם" as "שם": the gate reads the letters alone.
-# Maqaf, paseq, sof pasuq and nun hafukha separate words; other marks only point them.
-_IBID_SEPARATOR_MARKS = str.maketrans({mark: " " for mark in "\u05be\u05c0\u05c3\u05c6"})
-_IBID_POINTING_RE = re.compile(r"[\u0591-\u05c7]")
 # Canonical Hebrew Bavli tractate titles; the planner must not import Sefaria.
 # The resolver shares this gate and still validates the actual index metadata.
 _BAVLI_HE_TITLES = frozenset({
@@ -103,25 +94,79 @@ _HEADING_TAG_RE = re.compile(r"<[^>]*>")
 _HEADING_NIQQUD_RE = re.compile(r"[\u0591-\u05c7]")
 
 
+# A plain line "תלמוד ירושלמי:" opens that work's section in an anthology whose other
+# sections of the same work have a tagged heading (אספקלריה). Only these works' names.
+_PLAIN_SECTION_WORKS = frozenset({"תלמוד ירושלמי", "ירושלמי", "תלמוד בבלי", "משנה תורה", "תוספתא"})
+
+
+def _heading_text(text: str) -> str:
+    return (_HEADING_NIQQUD_RE.sub("", _HEADING_TAG_RE.sub("", text))
+            .replace("\u05f3", "'").replace("\u05f4", '"').strip())
+
+
+def _plain_section_work(content: str) -> str | None:
+    """The work a short plain "<work>:" line names (one of _PLAIN_SECTION_WORKS), else None."""
+    plain = _heading_text(content or "") if len(content or "") < 40 else ""
+    if plain.endswith(":") and plain[:-1].strip() in _PLAIN_SECTION_WORKS:
+        return plain[:-1].strip()
+    return None
+
+
+def _source_headings(lines) -> tuple[Counter, list[tuple[int, str | None, bool]]]:
+    """The book's one reading of its source headings, for labels and history boundaries alike.
+
+    Returns the tagged headings' counts and, per line, ``(line index, heading, plain)``:
+    the heading a tagged line or a recognized plain "<work>:" line opens (``plain`` for
+    the latter), or None for every other line.
+    """
+    lines = list(lines)
+    counts = Counter()
+    for _line_index, content, _context_ref in lines:
+        match = _HEADING_TEXT_RE.fullmatch(content or "")
+        if match:
+            counts[_heading_text(match.group(2))] += 1
+    rows = []
+    for line_index, content, _context_ref in lines:
+        match = _HEADING_TEXT_RE.fullmatch(content or "")
+        if match:
+            rows.append((line_index, _heading_text(match.group(2)), False))
+            continue
+        work = _plain_section_work(content)
+        if work is not None and counts[work] >= 3:
+            rows.append((line_index, work, True))
+            continue
+        rows.append((line_index, None, False))
+    return counts, rows
+
+
 def recurring_heading_labels(lines) -> dict:
     """{line index: heading} for each line whose nearest heading above recurs three times or more in the book.
 
     A heading anywhere in the book can make or unmake every label, so the planner
     folds each line's label into its fingerprint: the line is then re-resolved
     whenever its label changes, as a clean run of the whole book would see it.
+    A plain "<work>:" line (one of _PLAIN_SECTION_WORKS) is a heading too, when that
+    work's tagged heading recurs in the book (plain_section_heading_lines).
     """
-    counts = Counter()
+    counts, rows = _source_headings(lines)
     under = {}
     heading = None
-    for line_index, content, _context_ref in lines:
-        match = _HEADING_TEXT_RE.fullmatch(content or "")
-        if match:
-            heading = (_HEADING_NIQQUD_RE.sub("", _HEADING_TAG_RE.sub("", match.group(2)))
-                       .replace("\u05f3", "'").replace("\u05f4", '"').strip())
-            counts[heading] += 1
-        elif heading:
+    for line_index, opened, _plain in rows:
+        if opened is not None:
+            heading = opened
+            continue
+        if heading:
             under[line_index] = heading
     return {line_index: heading for line_index, heading in under.items() if counts[heading] >= 3}
+
+
+def plain_section_heading_lines(lines) -> list[int]:
+    """The plain "<work>:" lines recurring_heading_labels reads as headings.
+
+    They open a new source exactly as a tagged heading does, so no "שם" reaches back
+    across them either (link_books.heading_line_indices).
+    """
+    return [line_index for line_index, opened, plain in _source_headings(lines)[1] if plain]
 
 
 def line_fingerprints(rows) -> list[tuple[int, str]]:
@@ -428,12 +473,14 @@ def next_book_state(
         flags = []
         for line_index, content, _context_ref in rows:
             if line_index in sent:
+                # A line's flag: it has a NER entity, or it moves the ibid history
+                # without one (moves_ibid_context).
                 if found is None:
                     flags.append(None)
                 elif line_index in found:
-                    flags.append(found[line_index])
+                    flags.append(bool(found[line_index]) or moves_ibid_context(content))
                 elif not ner_eligible(content):
-                    flags.append(False)
+                    flags.append(moves_ibid_context(content))
                 else:
                     raise RuntimeError(f"NER bundle lacks planned line {line_index} of {book!r}")
             elif line_index in carried and old is not None:
@@ -575,19 +622,60 @@ def placed_by_daf_headings(book: BookKey) -> bool:
     return bool(separator) and tractate in _BAVLI_HE_TITLES
 
 
-def requires_book_context(current_rows: list[tuple[int, str, str]]) -> bool:
-    """Whether resolving this book needs preceding-line citation history.
+_CONTEXT_HEADING_RE = re.compile(r"^[\s\ufeff]*<h[1-6](?:\s|>)", re.IGNORECASE)
+_CONTEXT_TAG_RE = re.compile(r"<[^>]*>")
+_CONTEXT_POINTING_RE = re.compile(r"[\u0591-\u05c7]")
+# A superset of link_books._BP_UNPLACED_DAF_RE over every quote mark (it reads
+# _plain_quotes text): a printed daf address no citation placed, "(ק"ד ע"ב)".
+_CONTEXT_QUOTES = "\"'\u05f3\u05f4\u2018\u2019\u201c\u201d\u201e`\u00b4"
+_CONTEXT_UNPLACED_DAF_RE = re.compile(
+    r"\(\s*(?:דף\s+|ד[" + _CONTEXT_QUOTES + r"]\s+)?[א-ת]{1,3}[" + _CONTEXT_QUOTES + r"]?[א-ת]?\s*"
+    r"(?:ע[" + _CONTEXT_QUOTES + r"]\s*[אב]|עמוד\s+[אב]|[.:])\s*\)")
+# A superset of every site of link_books.printed_bracket_sites and fused_daf_sites: a daf bracket
+# ("(דף קל"ח)", "[מ"ו ב']", "(ו, ב)") or a fused daf ("ביבמות דל"ג"). A tractate printed at one
+# is the work printed last for a later "שם" (process_batch's printed_work), tagged or not.
+_CONTEXT_PRINTED_DAF_RE = re.compile(
+    r"[(\[]\s*(?:(?:דף|ד[" + _CONTEXT_QUOTES + r"])\s*[א-ת]|[א-ת" + _CONTEXT_QUOTES + r"]{1,5}\s*"
+    r"(?:[.:]|,?\s*[רס]?ע[" + _CONTEXT_QUOTES + r"]|,\s*[אב]|\s[אב][" + _CONTEXT_QUOTES + r"]))"
+    r"[^()\[\]]{0,16}[)\]]"
+    r"|\sד(?:ק[ט-צ]?|[ט-צ])[" + _CONTEXT_QUOTES + r"][א-צ](?![א-ת])")
 
-    Sefaria's ibid resolver carries the last references across inputs.  A line plan
-    that sends only changed rows would omit that history, and reusing an unchanged
-    ibid line would preserve a target selected from obsolete history.  The Hebrew
-    token is intentionally a conservative, cheap pre-NER gate, read without pointing:
-    a pointed "שָׁם" is the same ibid to the recognizer.  A baseline stored by an older
-    gate holds ``book_context`` false for such a book, so its next plan is a whole-book
-    pass (see _context_probe_delta) and the new gate decides from then on.
+
+def moves_ibid_context(content: str) -> bool:
+    """Whether a line without any NER entity can still change a later "שם".
+
+    A heading ends the history (no "שם" reaches back across it), as does a plain
+    "<work>:" line that the book's tagged headings make one, and a printed daf
+    address no citation placed ends a restored one, and a tractate printed at a daf is
+    the work printed last (link_books.process_batch). A
+    context probe may reuse an unchanged line only if no such line was added, dropped
+    or moved, so these lines are flagged with the entity lines. A superset is safe:
+    it only sends more books through a whole-book pass.
     """
-    return any(_IBID_TOKEN_RE.search(_IBID_POINTING_RE.sub("", (content or "").translate(_IBID_SEPARATOR_MARKS)))
-               for _, content, _ in current_rows)
+    content = content or ""
+    if _CONTEXT_HEADING_RE.match(content) or _plain_section_work(content) is not None:
+        return True  # a plain "<work>:" line may be a heading (plain_section_heading_lines)
+    plain = " " + _CONTEXT_POINTING_RE.sub("", _CONTEXT_TAG_RE.sub(" ", content))
+    return bool(_CONTEXT_UNPLACED_DAF_RE.search(plain) or _CONTEXT_PRINTED_DAF_RE.search(plain))
+
+
+def requires_book_context(current_rows: list[tuple[int, str, str]]) -> bool:
+    """Whether resolving this book needs preceding-line citation history: always.
+
+    Sefaria's resolver carries the last references across inputs, and it reads every
+    citation that prints no title of its own from them, not only a "שם": a bare
+    "(דף ו' ע"א)" or "(ו, ב)" is the previous citation's work (ContextType.IBID). So
+    does process_batch's own history (a printed tractate's correction, the "שם"
+    antecedent). A line plan that sends only changed rows would omit that history,
+    reusing an unchanged line would keep a target chosen from obsolete history, and a
+    transport seam that drops it would make a book's links depend on where its
+    batches are cut. No pre-NER text test can tell which titleless addresses the
+    recognizer will find, so every book is stateful: the old "שם"-token gate left
+    out 445 of 8,372 books (27,157 of 8,068,680 lines; 27 of those books span more than one batch).
+    A baseline stored by the older gate holds ``book_context`` false for such a book,
+    so its next plan is a whole-book pass (see _context_probe_delta).
+    """
+    return bool(current_rows)
 
 
 def compute_line_delta(
@@ -620,10 +708,11 @@ def _context_probe_delta(
 ) -> LineDelta | None:
     """Plan an ibid book as a context probe, or return None for a whole-book pass.
 
-    Only lines with a NER entity move ibid history, so if dropped old lines had none,
-    entity lines keep their order and the transport seams fall between the same entity
-    lines, unchanged lines keep their history — provided the new lines have no entity
-    either, which the NER producer checks.
+    Only flagged lines move ibid history: those with a NER entity, and headings and
+    unplaced daf addresses (moves_ibid_context). So if dropped old lines had no flag,
+    flagged lines keep their order and the transport seams fall between the same
+    flagged lines, unchanged lines keep their history — provided the new lines have no
+    entity (which the NER producer checks) and move no context (checked here).
     """
     if (old_book_context is not True or old_entities is None or old_ibid_seams is None
             or batch_seams is None or not current_rows):
@@ -632,6 +721,9 @@ def _context_probe_delta(
         return None
     reuse, ner = _match_lines(old_rows, current_rows)
     if not reuse:
+        return None
+    added = set(ner)
+    if any(moves_ibid_context(content) for line_index, content, _ in current_rows if line_index in added):
         return None
     used_old = {old for old, _ in reuse}
     if any(old_entities[line_index] for line_index, _ in old_rows if line_index not in used_old):
