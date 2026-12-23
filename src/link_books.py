@@ -11798,6 +11798,17 @@ def geresh_numeral_ref(anchor_text: str, ref_factory):
     return None
 
 
+def _numeral_letters(printed: str) -> str:
+    """The letters of a printed numeral, a final one as the letter it stands for: "ך'", "פ"ך", "ק"ן", "ש"ם".
+
+    "שם" is a word, and a "ם" that opens a numeral a misprinted samekh: "(ברכות ם, ב)", "(תהלים ם"ט)".
+    """
+    letters = re.sub(r"[^א-ת]", "", printed)
+    if letters == "שם" and not re.search("[\"״”]|''|׳׳", printed):
+        return letters
+    return re.sub("^ם", "ס", letters).translate(_QE_FINALS)
+
+
 def _is_canonical_numeral(letters: str) -> bool:
     value = _numeral(letters)
     if value is None or value >= 400:
@@ -15088,7 +15099,7 @@ def _paren_daf_address(match, *, page_needed=True):
     page, amud = match['page'], match['amud']
     if page_needed and not page and not amud:
         return None
-    letters = re.sub(r'[^א-ת]', '', match['num'])
+    letters = _numeral_letters(match['num'])
     if not _is_canonical_numeral(letters):
         return None
     if (letters == 'ד' and not page and amud and 'ע' in amud and 'עמוד' not in amud and (
@@ -16253,7 +16264,7 @@ def _canonical_daf_numeral(token):
     match = _DAF_LIST_NUMERAL_RE.fullmatch(token)
     if match is None:
         return None
-    letters = re.sub(r"[^א-ת]", "", match[1])
+    letters = _numeral_letters(match[1])
     if token.startswith("ו") and match[1] == token and _is_canonical_numeral(letters):
         return _numeral(letters)  # "ו'" is six, not a conjunction
     return _numeral(letters) if _is_canonical_numeral(letters) else None
@@ -19838,7 +19849,7 @@ def _pa_bavli_names(books):
 
 def _pa_bavli_number(num):
     """The daf a printed numeral gives, or None ("יו"ד" is 10; "כל", "הוא", "ה"ב" are no numerals)."""
-    letters = re.sub(r'[^א-ת]', '', num)
+    letters = _numeral_letters(num)
     letters = 'י' if letters == 'יוד' else letters
     value = _numeral(letters) if _is_canonical_numeral(letters) else None
     return value if value is not None and value >= 2 else None
@@ -20298,7 +20309,7 @@ _PA_TANAKH_SPELLED = {'יוד': 10, 'וו': 6, 'ויו': 6, 'הא': 5}
 
 def _pa_tanakh_number(token, *, pe=False):
     """The value of a printed numeral; with ``pe`` also behind the "פ" of "פרק"/"פסוק" ("פי"א")."""
-    letters = re.sub(r"[^א-ת]", "", token)
+    letters = _numeral_letters(token)
     if '"' in token and letters in _PA_TANAKH_SPELLED:
         return _PA_TANAKH_SPELLED[letters]
     if not pe:
@@ -21150,7 +21161,7 @@ _PA_MISHNAH_CITING_RE = re.compile(
 
 
 def _pa_mishnah_number(token):
-    letters = re.sub(r'[^א-ת]', '', token)
+    letters = _numeral_letters(token)
     return _numeral(letters) if _is_canonical_numeral(letters) else None
 
 
@@ -21895,9 +21906,7 @@ _PA_MZ_GLUED = r"""(?:[א-ת]{0,3}"[א-ת])(?![א-ת"'])"""
 
 def _pa_mz_number(printed):
     """The value of a printed numeral ("כ"א", "ך'", "תתקט"), or None for any other word."""
-    if printed == 'שם':
-        return None
-    letters = re.sub(r'[^א-ת]', '', printed or '').translate(_QE_FINALS)
+    letters = _numeral_letters(printed or '')
     hundreds = len(letters) - len(letters.lstrip('ת'))
     rest = letters[hundreds:]
     if hundreds > 2 or (rest and not _is_canonical_numeral(rest)) or not letters:
@@ -22990,7 +22999,7 @@ _PA_HALACHA_SIMAN_RE = re.compile(
 _PA_HALACHA_SECOND_RE = re.compile(
     rf"{_PA_HALACHA_EDGE}[ובדל]{{0,2}}(?:(?P<note>ס\"ק|ס'ק|סק'|סעיף קטן|סעי' קטן|אות|או')[ ]*(?P<n1>{_PA_HALACHA_NUM})"
     rf"|סק(?P<n2>\"[א-ת]|[א-ת]{{1,3}}\"[א-ת]){_PA_HALACHA_END}"
-    rf"|(?:סעיפים|סעיף|סעי'|סעי|סע'|ס'|ס\"ס)[ ]*(?P<s1>{_PA_HALACHA_NUM})"
+    rf"|(?:סעיפים|סעיף|סעי'|סעי(?!ף)|סע'|ס'|ס\"ס)[ ]*(?P<s1>{_PA_HALACHA_NUM})"
     rf"|ס(?:עי)?(?P<s2>\"(?!ק)[א-ת]|[א-ת]{{1,2}}\"[א-ת]){_PA_HALACHA_END})")
 _PA_HALACHA_NOTE_RE = re.compile(r"ס\"ק|סק[\"א-ת]")
 _PA_HALACHA_BARE_RE = re.compile(rf"(?P<num>{_PA_HALACHA_NUM})")
@@ -23013,7 +23022,6 @@ _PA_HALACHA_TURNED = {'ערב': 272, 'ערה': 275, 'עדר': 274, 'ערג': 273
                       'ערט': 279, 'רחצ': 298, 'דש': 304, 'שדמ': 344, 'יוד': 10}
 
 
-_PA_HALACHA_FINALS = str.maketrans('ךםןףץ', 'כמנפצ')
 # "מ"א", "מ"ב": the books of Kings, or chapters 41 and 42; "ח"מ" is 48.
 _PA_HALACHA_NUMERAL_RE = re.compile(r"(?<![א-ת])[ובהלמדשכ]{0,3}(?:מ\"א|מ\"ב|ח\"מ)[ ,]*$")
 # A book on the code itself, where "(מ"ב נ"א, ח')" is no verse.
@@ -23026,9 +23034,7 @@ _PA_HALACHA_LABELLED_RE = re.compile(r"[ ,]*(?:סי['מ]|ס\"?ק|סעיף|או\"
 
 
 def _pa_halacha_number(token):
-    if '"' in token:
-        token = token.translate(_PA_HALACHA_FINALS)  # "ש"ן" is 350, "שם" no number
-    letters = re.sub(r'[^א-ת]', '', token)
+    letters = _numeral_letters(token)
     return _PA_HALACHA_TURNED.get(letters) or _sa_number(letters)
 
 
@@ -23631,10 +23637,8 @@ def marked_note_ref(target_ref, anchor, before=''):
     siman, note = int(match[1]), int(match[2])
     numbers = set()
     for word in re.findall(r"[א-ת\"']+", _pa_view(anchor)[0]):
-        if '"' in word:
-            word = word.translate(_PA_HALACHA_FINALS)  # "סק"ך" is 20; "שם" no number
         for printed in (word, re.sub(r'^ו?ב?ס\"?ק\"?', '', word)):  # "סקל"ד", "סק"ד", "ס"ק ל"ד"
-            letters = re.sub('[^א-ת]', '', printed)
+            letters = _numeral_letters(printed)
             if letters and _is_canonical_numeral(letters):
                 numbers.add(_numeral(letters))
     if note not in numbers or _note_mark(target_ref) in (None, note):

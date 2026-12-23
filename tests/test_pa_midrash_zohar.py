@@ -200,6 +200,11 @@ class MidrashTest(_Case):
         self.assertEqual(self.cites('\U0001F600 ב<b>ב״ר</b>&nbsp;(ח, ה) ועוד', lb.midrash_named_citations),
                          [('ב״ר</b>&nbsp;(ח, ה)', 'Bereshit Rabbah 8:5')])
 
+    def test_a_final_letter_is_its_number(self):
+        self.check((('(ויק"ר פ"ך ה)', 'Vayikra Rabbah 20:5'), ('(ראה ערך הדחה; ויק"ר פ"ך)', 'Vayikra Rabbah 20'),
+                    ('(שוחר טוב מזמור ך\')', 'Midrash Tehillim 20'), ('(שוחר טוב מזמור שם)',)))
+        self.check((('בפרקי דר"א (פ"ך)', 'Pirkei DeRabbi Eliezer 20'),), lb.midrash_named_citations)
+
     def test_midrash_rabbah_without_its_book_must_be_proven(self):
         cases = 'במ"ר (פ"ז)', 'במד"ר (ז, ד)', 'במדרש רבה (פ"ז)', 'ובמד"ר שם (פ"ז)'
         self.check([(text,) for text in cases], lb.midrash_named_citations)

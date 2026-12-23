@@ -144,6 +144,13 @@ class PrintedTanakhAddressTest(unittest.TestCase):
             ('(דברי הימים א יא, כג)', [('דברי הימים א יא, כג', 'I Chronicles 11:23')]),
         ))
 
+    def test_a_final_letter_is_its_number(self):
+        self.check(self.printed, (
+            ('כדכתיב (תהלים צב, א; משלי ך"ה, י\') דבר', [('תהלים צב, א', 'Psalms 92:1'), ('משלי ך"ה, י\'', 'Proverbs 25:10')]),
+            ('כדכתיב (משלי ךה, יד) דבר', [('משלי ךה, יד', 'Proverbs 25:14')]),
+            ('כדכתיב (משלי שם) דבר', []), ('כדכתיב (משלי ארץ) דבר', []), ('כדכתיב (משלי כך) דבר', []),
+        ))
+
     def test_lists_and_ranges(self):
         self.check(self.printed, (
             ('(ישעיה יז, ה-ז)', [('ישעיה יז, ה-ז', 'Isaiah 17:5-7')]),
