@@ -26,6 +26,8 @@ class CoordinatedTopicMentionTest(unittest.TestCase):
     def setUp(self):
         helpers.ChapterDafRecoveryTest.setUp(self)
         mock.patch.object(lb, 'chapter_led_citation', return_value=None).start()
+        # The printed '(דף עד.)' beside it is a citation of its own (test_paren_daf_zparen.py).
+        mock.patch.object(lb, 'paren_daf_citations', return_value=[]).start()
         trie = self.linker._ref_resolver.get_ref_part_title_trie()
         original = trie.get_continuations
         trie.get_continuations = lambda phrase, **kwargs: (

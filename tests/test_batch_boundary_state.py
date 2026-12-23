@@ -8,6 +8,7 @@ the daf-list reader. Every scenario below runs the production path (process_book
 the checkpoint state) and compares it with the same book in one piece.
 """
 import os
+import re
 import sys
 import types
 import unittest
@@ -318,6 +319,31 @@ class IncrementalProbeTest(unittest.TestCase):
             if lb._BP_UNPLACED_DAF_RE.search(lb._fp_plain(text)) or lb.is_heading_line(text):
                 self.assertTrue(lbl.moves_ibid_context(text), text)
         self.assertFalse(lbl.moves_ibid_context("ועוד בזה (שם שם יג)"))
+
+    def test_every_printed_daf_moves_the_context(self):
+        # The tractate printed at a daf is the work printed last for a later "שם", whether or
+        # not the model tagged it, so a line plan must see it come and go.
+        import line_baseline as lbl
+        letters = "אבגדהוזחטיכלמנסעפצק"
+        numerals = [n for n in ([a for a in letters] + [f'{a}"{b}' for a in letters for b in letters]
+                                + [f'ק{a}"{b}' for a in letters for b in letters])
+                    if lb._is_canonical_numeral(re.sub("[^א-ת]", "", n))]
+        self.assertGreater(len(numerals), 150)
+        seen = 0
+        for numeral in numerals:
+            for opened, closed in ("()", "[]"):
+                for page in ("", "דף ", "ד' "):
+                    for amud in ("", ".", ":", ' ע"א', ', ע"ב', ", א", " ב'", ' סע"ב'):
+                        for tail in ("", "</small>", " "):
+                            text = f"בברכות {opened}{page}{numeral}{amud}{tail}{closed} וכו'"
+                            if lb._PAREN_DAF_PREFILTER_RE.search(lb._HTML_TAG_RE.sub("", text)):
+                                match = lb._PAREN_DAF_BRACKET_RE.search(lb._HTML_TAG_RE.sub("", text))
+                                if match and lb._paren_daf_address(match) is not None:
+                                    seen += 1
+                                    self.assertTrue(lbl.moves_ibid_context(text), text)
+            if '"' in numeral and lb._numeral(numeral.replace('"', "")) >= 11:
+                self.assertTrue(lbl.moves_ibid_context(f"כדאיתא ביבמות ד{numeral} הכי"), numeral)
+        self.assertGreater(seen, 1000)
 
 class BothAmudimTest(unittest.TestCase):
     def test_both_amudim_with_a_geresh_do_not_crash(self):
