@@ -113,6 +113,13 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             ("(פאה ד, ב)", [("פאה ד, ב", "Mishnah Peah 4:2")]),
         ))
 
+    def test_a_final_letter_is_its_number(self):
+        self.check((
+            ('תנן (כלים פ"ך מ"ד) דבר', [('כלים פ"ך מ"ד', 'Mishnah Kelim 20:4')]),
+            ('תנן בכלים (פ"ך מ"ד) דבר', []),
+            ('תנן (כלים שם מ"ד) דבר', []), ('תנן (כלים פרק עץ) דבר', []),
+        ))
+
     def test_lists_and_ranges_continue_the_tractate(self):
         self.check((
             ('(כלים פ"א מ"ח ומ"ט, פ"ב מ"א)', [('כלים פ"א מ"ח', "Mishnah Kelim 1:8"), ('ומ"ט', "Mishnah Kelim 1:9"),

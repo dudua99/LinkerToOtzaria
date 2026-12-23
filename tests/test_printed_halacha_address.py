@@ -109,6 +109,13 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('כתב במחצית השקל (או"ח סי\' תרצ"ד) דבר', 'Machatzit HaShekel on Orach Chayim 694'),
             ('שלא תשתכח תורת מחצית השקל (או"ח סי\' תרצ"ד) דבר',)))
 
+    def test_a_final_letter_is_its_number(self):
+        self.check((('דבר (שו"ע או"ח סי\' ך ס"ב)', "Shulchan Arukh, Orach Chayim 20:2"),
+                    ('דבר (שו"ע או"ח סי\' ק"ן סעיף ג\')', "Shulchan Arukh, Orach Chayim 150:3"),
+                    ('דבר (שו"ע או"ח סי\' ש"ם)', "Shulchan Arukh, Orach Chayim 340"),
+                    ('כתב הרמב"ם (פ"ך מהל\' שבת ה"ד)', "Mishneh Torah, Sabbath 20:4"),
+                    ('דבר (שו"ע או"ח סי\' שם)',), ('דבר (שו"ע או"ח סי\' ק"נ סעיף)',)))
+
     def test_an_amud_is_no_note(self):
         """"ב"ש [מ"ה ע"ב]" is a page of the chapter Beit Shammai."""
         self.check((('כדאמר לעיל ב"ש [מ"ה ע"ב] דבר',), ('כדאמר לעיל ב"ש [מ"ה ע"א] דבר',),

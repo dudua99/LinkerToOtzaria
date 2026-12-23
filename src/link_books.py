@@ -4059,6 +4059,7 @@ def process_batch(
                 (printed_address_citations, (), {
                     'rejected': rejected, 'tagged': [rr.raw_entity.span.range for rr in doc.resolved_refs]}),
                 (mishnah_named_citations, (), {'rejected': rejected}),
+                (midrash_named_citations, (), {'rejected': rejected}),
                 (zohar_name_citations, (), {'rejected': rejected}),
                 (tanakh_name_before_citations, resolved_spans, {})):
             for start, end, ref in cites(
@@ -11797,6 +11798,17 @@ def geresh_numeral_ref(anchor_text: str, ref_factory):
     return None
 
 
+def _numeral_letters(printed: str) -> str:
+    """The letters of a printed numeral, a final one as the letter it stands for: "ך'", "פ"ך", "ק"ן", "ש"ם".
+
+    "שם" is a word, and a "ם" that opens a numeral a misprinted samekh: "(ברכות ם, ב)", "(תהלים ם"ט)".
+    """
+    letters = re.sub(r"[^א-ת]", "", printed)
+    if letters == "שם" and not re.search("[\"״”]|''|׳׳", printed):
+        return letters
+    return re.sub("^ם", "ס", letters).translate(_QE_FINALS)
+
+
 def _is_canonical_numeral(letters: str) -> bool:
     value = _numeral(letters)
     if value is None or value >= 400:
@@ -15087,7 +15099,7 @@ def _paren_daf_address(match, *, page_needed=True):
     page, amud = match['page'], match['amud']
     if page_needed and not page and not amud:
         return None
-    letters = re.sub(r'[^א-ת]', '', match['num'])
+    letters = _numeral_letters(match['num'])
     if not _is_canonical_numeral(letters):
         return None
     if (letters == 'ד' and not page and amud and 'ע' in amud and 'עמוד' not in amud and (
@@ -16252,7 +16264,7 @@ def _canonical_daf_numeral(token):
     match = _DAF_LIST_NUMERAL_RE.fullmatch(token)
     if match is None:
         return None
-    letters = re.sub(r"[^א-ת]", "", match[1])
+    letters = _numeral_letters(match[1])
     if token.startswith("ו") and match[1] == token and _is_canonical_numeral(letters):
         return _numeral(letters)  # "ו'" is six, not a conjunction
     return _numeral(letters) if _is_canonical_numeral(letters) else None
@@ -19837,7 +19849,7 @@ def _pa_bavli_names(books):
 
 def _pa_bavli_number(num):
     """The daf a printed numeral gives, or None ("יו"ד" is 10; "כל", "הוא", "ה"ב" are no numerals)."""
-    letters = re.sub(r'[^א-ת]', '', num)
+    letters = _numeral_letters(num)
     letters = 'י' if letters == 'יוד' else letters
     value = _numeral(letters) if _is_canonical_numeral(letters) else None
     return value if value is not None and value >= 2 else None
@@ -20297,7 +20309,7 @@ _PA_TANAKH_SPELLED = {'יוד': 10, 'וו': 6, 'ויו': 6, 'הא': 5}
 
 def _pa_tanakh_number(token, *, pe=False):
     """The value of a printed numeral; with ``pe`` also behind the "פ" of "פרק"/"פסוק" ("פי"א")."""
-    letters = re.sub(r"[^א-ת]", "", token)
+    letters = _numeral_letters(token)
     if '"' in token and letters in _PA_TANAKH_SPELLED:
         return _PA_TANAKH_SPELLED[letters]
     if not pe:
@@ -20935,7 +20947,7 @@ def named_before_readings(content, ref_factory, *, linker=None, source_title='',
     """
     where = {'linker': linker, 'source_title': source_title, 'source_ref': source_ref}
     unread = []
-    result = [(*found, None) for read in (tanakh_name_before_citations, mishnah_named_citations)
+    result = [(*found, None) for read in (tanakh_name_before_citations, mishnah_named_citations, midrash_named_citations)
               for found in read(content, (), ref_factory, unread=unread, **where)]
     result += [(*found, None) for found in zohar_name_citations(content, (), ref_factory, **where)]
     result += [(start, end, None, titles) for start, end, titles in unread]
@@ -21149,7 +21161,7 @@ _PA_MISHNAH_CITING_RE = re.compile(
 
 
 def _pa_mishnah_number(token):
-    letters = re.sub(r'[^א-ת]', '', token)
+    letters = _numeral_letters(token)
     return _numeral(letters) if _is_canonical_numeral(letters) else None
 
 
@@ -21894,9 +21906,7 @@ _PA_MZ_GLUED = r"""(?:[א-ת]{0,3}"[א-ת])(?![א-ת"'])"""
 
 def _pa_mz_number(printed):
     """The value of a printed numeral ("כ"א", "ך'", "תתקט"), or None for any other word."""
-    if printed == 'שם':
-        return None
-    letters = re.sub(r'[^א-ת]', '', printed or '').translate(_QE_FINALS)
+    letters = _numeral_letters(printed or '')
     hundreds = len(letters) - len(letters.lstrip('ת'))
     rest = letters[hundreds:]
     if hundreds > 2 or (rest and not _is_canonical_numeral(rest)) or not letters:
@@ -22599,6 +22609,75 @@ def zohar_name_citations(content, taken, ref_factory, *, linker=None, source_tit
     return result
 
 
+# "ובפרקי דרבי אליעזר (פרק לד)", "בבראשית רבה (ח, ה)", "במדרש רבה וירא (פמ"ח)": the name, and perhaps the
+# portion, stand right before the bracket. "רב ספרא (ב"מ לא:)" is a man, and "ספרי" any books.
+_PA_MIDRASH_BEFORE_RE = re.compile(
+    r"(?<![א-ת\"'])ו??[שדכ]??[בהלמ]??(?P<name>(?:(?P<any>ב?מ\"ר|ב?מד\"ר|מדרש רבה|מדרש רבא)|"
+    + '|'.join(names for _, names, _ in _PA_RABBAH + _PA_MIDRASH_CHAPTERS)
+    + r"|תנחומא|תנח'|ילקוט שמעוני|ילק\"ש|ילקו\"ש|תורת כהנים|תו\"כ|ת\"כ)(?![א-ת\"'])"
+    r"(?:[ ,]+(?:" + _PA_MZ_PORTION + '|(?:' + '|'.join(_PA_RABBAH_SCROLLS) + r")(?![א-ת\"'])))?)(?:[ ]+שם)?[ ,:]*$")
+_PA_MIDRASH_TITLES = frozenset(title for title, _, _ in _PA_RABBAH + _PA_MIDRASH_CHAPTERS)
+# "ב"ר (בראשית מ"ט)", "שמות רבה (שמות ג, ב)" is the verse expounded; "מ"ר (שמות ג, ב)" names the midrash.
+_PA_MIDRASH_VERSE_RE = re.compile(
+    r"[ ]*(?:ספר )?(?:בראשית|שמות|ויקרא|במדבר|דברים|" + '|'.join(_PA_RABBAH_SCROLLS) + r")[ ,]+(?!פ|אות|סי)")
+# What may stand beside the numbers in "(פל"א מ"ג)", "(פרק כז)"; "(ב"ב ק"כ א')" and "(בהר כה, לט)" name a work.
+_PA_MIDRASH_COUNT_RE = re.compile(
+    r"פרק|פרשה|פרש'|פר'|מזמור|סימן|סי'|אות|פסקא|פיסקא|משנה|הלכה|ריש|סוף|[רס]\"פ|"
+    r"(?:[רס]|סו)?פ" + _PA_MZ_GLUED + r"|[הסמ]" + _PA_MZ_GLUED)
+_PA_MIDRASH_LONE_RE = re.compile(r"[ ]*(?!(?:[רס]|סו)?פ[\"א-ת])[א-ת]*[\"']?[א-ת]?'?[ .:]*")
+
+
+def _pa_any_rabbah(bracket, inside):
+    """The one Midrash Rabbah whose section ``inside`` holds the words quoted beside the bracket, or None: "במ"ר (פ"ח)"
+    is Bamidbar Rabbah or "in Midrash Rabbah"."""
+    refs = []
+    for _, names, _ in _PA_RABBAH:
+        address = f"{names.rpartition('|')[2]} {inside}"
+        named = _PrintedBracket(address, -1, len(address), bracket.content, bracket.raw_open, bracket.raw_close,
+                                bracket.ref_factory, bracket.linker, bracket.source_title, bracket.source_ref)
+        refs += [resolve() for end, _, resolve in _pa_rabbah(named, 0, None) if end == len(address)]
+    return _pa_mz_quoted(bracket, refs)
+
+
+def midrash_named_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None,
+                            rejected=(), unread=None):
+    """(start, end, Ref) of the addresses in a bracket right after a midrash's name.
+
+    The contract of printed_address_citations; the bracket is read as the name's own continuation,
+    "(בראשית רבה ח, ה)". ``unread``: as in tanakh_name_before_citations.
+    """
+    if ref_factory is None or not _PA_PREFILTER_RE.search(content):
+        return []
+    text, at = _pa_line_view(content)
+    result = []
+    for open_at, close_at in _pa_brackets(text):
+        name = _PA_MIDRASH_BEFORE_RE.search(text, max(0, open_at - 60), open_at)
+        if name is None or not name['any'] and _PA_MIDRASH_VERSE_RE.match(text, open_at + 1, close_at):
+            continue
+        start, stop = name.span('name')
+        view = text[:stop] + ' ' * (open_at + 1 - stop) + text[open_at + 1:]
+        bracket = _PrintedBracket(view, start, close_at, content, at[name.start()], at[close_at], ref_factory,
+                                  linker, source_title, source_ref)
+        span = at[start], at[close_at] + 1
+        if name['any'] and _PA_RABBAH_ANY_RE.match(view, start, close_at) is None:
+            items = [(start, close_at, [lambda: _pa_any_rabbah(bracket, text[open_at + 1:close_at].strip(' .,:'))])]
+        else:
+            items = _pa_items(bracket, (_pa_rabbah, _pa_midrash), None, start)
+        links = _pa_bracket_links(bracket, items, at, taken, rejected)
+        if len(items) == 1:
+            links = [(*span, ref) for _, _, ref in links]
+            # "ר' זעירא בש"ר (ב) יוחאי", "בר"ר (כ"ח:)": such a name with a lone number may be another word.
+            if '"' in name['name'] and _PA_MIDRASH_LONE_RE.fullmatch(text, open_at + 1, close_at) and not (
+                    links and _pa_mz_quotes(bracket, links[0][2])):
+                continue
+        result += links
+        if unread is not None and not links and all(
+                _PA_MIDRASH_COUNT_RE.fullmatch(word) or _is_canonical_numeral(re.sub(r"[\"']", '', word))
+                for word in re.findall(r"[^ ,.:;()\[\]-]+", text[open_at + 1:close_at])):
+            unread.append((*span, _PA_MIDRASH_TITLES))
+    return result
+
+
 _PA_ZOHAR_PREFILTER_RE = re.compile(r"ז[\u0591-\u05c7]*ו?[\u0591-\u05c7]*ה|זח")
 # == end PA family: midrash, zohar ==
 
@@ -22920,7 +22999,7 @@ _PA_HALACHA_SIMAN_RE = re.compile(
 _PA_HALACHA_SECOND_RE = re.compile(
     rf"{_PA_HALACHA_EDGE}[ובדל]{{0,2}}(?:(?P<note>ס\"ק|ס'ק|סק'|סעיף קטן|סעי' קטן|אות|או')[ ]*(?P<n1>{_PA_HALACHA_NUM})"
     rf"|סק(?P<n2>\"[א-ת]|[א-ת]{{1,3}}\"[א-ת]){_PA_HALACHA_END}"
-    rf"|(?:סעיפים|סעיף|סעי'|סעי|סע'|ס'|ס\"ס)[ ]*(?P<s1>{_PA_HALACHA_NUM})"
+    rf"|(?:סעיפים|סעיף|סעי'|סעי(?!ף)|סע'|ס'|ס\"ס)[ ]*(?P<s1>{_PA_HALACHA_NUM})"
     rf"|ס(?:עי)?(?P<s2>\"(?!ק)[א-ת]|[א-ת]{{1,2}}\"[א-ת]){_PA_HALACHA_END})")
 _PA_HALACHA_NOTE_RE = re.compile(r"ס\"ק|סק[\"א-ת]")
 _PA_HALACHA_BARE_RE = re.compile(rf"(?P<num>{_PA_HALACHA_NUM})")
@@ -22943,7 +23022,6 @@ _PA_HALACHA_TURNED = {'ערב': 272, 'ערה': 275, 'עדר': 274, 'ערג': 273
                       'ערט': 279, 'רחצ': 298, 'דש': 304, 'שדמ': 344, 'יוד': 10}
 
 
-_PA_HALACHA_FINALS = str.maketrans('ךםןףץ', 'כמנפצ')
 # "מ"א", "מ"ב": the books of Kings, or chapters 41 and 42; "ח"מ" is 48.
 _PA_HALACHA_NUMERAL_RE = re.compile(r"(?<![א-ת])[ובהלמדשכ]{0,3}(?:מ\"א|מ\"ב|ח\"מ)[ ,]*$")
 # A book on the code itself, where "(מ"ב נ"א, ח')" is no verse.
@@ -22956,9 +23034,7 @@ _PA_HALACHA_LABELLED_RE = re.compile(r"[ ,]*(?:סי['מ]|ס\"?ק|סעיף|או\"
 
 
 def _pa_halacha_number(token):
-    if '"' in token:
-        token = token.translate(_PA_HALACHA_FINALS)  # "ש"ן" is 350, "שם" no number
-    letters = re.sub(r'[^א-ת]', '', token)
+    letters = _numeral_letters(token)
     return _PA_HALACHA_TURNED.get(letters) or _sa_number(letters)
 
 
@@ -23561,10 +23637,8 @@ def marked_note_ref(target_ref, anchor, before=''):
     siman, note = int(match[1]), int(match[2])
     numbers = set()
     for word in re.findall(r"[א-ת\"']+", _pa_view(anchor)[0]):
-        if '"' in word:
-            word = word.translate(_PA_HALACHA_FINALS)  # "סק"ך" is 20; "שם" no number
         for printed in (word, re.sub(r'^ו?ב?ס\"?ק\"?', '', word)):  # "סקל"ד", "סק"ד", "ס"ק ל"ד"
-            letters = re.sub('[^א-ת]', '', printed)
+            letters = _numeral_letters(printed)
             if letters and _is_canonical_numeral(letters):
                 numbers.add(_numeral(letters))
     if note not in numbers or _note_mark(target_ref) in (None, note):
