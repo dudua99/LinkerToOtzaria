@@ -991,7 +991,8 @@ class OwnedAddressTest(Library):
         mock.patch.dict(PAGES, {'Meiri on Berakhot': 64}).start()
 
     def links(self, *lines, **more):
-        """The links of a book; "{print=>target}" is a citation as the resolver reads it, "{#...}" one of numbers alone."""
+        """The links of a book; "{print=>target}" is a citation as the resolver reads it, "{#...}" one of numbers alone;
+        "{print=>target|target}" is one it could not decide."""
         texts, made = [], {}
         for line in lines:
             text, pos = '', 0
@@ -1002,8 +1003,15 @@ class OwnedAddressTest(Library):
                 pos = cite.end()
             texts.append(text + line[pos:])
         read = {texts[at]: cites for at, cites in made.items()}
+
+        def built(text, start, end, kind, targets):
+            refs = [Ref(target) for target in targets.split('|')]
+            rr = Resolver.built(text, start, end, kind, refs[0].normal())
+            if len(refs) > 1:
+                rr.is_ambiguous, rr.ref, rr.resolved_raw_refs = True, None, [NS(ref=ref, context_type=None) for ref in refs]
+            return rr
         resolver = NS(bulk_link=lambda batch, **_: [
-            NS(resolved_refs=[Resolver.built(text, *cite) for cite in read.get(text, ())]) for text in batch],
+            NS(resolved_refs=[built(text, *cite) for cite in read.get(text, ())]) for text in batch],
             _ref_resolver=NOTHING._ref_resolver)
         return self.link(NS(lines=texts), resolver, *more.values())
 
@@ -1259,15 +1267,81 @@ class OwnedAddressTest(Library):
                 self.assertEqual(self.targets(text), expected)
 
     def test_a_psalm_beside_another_book_marked_the_same_way(self):
-        self.scripture({'Psalms 80:2': 'רעה ישראל האזינה נהג כצאן יוסף', 'Psalms 2:1': 'למה רגשו גוים'})
+        self.scripture({'Psalms 80:2': 'רעה ישראל האזינה נהג כצאן יוסף', 'Psalms 2:1': 'למה רגשו גוים',
+                        'Psalms 1:1': 'אשרי האיש אשר לא הלך', 'Isaiah 1:3': 'ישראל לא ידע'})
         for text, expected in (
             ("בס' שמואל פ' א', בכתובים {בס' תלים פ' א'=>Psalms 1}, בתלמוד", ['Psalms 1']),
             ("{בתהלים פ' ב'=>Psalms 80:2}, ובישעיה פ' ה'", ['Psalms 2']),
             ("בס' שמואל פ' א' ועוד {בתהלים (פ' ב'=>Psalms 80:2}) רעה ישראל האזינה", ['Psalms 80:2']),
+            # One common word of either psalm is no quotation.
+            ("בס' שמואל פ' א', בכתובים {בס' תלים פ' א'=>Psalms 1}, לא מיבעי", ['Psalms 1']),
+            ("בס' שמואל פ' א', בכתובים {בס' תלים פ' ב'=>Psalms 2}, ישראל קדושים", ['Psalms 2']),
+            ("בס' שמואל פ' א' ועוד {בתהלים (פ' ב'=>Psalms 80:2}) כצאן יוסף", ['Psalms 80:2']),
             ("כמו שנאמר {בתהלים פ' ב'=>Psalms 80:2} ע\"ש", []),
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.targets(text), expected)
+
+    def pages_of(self, titles):
+        """Stand the words of these tractates' pages, as quotations are looked for in a whole tractate."""
+        held = {title: {2 * daf - (side == 'a'): [lb._page_word(word) for word in words(f'{title} {daf}{side}:1').split()]
+                        for daf in range(2, PAGES[title] + 1) for side in 'ab'} for title in titles}
+        mock.patch.object(lb, '_tractate_page_words', lambda title: (held.get(title, {}), {})).start()
+
+    def test_a_quotation_proves_the_page_it_is_on_and_the_citation_it_is_beside(self):
+        """An undecided "בבבלי (דף ל ע"א)" is the tractate that has the words beside it on that very side of the daf,
+        unless another citation stands between them, or prints the same page and may own them."""
+        titles = [title for title in PAGES if ' on ' not in title and title != 'Bava Metzia']
+        self.pages_of(titles)
+        for seed in range(SEED, SEED + BOOKS):
+            rng = random.Random(seed)
+            title, other = rng.sample(titles, 2)
+            daf, side, name = rng.randint(3, 48), rng.choice('ab'), NAMES[title][0]
+            page, back = f'{daf}{side}', f"{daf}{'ba'[side == 'b']}"
+            form = lb._QUOTE_HTML_TAG_RE.sub('', rng.choice(page_forms(daf, side, rng)))
+            open_, shut = rng.choice(('()', '[]'))
+            cite = f'בבבלי {open_}{{#{form}=>' + '|'.join(rng.sample([f'{title} {page}', f'{other} {page}'], 2)) + f'}}{shut}'
+            named = f'ב{name} {open_}{form}{shut}'
+            far = f'ב{name} {open_}{numeral(daf + 1)} ע"א{shut}'
+
+            def quote(place):
+                held, size = words(f'{title} {place}:1').split(), rng.randint(3, 8)
+                at = rng.randint(0, 8 - size)
+                return ' '.join(held[at:at + size])
+            for text, linked in (
+                    (f'{cite} {quote(page)} ועוד', True), (f'{quote(page)} {cite} ועוד', True),
+                    (f'<b>{cite}</b> {quote(page)} ועוד', True),
+                    (f'{cite} (להאי) [בהאי] {quote(page)} ועוד', True), (f"{quote(page)} כדפי'[רשתי] {cite}", True),
+                    (f'{cite} {quote(back)} ועוד', False), (f'{quote(back)} {cite} ועוד', False),
+                    (f'{cite} {quote(f"{daf + 1}a")} ועוד', False),
+                    (f'{cite} ועוד {named} {quote(page)}', False), (f'{cite} ועוד {far} {quote(page)}', False),
+                    (f'{named} {quote(page)} וכן {cite}', False), (f'{quote(page)} {named} וכן {cite}', False)):
+                with self.subTest(seed=seed, text=text):
+                    start = text.index(cite.partition('{')[0])
+                    found = [link for link in self.links(text) if start <= link[1] < start + len('בבבלי (') + len(form)]
+                    self.assertEqual([link[3].partition(':')[0] for link in found], [f'{title} {page}'] * linked)
+
+    def test_a_page_that_its_quotation_is_not_on(self):
+        """"(ברכות י"ג ע"ב) היה קורא בתורה" is linked to 13a, where it is; a page whose quotation goes over to the next
+        stands; one whose quotation is further off is not linked."""
+        titles = [title for title in PAGES if ' on ' not in title and title != 'Bava Metzia']
+        mock.patch.object(lb, '_book_chapters', lambda title: ((Ref(f'{title} 2a-{PAGES[title]}b'), frozenset()),)).start()
+        self.pages_of(titles)
+        for seed in range(SEED, SEED + BOOKS):
+            rng = random.Random(seed)
+            title, daf, side = rng.choice(titles), rng.randint(5, 46), rng.choice('ab')  # "ד' ע"ב" is 4b or 72
+            at = 2 * daf - (side == 'a')
+            pages = [f"{title} {(n + 1) // 2}{'a' if n % 2 else 'b'}" for n in (at - 1, at, at + 1)]
+            back, here, over = (words(f'{page}:1') for page in pages)
+            cite = f'({NAMES[title][0]} {rng.choice(page_forms(daf, side, rng))})'
+            for quoted, linked in (
+                    (here, [pages[1]]), ('', [pages[1]]), ('ועוד אמרו בזה', [pages[1]]), (back, [pages[0]]), (over, [pages[2]]),
+                    (f'{here.split()[-1]} {over}', [pages[1]]), (f"{' '.join(here.split()[-3:])} {over}", [pages[1]]),
+                    (' ועוד '.join(back.split()), [pages[1]]),  # retold, not quoted
+                    (words(f'{title} {daf + 3}a:1'), [])):
+                with self.subTest(seed=seed, cite=cite, quoted=quoted):
+                    self.assertEqual([target.partition(':')[0] for target in self.targets(f'אמרו {cite} {quoted}')],
+                                     linked)
 
     def test_what_follows_goes_on_from_the_verse(self):
         line = 'וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}) בזה, ועוד נאמר ({@שם ז=>Genesis 6:7})'

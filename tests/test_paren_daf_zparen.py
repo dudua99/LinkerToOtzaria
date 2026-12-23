@@ -164,6 +164,13 @@ class ParenDafTest(unittest.TestCase):
                     mock.patch.object(lb, '_paren_daf_work_named', return_value=True):
                 self.assertEqual([found for _, found in self.cites('וראיתי בתורת חיים בכתובות (דף ז.) גבי הא')], expected)
 
+    def test_the_words_before_a_writer_do_not_make_his_page_the_talmuds(self):
+        asked = []
+        with mock.patch.object(lb, 'quoted_on_daf_alone', side_effect=lambda *_a, before=True: asked.append(before)), \
+                mock.patch.object(lb, '_paren_daf_work_named', return_value=True):
+            self.assertEqual(self.cites('המחה את החלב וגמעו וראיתי בתורת חיים בכתובות (דף ז.)'), [])
+        self.assertEqual(asked, [False])
+
     def test_the_tractates_other_name_after_its_edge(self):
         text = 'כדאיתא בשלהי שחיטת חולין [קמ"א ע"א]'
         lead = lb._paren_daf_lead(text, text.index('חולין'), '', 'Chullin', {'Chullin': {'חולין'}, '': {'חולין'}})

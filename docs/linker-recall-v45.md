@@ -134,6 +134,14 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
   of three that no other daf of the tractate has (`quoted_on_daf_alone`). `other_work_ref`, `untitled_verse_ref`,
   `printed_scripture_ref`, the biblical `שם` and the daf after a chapter or a writer ask it. Measured on the
   933,451 links of `main` that their own words prove.
+- A proof is of its target and of its citation. Words of 99b prove nothing of `(צט.)`: of an amud its own words count, of
+  a whole daf both sides. The words are those up to the next address, a bracket that cites or the next citation
+  (`_page_quotation_sides`); an editor's `כדפי'[רשתי]` or `(להאי) [בהאי]` is no address. A quotation beside two
+  citations of one page decides neither for an undecided one (`quoted_daf_candidate`), and one that stands before a writer's name
+  does not make the page after it the Talmud's.
+- A page read from the text is the amud beside the printed one where that amud alone has the words quoted after it, and
+  nothing of them is on the page (`quoted_amud_beside`): `(ברכות י"ג ע"ב) היה קורא בתורה` is on 13a. What Sefaria's resolver
+  links is not moved. A quotation that is further off in the chapter leaves no link, as before (`paren_daf_misnumbered`).
 - One item that a rule refuses leaves the other items of its list as they are.
 - A bracket reads the same through niqqud, direction marks and plain tags inside it (`_paren_daf_letters`).
 - Words between two addresses belong to one of them: a quotation of the neighbour's place, in the same bracket or the
@@ -200,7 +208,7 @@ All counts are of the last full run (2,831,110 records).
   (71 of 72 such records were right; the wrong one leaned on `היום הזה`, now excluded).
 - `printed_scripture_ref`: `ש"א פי"ז` of a book of gates is no Samuel, `וברבה שמות פ"מ` is Shemot Rabbah, `ירמיה י"ז
   פ"ה` is 17:5, and `(תהלים פ' ב')` is 80:2 or psalm 2 by the words quoted, or psalm 2 where the line prints another book's chapter
-  with the same `פ'` (`בס' שמואל פ' א', בכתובים בס' תלים פ' א'`).
+  with the same `פ'` (`בס' שמואל פ' א', בכתובים בס' תלים פ' א'`) and no more than a word of either psalm is beside it.
 - `midrash_on_book_ref` (`מד' תהלים פ"קו`), `yerushalmi_list_ref`.
 - `page_four_misread`: `(שבת ד' ע"א)` is page 4a or daf 71 (`ד'` for `דף`); 1,384
   records had 71 or 72. The words around it are weighed against both pages: about 820 move

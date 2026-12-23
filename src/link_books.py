@@ -3270,7 +3270,7 @@ def process_batch(
                         [] if history_before[1] is None or history_before[1][0] != line_index
                         or start - history_before[1][1] > 150 else
                         [history_before[1][4]] if history_before[1][4] is not None else history_before[1][3],
-                        context_ref_factory)
+                        context_ref_factory, next((at for at in citation_starts if at >= end), None))
                     if (other is False and _bavli_tractate_itself(getattr(ref, "index", None))
                             and quote_untitled_address(rr)):
                         # "מפרק כל הבשר (ק"ו ע"א) דאמרינן כי אתא רב דימי ...": its page of the
@@ -3280,7 +3280,8 @@ def process_batch(
                             rr, ref, context_ref_factory) or False
                     if other is False and inherited_rebase is not None and quote_untitled_address(rr):
                         rebased = quote_rebased_ref(ref, inherited_rebase[1:3], context_ref_factory)
-                        if rebased is not None and quoted_at_target(rebased, content, start, end, context_ref_factory):
+                        if rebased is not None and quoted_at_target(
+                                rebased, content, start, end, next((at for at in citation_starts if at >= end), None)):
                             other = rebased  # the tractate that the citation before it was corrected to
                     work_replaced = other is not False and other is not None
                     if (work_replaced and quote_untitled_address(rr) and _bavli_tractate_itself(ref.index)
@@ -3489,7 +3490,8 @@ def process_batch(
                             linker, rr, content, start, end, context_ref_factory)
                     ref = quoted_ibid
                     if ref is None and named_work is None:
-                        ref = quoted_daf_candidate(rr, content, start, end)
+                        ref = quoted_daf_candidate(
+                            rr, content, start, end, next((at for at in citation_starts if at >= end), None))
                 if (ref is None and not relative and failed and regrouped is None
                         and source_relative is None and named_work is None):
                     # "בפסוק (דברים ז, יב)", "במדרש [שמו"ר א, כז]": last, after every other recovery.
@@ -3539,7 +3541,7 @@ def process_batch(
                         if inherited_rebase is not None and quote_inherits_work(rr, ref):
                             rebased = quote_rebased_ref(ref, inherited_rebase[1:3], context_ref_factory)
                             if rebased is not None and (quote_evidence(tokens, ref).proves or not (
-                                    inherited_rebase[3] or quoted_at_target(rebased, content, start, end, context_ref_factory))):
+                                    inherited_rebase[3] or quoted_at_target(rebased, content, start, end, quote_stop))):
                                 rebased = None  # its own quotation keeps the history's work
                         if rebased is None:
                             rebased = quote_sibling_ref(tokens, rr, ref, context_ref_factory)
@@ -3807,7 +3809,8 @@ def process_batch(
                             linker, rr, content, start, end, context_ref_factory))
                     if quoted_ibid is None:
                         supported_biblical = resolved_biblical_ibid_is_supported(
-                            rr, ref, content, start, end) or quoted_at_target(ref, content, start, end, context_ref_factory)
+                            rr, ref, content, start, end) or quoted_at_target(
+                                ref, content, start, end, next((at for at in citation_starts if at >= end), None))
                         if not supported_biblical:
                             if _NUMBERED_SHAM_RE.search(_fp_plain(anchor_text)):
                                 own_numbers.add(id(rr))  # refused for the resolver's history, not for what is printed
@@ -12901,13 +12904,16 @@ def chapter_of_named_tractate(rr, ref, content: str, start: int, end: int, ref_f
     return False
 
 
-def _quoted_sides(content: str, start: int, end: int) -> list:
-    """The word skeletons before and after a citation, past the bracket its anchor left open."""
+def _quoted_sides(content: str, start: int, end: int, stop=None) -> list:
+    """The word skeletons before and after a citation, past the bracket its anchor left open, up to another bracket
+    or to ``stop``, where the next citation begins."""
     open_at, close_end = _citation_bounds(content, start, end)
     if open_at and content[open_at - 1] in ")]" and content[close_end:close_end + 1] in tuple("()[]"):
         open_at -= 1  # ")פסוק ב')": the opening bracket printed the wrong way round
         close_end += content[close_end] in "(["
     close_end += re.match(rf"(?:\s|{_QUOTE_HTML_TAG})*[)\]]*", content[close_end:close_end + 200]).end()
+    if stop is not None and stop >= end:
+        content = content[:max(stop, close_end)]
     before, after, _lead = _adjoining_words(content, open_at, close_end)
     return [[_skeleton_word(word) for word in words] for words in (before, after)]
 
@@ -13207,33 +13213,90 @@ def _tractate_page_words(tractate: str) -> tuple:
 
 @functools.lru_cache(maxsize=40)
 def _tractate_dapim(tractate: str) -> dict:
-    """{daf: its words, joined for a search}: both sides of each daf of a tractate."""
+    """{(daf, side): its words, joined for a search}; under side "" both sides of the daf, as one text."""
     pages = _tractate_page_words(tractate)[0]
     dapim = {}
     for section in sorted(pages):
-        dapim.setdefault((section + 1) // 2, []).extend(pages[section])
-    return {daf: f" {' '.join(words)} " for daf, words in dapim.items()}
+        daf, side = (section + 1) // 2, "ba"[section % 2]
+        dapim[daf, side] = pages[section]
+        dapim[daf, ""] = [*dapim.get((daf, ""), ()), *pages[section]]
+    return {place: f" {' '.join(words)} " for place, words in dapim.items()}
 
 
-def quoted_on_daf_alone(content: str, start: int, end: int, ref) -> bool:
-    """Whether three adjoining words beside an address are on its daf and on no other of the tractate:
+_ADDRESS_MARK_RE = re.compile(r"(?<![א-ת])[ושדכבלמ]{0,2}(?:שם|דף|פרק|פ'|ע\"[אב]|[א-ת]{1,2}\"[א-ת]|[א-ת]')(?![א-ת\"'])")
+
+
+def _bracket_cites(text: str) -> bool:
+    """Whether a bracket prints an address, "(דף ל ע"א)", "[ל.]", "(שבת לא)", and not an editor's words:
+    "כדפי'[רשתי]", "(להאי) [בהאי] לישנא"."""
+    text = _plain_quotes(text)
+    words = re.findall(r"([א-ת]+)([.:]?)", text)
+    return _ADDRESS_MARK_RE.search(text) is not None or any(
+        len(word) < 4 and _is_canonical_numeral(word) for word, side in words if side or len(words) < 5)
+
+
+def _page_quotation_sides(content: str, start: int, end: int, stop=None) -> tuple:
+    """The words before and after an address, up to the next one: a bracket that cites, or ``stop``, where the next
+    citation begins. What is quoted past it is that one's."""
+    left, right = _citation_bounds(content, start, end)
+    if stop is not None and stop >= end:
+        content = content[:max(stop, right)]
+    before, after = content[max(0, left - 600):left], content[right:right + 600]
+    if ">" in before and "<" not in before[:before.index(">")]:
+        before = before[before.index(">") + 1:]  # the window began inside a tag
+    if after.rfind("<") > after.rfind(">"):
+        after = after[:after.rfind("<")]
+    before, after = (_QUOTE_HTML_TAG_RE.sub(" ", _QE_FOOTNOTE_RE.sub(" ", side)) for side in (before, after))
+    pieces = re.split(r"([()\[\]])", after)
+    kept = [pieces[0]]
+    for mark, piece in zip(pieces[1::2], pieces[2::2]):
+        if mark in "([" and _bracket_cites(piece):
+            break
+        kept.append(piece)
+    pieces = re.split(r"([()\[\]])", before)
+    ahead = [pieces[-1]]
+    for piece, mark in zip(pieces[-3::-2], pieces[-2::-2]):
+        if mark in ")]" and _bracket_cites(piece):
+            break
+        ahead.append(piece)
+    return hebrew_quote_words(" ".join(reversed(ahead)))[-14:], hebrew_quote_words(" ".join(kept))[:14]
+
+
+def quoted_on_daf_alone(content: str, start: int, end: int, ref, stop=None, *, before=True) -> bool:
+    """Whether three adjoining words beside an address are on its page and on no other daf of the tractate:
     "בתורת חיים בחולין (דף ק"כ) גבי המחה את החלב וגמעו". Unlike quote_evidence it needs no quotation that
-    begins at the address, and no long words."""
-    page = re.fullmatch(r"(.+) (\d+)[ab]?(?::[\d:-]+)?", ref.normal())
+    begins at the address, and no long words.
+
+    What 99b has proves nothing of "(צט.)": of an amud, its own words count. Nor do the words past another bracket
+    or past ``stop``, the next citation; ``before``: whether those ahead of the address count."""
+    page = re.fullmatch(r"(.+) (\d+)([ab]?)(?::[\d:-]+)?", ref.normal())
     if page is None or not _bavli_tractate_itself(ref.index):
         return False
-    before, after = _around_words(content, start, end)
-    runs = {f" {' '.join(run)} " for side in (before[-14:], after[:14])
+    runs = {f" {' '.join(run)} " for side in _page_quotation_sides(content, start, end, stop)[not before:]
             for words in [[_page_word(word) for word in side]] for run in zip(words, words[1:], words[2:])
             if any(len(word) > 2 for word in run)}
     dapim = _tractate_dapim(page[1]) if runs else {}
-    own = dapim.get(int(page[2]), "")
-    return any(run in own and not any(run in text for daf, text in dapim.items() if daf != int(page[2])) for run in runs)
+    daf, own = int(page[2]), dapim.get((int(page[2]), page[3]), "")
+    return any(run in own and not any(run in text for (other, side), text in dapim.items() if not side and other != daf)
+               for run in runs)
 
 
-def quoted_daf_candidate(rr, content: str, start: int, end: int):
+_ADDRESS_BESIDE_RE = re.compile(r"[(\[]([^()\[\]]{0,60})[)\]]|(?<![א-ת])[ובדמ]{0,2}(?:דף|ד')\s+([א-ת\"'״׳]+)")
+
+
+def _page_printed_beside(content: str, start: int, end: int, number: int) -> bool:
+    """Whether an address near a citation prints the same page: "בבבלי (דף ל ע"א) ועוד בשבת (דף ל ע"א) לעולם יעסוק"."""
+    left, right = _citation_bounds(content, start, end)
+    return any(number in _hebrew_number(word)
+               for text in (content[max(0, left - 300):left], content[right:right + 300])
+               for near in _ADDRESS_BESIDE_RE.finditer(_QUOTE_HTML_TAG_RE.sub(" ", text))
+               for word in re.findall(r"[א-ת\"'״׳]+", near[1] or near[2] or ""))
+
+
+def quoted_daf_candidate(rr, content: str, start: int, end: int, stop=None):
     """Of the tractates whose page an undecided citation may be ("בבבלי דף כא ע"ב"), the one that has the words beside
-    it, or None. The page is the one printed: not in a "שם" of two citations, nor 25b in "האי ש"ס לא ס"ל"."""
+    it, or None. The page is the one printed: not in a "שם" of two citations, nor 25b in "האי ש"ס לא ס"ל". Beside
+    another citation of the same page the words may be that one's."""
     if not getattr(rr, "is_ambiguous", False):
         return None
     dapim = {ref.normal(): ref for ref in candidate_refs(rr) if _bavli_tractate_itself(getattr(ref, "index", None))}
@@ -13242,7 +13305,8 @@ def quoted_daf_candidate(rr, content: str, start: int, end: int):
     printed = {number for part in rr.raw_entity.raw_ref_parts if part.type.name == "NUMBERED"
                for word in re.findall(r"[א-ת\"'״׳]+", part.text) for number in _hebrew_number(word)}
     proven = [ref for name, ref in dapim.items() if (daf := re.match(r"\d+", name.rpartition(" ")[2]))
-              and int(daf[0]) in printed and quoted_on_daf_alone(content, start, end, ref)]
+              and int(daf[0]) in printed and not _page_printed_beside(content, start, end, int(daf[0]))
+              and quoted_on_daf_alone(content, start, end, ref, stop)]
     return proven[0] if len(proven) == 1 else None
 
 
@@ -13572,32 +13636,24 @@ def samekh_misprint_ref(ref, content: str, start: int, end: int, ref_factory):
     return _pa_ref(title + address, ref_factory) or False
 
 
-def quoted_at_target(ref, content: str, start: int, end: int, ref_factory) -> bool:
+def quoted_at_target(ref, content: str, start: int, end: int, stop=None) -> bool:
     """Whether the words beside a citation prove the place it is linked to: a phrase of the verse or chapter that is
-    nowhere else in Tanakh, or a quotation from the daf (either side of it: "[מ"ח.] שיאור ישרף והאוכלו פטור" is on 48b).
+    nowhere else in Tanakh, or a quotation from the page (of an amud, from that side of the daf).
 
     A guard that only doubts a link never drops one so proven.
     """
     if _is_tanakh_book(ref.index):
-        return _quoted_nowhere_else(ref, _quoted_sides(content, start, end))
-    page = re.fullmatch(r"(.+) (\d+)[ab]?(?::[\d:-]+)?", ref.normal())
-    if page is None or ref_factory is None or not _bavli_tractate_itself(ref.index):
-        return False
-    try:
-        daf = ref_factory(f"{page[1]} {page[2]}")
-    except Exception as error:
-        if not _is_input_error(error):
-            raise
-        return False
-    return _paren_daf_quoted(content, start, end, daf, None)
+        return _quoted_nowhere_else(ref, _quoted_sides(content, start, end, stop))
+    return bool(_bavli_tractate_itself(ref.index)) and _paren_daf_quoted(content, start, end, ref, stop)
 
 
-def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book_title, previous_refs, ref_factory):
+def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book_title, previous_refs, ref_factory,
+                   stop=None):
     """None: ``ref`` stands; False: the address is of a work this one is not; or the work's Ref."""
     if getattr(ref, "index", None) is None or getattr(ref, "sections", None) is None:
         return None
     other = _other_work_ref(rr, ref, content, start, end, source_ref, book_title, previous_refs, ref_factory)
-    return None if other is False and quoted_at_target(ref, content, start, end, ref_factory) else other
+    return None if other is False and quoted_at_target(ref, content, start, end, stop) else other
 
 
 def _other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book_title, previous_refs, ref_factory):
@@ -15047,7 +15103,7 @@ def paren_daf_misnumbered(content, start, end, ref, chapter, ref_factory, stop=N
 
     "בפרק כל הגט (דף כ"ז) הכותב טופסי גיטין": the writer's (or printer's) page is off;
     the Mishnah is on 26a. The quotation must hold no run on the daf or the amud on
-    either side of it, and prove itself (quote_evidence) in the chapter.
+    either side of it (quoted_amud_beside), and prove itself (quote_evidence) in the chapter.
     """
     if chapter is None or ref_factory is None or not _quote_narrowable(ref):
         return False
@@ -15067,7 +15123,48 @@ def paren_daf_misnumbered(content, start, end, ref, chapter, ref_factory, stop=N
         return False
     if _qe_holds_run(tokens, window):
         return False
-    return quote_evidence(tokens, chapter).proves and not quoted_on_daf_alone(content, start, end, ref)
+    return quote_evidence(tokens, chapter).proves and not quoted_on_daf_alone(content, start, end, ref, stop)
+
+
+def quoted_amud_beside(content, start, end, ref, chapter, ref_factory, stop=None):
+    """The amud before or after a printed page that alone has the words quoted after the address, or None.
+
+    "(ברכות י"ג ע"ב) היה קורא בתורה" is on 13a: the writer's (or printer's) page is one amud off. Nothing of the
+    quotation may be on the page itself; one that begins with the last words of the page and goes over to the next
+    is of this page. The amud must be of the same chapter, hold the quotation in one place, and have three adjoining
+    words of it that no other daf of the tractate has: "[מ"ח ע"א] דלר' יוחנן נתן לספר מעל דמעות קונות" retells more than one page.
+    """
+    if chapter is None or ref_factory is None or not _quote_narrowable(ref):
+        return None
+    tokens = quote_after_citation(content, end, stop)
+    if sum(1 for token in tokens if token is not None and token[1]) < _QE_PROOF or _qe_holds_run(tokens, ref):
+        return None
+    found = []
+    for at in (ref.sections[0] - 1, ref.toSections[0] + 1):
+        if not chapter.sections[0] <= at <= chapter.toSections[0]:
+            continue
+        try:
+            amud = ref_factory(f"{ref.index.title} {_paren_daf_amud_label(at)}")
+        except Exception as error:
+            if not _is_input_error(error):
+                raise
+            continue
+        evidence = quote_evidence(tokens, amud)
+        if evidence.score < _QE_PROOF:
+            continue
+        if not evidence.proves or evidence.rival >= _QE_PROOF:
+            return None
+        found.append((amud, evidence))
+    if len(found) != 1:
+        return None
+    amud, evidence = found[0]
+    page = _qe_target(ref) if evidence.first.endswith(":1") and amud.sections > ref.toSections else None
+    if page is not None and any(at >= page.size - 3 for token in tokens[:_QE_START_WITHIN] if token is not None
+                                for at in page.places(token[0])):
+        return None
+    whole = quote_evidence(tokens, chapter)
+    return amud if whole.score <= evidence.score and whole.rival < evidence.score and quoted_on_daf_alone(
+        content, start, end, amud, stop, before=False) else None
 
 
 def _has_title_trie(linker) -> bool:
@@ -15195,7 +15292,7 @@ def _paren_daf_quoted(content, start, end, ref, stop) -> bool:
     """Whether the words beside the address prove themselves on the printed daf."""
     return (quote_evidence(quote_after_citation(content, end, stop), ref).proves
             or quote_evidence(quote_before_citation(content, start), ref, anchored="free").proves
-            or quoted_on_daf_alone(content, start, end, ref))
+            or quoted_on_daf_alone(content, start, end, ref, stop))
 
 
 # "(ד' ב')": daf 4, side 2, and not "דף ב'", though Sefaria reads it so.
@@ -15588,13 +15685,13 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         if doubt and not _paren_daf_quoted(content, start, end, ref, stop):
             continue
         if clause and (clause_names_a_work(linker, clause, title) or _paren_daf_work_named(
-                clause, address, alias_map[''])) and not quoted_on_daf_alone(content, start, end, ref):
+                clause, address, alias_map[''])) and not quoted_on_daf_alone(content, start, end, ref, stop, before=False):
             continue  # "בפני יהושע בכתובות (דף ז.)", without the Talmud's words
         home = (chapters[chapter_index][0] if chapter_index is not None and chapter_index < len(chapters)
                 else next((c for c, _ in chapters if c.overlaps(ref)), None))
         if paren_daf_misnumbered(content, start, end, ref, home, ref_factory, stop):
             continue  # the quotation is elsewhere in the chapter: a misnumbered page
-        result.append((start, end, ref))
+        result.append((start, end, quoted_amud_beside(content, start, end, ref, home, ref_factory, stop) or ref))
         bisect.insort(linked, (start, end))
     return result
 
@@ -21065,6 +21162,8 @@ def _pa_bavli_resolve(bracket, start, end, title, readings, caption=False):
         home = next((whole for whole, _ in _book_chapters(title) if whole.overlaps(ref)), None)
         if paren_daf_misnumbered(bracket.content, bracket.raw_open, bracket.raw_close + 1, ref, home, bracket.ref_factory):
             return None  # the quotation is elsewhere in the chapter: a misnumbered page
+        return quoted_amud_beside(
+            bracket.content, bracket.raw_open, bracket.raw_close + 1, ref, home, bracket.ref_factory) or ref
     return ref
 
 
@@ -23841,7 +23940,8 @@ def printed_scripture_ref(ref, content, start, end, ref_factory):
         sides = _quoted_sides(content, start, end)
         scores = [max(_ps_quoted(found, content, start, end, across=True), 2 * _quoted_nowhere_else(found, sides, True))
                   for found in (eighty, psalm)]
-        if scores[0] == scores[1] and _ps_chapters_marked(text, first, last):
+        # One word that both print, or that one of them has by chance, is no quotation.
+        if (scores[0] == scores[1] or max(scores) < 2) and _ps_chapters_marked(text, first, last):
             return None if sections[0] == verse else psalm
         if max(scores) < (1 if sections[0] == 80 else 2) or scores[0] == scores[1]:
             return False
@@ -25777,7 +25877,8 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
     def proves_itself(mark, bracket):
         """Whether the words quoted beside a link are its target's; a "שם" in a footnote has no bracket."""
         return (_pi_proved(bracket, mark.ref) if bracket is not None else
-                quoted_at_target(mark.ref, content, mark.start, mark.end, ref_factory))
+                quoted_at_target(mark.ref, content, mark.start, mark.end, min(
+                    (other.start for other in marks if other.start >= mark.end), default=None)))
 
     def reviewed(mark, bracket):
         """An existing "שם" link as it stands now. After an address the resolver has seen, only a quotation

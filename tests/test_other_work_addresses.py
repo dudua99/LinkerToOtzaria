@@ -588,6 +588,9 @@ class OwnTractateTest(OtherWorkCase):
                 mock.patch.object(lb, '_page_word', lambda word: word):
             for text, target, expected in (
                 ('בתורת חיים (כ"ז) גבי המחה את חלב', 'Chullin 1', True),  # on both sides of the daf
+                ('בתורת חיים (כ"ז) את חלב וגמע', 'Chullin 1b', True),
+                ('בתורת חיים (כ"ז) את חלב וגמע', 'Chullin 1a', False),  # on the other side of it
+                ('בתורת חיים (כ"ז) ובחולין (ל) את חלב וגמע', 'Chullin 1', False),  # of the next citation
                 ('בתורת חיים (כ"ז) גבי המחה את חלב', 'Chullin 2a', False),
                 ('בתורת חיים (כ"ז) אמר רבא', 'Chullin 1', False),  # two words
                 ('את חלב וגמע בתורת חיים (כ"ז)', 'Chullin 1b', True),
@@ -601,7 +604,7 @@ class OwnTractateTest(OtherWorkCase):
     def test_the_one_daf_of_two_that_is_quoted(self):
         def found(anchor, parts, candidates, quoted):
             rr = citation(anchor, anchor, parts, [Ref(one) for one in candidates])
-            with mock.patch.object(lb, 'quoted_on_daf_alone', lambda _c, _s, _e, ref: ref.normal() in quoted):
+            with mock.patch.object(lb, 'quoted_on_daf_alone', lambda _c, _s, _e, ref, _stop: ref.normal() in quoted):
                 ref = lb.quoted_daf_candidate(rr, anchor, 0, len(anchor))
             return ref and ref.normal()
 
