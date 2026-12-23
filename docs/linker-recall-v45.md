@@ -37,6 +37,24 @@ expounded; `במ"ר (פ"ח)` may be Bamidbar Rabbah or "in Midrash Rabbah", and 
 A final letter in a numeral is the letter it stands for (`ך'`, `ק"ן`), and a `ם` that opens one a misprinted `ס`
 (`ברכות ם, ב`), in an existing link too (`samekh_misprint_ref`); `שם` is always the word (`_numeral_letters`).
 
+### What the page prints (`without_words_in_tags`, `corrected_line`)
+
+Two things in a line are no address of its writer, and are blanked before anything is read, at the same length and
+offsets:
+
+- **The inside of a tag.** `<span title="x > (שבת לא.)">` prints nothing. A tag ends where a browser ends it, not at a
+  `>` in a quoted value; Hebrew, brackets and angles in it are blanked.
+- **A reading the editor rejected.** `בשמות רבה (פ"ג) [פ"ז]` is chapter 7. Printed editions keep the old reading in
+  parentheses with the right one after it in brackets; 5,700 lines of the library have one. Both must be numbers of one
+  kind. None of these is a correction: `(דף מ') [ע"ב]` (the side is added), `(משלי טז) [ו]` and `(י"ג) [לא] תאכל` (a word
+  is), `(דף ס"ו ע"ב) [ברכות פ"ח]` (another citation), `(פ"ג) [12]` (a note), `(פ"ב) [מט, ב]` (another edition's page).
+  Two full citations, each with its book, stay two links.
+
+The model reads the line as it is, so its link may stand on the rejected address. It moves to the new one
+(`corrected_address`: `Yoma 25` at `יומא (כ"ה) [ס"ה]` is Yoma 65) and covers both. Where the model read the new address
+too, the old link goes; where the target's numbers are not the corrected ones, there is no link. A `שם` goes on from
+the new place, and `(שם ט)`, which Sefaria reads in the old chapter, is read in the new one.
+
 ### Whose address it is (`_pa_owner`, `_pa_owned_ref`)
 
 `מאירי (ביצה דף ו.)` is the Meiri, not the Gemara. The writer or the work named in the clause
