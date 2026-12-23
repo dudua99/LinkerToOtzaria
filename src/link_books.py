@@ -3659,6 +3659,10 @@ def process_batch(
                             or commentary_qualifier_after(content, end)):
                         continue
                     target_ref = ref.normal()
+                on_mishnah_page = mishnah_page_ref(
+                    ref, content, start, bk.canonical_he_title, context_ref_factory)
+                if on_mishnah_page is not None:
+                    ref, target_ref = on_mishnah_page, on_mishnah_page.normal()
                 code_commentary = explicit_code_commentary_ref(
                     ref, content, start, end, context_ref_factory)
                 if code_commentary is not None:
@@ -18965,6 +18969,7 @@ _PA_ITEM_LEAD_RE = re.compile(
     r"(?:ו?(?:עיין|עי'|ע'|ראה|ר'(?= )|כדאי'|כדאיתא|כדאמרינן|כדאמר|כמבואר|מבואר|כמובא|מובא|הובא|מקורו|"
     r"כדכתיב|דכתיב|כמ\"ש|כמש\"כ|שנאמר|כמו שנאמר|כמו שכתוב|ככתוב|כדתנן|דתנן|כדתניא|דתניא|"
     r"ע\"פ|עפ\"י|על פי|ע\"ד|לפי|ועוד|וגם|גם|וכן|וכ\"ה|כ\"ה|ו?ע\"ע|ו?ב?ה?(?:גמרא|גמ'|בבלי|ש\"ס))[ :,]+)")
+_PA_GEMARA_LEAD_RE = re.compile(r"ו?ב?ה?(?:גמרא|גמ'|בבלי|ש\"ס)")
 # After an amud's own mark a space is enough: "(יומא ה. סוטה ז:)".
 _PA_JOIN_RE = re.compile(r"[ ]*(?:[;,.][ ]*|[ ](?=ו)|(?<=[.:])[ ]+)")
 # Families whose addresses may be listed with bare spaces: "(יחזקאל יח כז כח)"; and those
@@ -19897,12 +19902,20 @@ def _pa_bavli_pages(bracket, pos):
             yield last.end(), (daf, side), (end_daf, end_side), strength
 
 
+# "(משנה יומא ב א, שם ח ב)" there is the mishnah printed on daf 2a: of its 2,700 such addresses not one is a chapter.
+_PA_MISHNAH_BY_PAGE_BOOKS = frozenset({'מיקרופדיה תלמודית'})
+_PA_MISHNAH_ON_PAGE_RE = re.compile(r"ו?[בדהלמ]{0,2}משנה[ ]+")
+
+
 def _pa_bavli(bracket, pos, prev):
     try:
         names, lookup, _ = _pa_bavli_names(_fused_daf_books())
     except ImportError:  # unit tests that run without Sefaria's library
         return
-    text, close = bracket.text, bracket.close
+    text, close, item = bracket.text, bracket.close, pos
+    if bracket.source_title in _PA_MISHNAH_BY_PAGE_BOOKS:
+        mishnah = _PA_MISHNAH_ON_PAGE_RE.match(text, pos, close)
+        pos = mishnah.end() if mishnah else pos
     name = names.match(text, pos, close)
     title, starts = None, []
     if name is not None:
@@ -19922,11 +19935,14 @@ def _pa_bavli(bracket, pos, prev):
     readings = collections.defaultdict(list)
     for start, chapter in starts:
         for end, first, last, strength in _pa_bavli_pages(bracket, start):
-            if strength == 'bare' and (name is None or chapter):
+            if strength == 'bare' and (name is None and prev[2] is not None or chapter):
                 continue  # "(ברכות ה ע"א, ו)": a page, or a note's number
             if name is None and prev[2] is not None and first[0] < prev[2] and (first[0] == 2 or not prev[3]):
                 continue  # "(ב"מ קיג, א. ב.)", "(סנהדרין ק', ד.)": still the page before
+            if pos > item and strength == 'bare':
+                continue  # "(משנה שבת ז)"
             readings[end].append((first, last, strength, chapter))
+    pos = item
     for end, found in readings.items():
         first, last, strength, chapter = found[0]
         key = ('bavli', title, *(last or first))
@@ -19940,6 +19956,20 @@ def _pa_bavli(bracket, pos, prev):
                 last_letter = end + len(words.rstrip())
                 yield last_letter, key, functools.partial(
                     _pa_bavli_resolve, bracket, pos, end, title, tuple(found), caption=True)
+
+
+def mishnah_page_ref(ref, content, start, source_title, ref_factory):
+    """The page where a resolver read "משנה נדרים ב א" as chapter 2, in a book that prints pages so; else None."""
+    if source_title not in _PA_MISHNAH_BY_PAGE_BOOKS or not ref.index.title.startswith('Mishnah '):
+        return None
+    text, _ = _pa_view(content[start:start + 80])
+    printed = _PA_MISHNAH_ON_PAGE_RE.match(text)
+    names, lookup, _ = _pa_bavli_names(_fused_daf_books())
+    name = printed and names.match(text, printed.end())
+    page = name and _PA_BAVLI_FROM_RE.match(text, name.end())
+    daf = _pa_bavli_number(page['num']) if page and _pa_bavli_side(page) else None
+    title = name and lookup.get(re.sub(r'[ -]+', ' ', name['name']))
+    return _fused_daf_ref(title, daf, _pa_bavli_side(page), ref_factory) if daf and ref.index.title == f'Mishnah {title}' else None
 
 
 def _pa_bavli_ref(bracket, title, first, last):
@@ -20038,6 +20068,8 @@ def _pa_bavli_resolve(bracket, start, end, title, readings, caption=False):
             return None
         chosen = proven[0]
     ref, first, last, strength, chapter = chosen
+    if bracket.source_title in _PA_MISHNAH_BY_PAGE_BOOKS and _PA_MISHNAH_ON_PAGE_RE.match(bracket.text, start):
+        return ref  # "כאנשי העיר (משנה ב"ב ז ב)": it names its own work
     owner = _pa_owner(bracket)
     if owner is not None:
         # "הקה"י (יומא טז)": a book's own section, not a daf.
@@ -21236,14 +21268,21 @@ def _pa_mishnah_commentary(words):
                                    for word in text[names[-1].end():].split())
 
 
-def _pa_mishnah_governor(bracket):
-    """(work, owner) of the bracket: the nearest of a work named before it and a writer (_pa_owner)."""
+_PA_CLOSED_QUOTE_RE = re.compile(r"(?<![א-ת'])'[א-ת][^'()\[\]]{1,60}'[ ]*$")
+
+
+def _pa_mishnah_governor(bracket, letter=''):
+    """(work, owner) of the bracket: the nearest of a work named before it and a writer (_pa_owner).
+
+    ``letter``: the mark of the address's unit; "במשנה ה' (סוטה פ"א מ"ה)" is of no hilkhot."""
     head = re.search(r"(?P<word>[א-ת]+'?)[ .:,\d]*$", bracket.text[max(0, bracket.open - 30):bracket.open])
     words = bracket.lead_words or ([head['word']] if head else [])
     owner = _pa_owner(bracket)
+    if owner and owner[1].endswith("'") and _PA_CLOSED_QUOTE_RE.search(bracket.lead_text):
+        owner = None  # "ונקראת 'אמה של משה' [כלים פי"ז מ"ט]"
     if (_PA_MISHNAH_RAMBAM_RE.search(' '.join(words))
             or any(_PA_MISHNAH_HILKHOT_RE.fullmatch(word) for word in words[-3:])
-            or words and words[-1].endswith("ה'")):  # "במל"מ ה' ביכורים (פ"ב ה"ט)"
+            or letter != 'מ' and words and re.fullmatch(r"[ושדכבלמ]{0,3}ה'", words[-1])):  # "במל"מ ה' ביכורים (פ"ב ה"ט)"
         return 'rambam', None
     if _pa_mishnah_commentary(words):
         return None, owner or (0, words[-1])
@@ -21405,6 +21444,13 @@ _PA_RAMBAM_EXPLAINS_RE = re.compile(
     r"(?<![א-ת])[ושדכ]{0,3}(?:פירש|פירשו|פירוש|פי'|פיר'|מפרש)[ ]+[הל]?רמב\"ם(?:[ ]+ז\"ל)?[ ]*$")
 
 
+# Right before the bracket: "הרמב"ם בפיה"מ (שבת פ"ג)", and not "דכתב בפיה"מ, והרמב"ם (פ"ט ממע"ש)" or "במשנה למלך".
+_PA_ON_MISHNAH_BEFORE_RE = re.compile(
+    r"(?<![א-ת])[ושדכבלמה]{0,3}(?:פי?ה\"?מ(?:\"ש)?|פי?המ\"[שת]|פי\"המ\"?ש?|פי\"מ|משניות"
+    r"|(?:פירוש|פי'|פיר'|פירושו|פירושיו)[ ]+(?:ל|ה|של[ ]+ה)?(?:משנה|משניות|משנת|מתניתין|מתני'))"
+    r"(?:[ ]+(?:[שדהל]{0,2}רמב\"ם|ז\"ל|שלו|שם))*[ ]*$")
+
+
 def _pa_rambam_halakhah(bracket, tractate, chapter, unit, last, quotes, commentary):
     """(ref,) when "הרמב"ם (שבת ח. ד.)" is his code and not his commentary on the Mishnah, else None.
 
@@ -21429,6 +21475,11 @@ def _pa_rambam_halakhah(bracket, tractate, chapter, unit, last, quotes, commenta
     return (ref if found is whole else found,)
 
 
+# "בתוספתא דכלים (ב"מ פ"א)", "בכלים (ב"מ פ"א)", and not "שכר בהמה וכלים (תוספתא ב"מ ...)".
+_PA_TOSEFTA_KELIM_RE = re.compile(
+    r"(?:תוספתא|תוספת'|תוס'תא|מסכת|ב?מס?')[ ,]+[בד]?כלים(?![א-ת])|(?<![א-ת])[ובד]{1,2}כלים[ ,]*[(\[](?![ ]*ב?תוספתא)")
+
+
 def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, letter, last, comma, single, daf=None):
     if printed:
         work, owner = printed, None
@@ -21437,13 +21488,14 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
                       or _pa_mishnah_commentary(words[-3:]) and words[-1] not in ('ראשונה', 'אחרונה')):
             return None  # "חסדי דוד (תוספתא תענית ב, ח)"; "ביאור משנה ראשונה (משנה, יומא א, א)" is the first mishnah
     else:
-        work, owner = _pa_mishnah_governor(bracket)
+        work, owner = _pa_mishnah_governor(bracket, letter)
     if work == 'rambam':
         return None
     if tractate.startswith('Kelim '):
         work = work or 'tosefta'
     if work == 'tosefta' and tractate.startswith('Bava '):
-        if re.search('כלים', bracket.text[max(0, bracket.open - 60):bracket.close]):
+        named = re.compile('כלים') if re.search('כלים', bracket.source_title) else _PA_TOSEFTA_KELIM_RE
+        if named.search(bracket.text, max(0, bracket.open - 60), bracket.close):
             tractate = tractate.replace('Bava', 'Kelim')  # "בתוספתא דכלים (ב"מ פ"א)"
         elif re.search('כלים', bracket.source_title):
             return None  # the Tosefta's Bava Batra or its Kelim Batra
@@ -21562,7 +21614,12 @@ def _pa_mishnah(bracket, pos, prev):
     if name is not None:
         printed = next((work for work in ('yerushalmi', 'tosefta', 'mishnah') if name[work]), '')
         tractate = _PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name['name'])]
+        by_page = (printed == 'mishnah' and bracket.source_title in _PA_MISHNAH_BY_PAGE_BOOKS
+                   and tractate not in _PA_MISHNAH_ALONE and tractate not in _PA_MISHNAH_ZERAIM)
         for *address, inner in _pa_mishnah_address(text, name.end(), close):
+            if by_page and not address[2] and not address[4] and address[3] in (1, 2) and _fused_daf_ref(
+                    tractate, address[1], ' אב'[address[3]], bracket.ref_factory):
+                continue  # _pa_bavli's; "תמיד ד ב" is no page
             if inner is not None or not printed and two_pages(name.end(), tractate, address):
                 continue
             carried = printed
@@ -21660,11 +21717,11 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
         ref = _pa_mishnah_resolve(
             bracket, '', _PA_MISHNAH_LOOKUP[re.sub(r'[ -]+', ' ', name['name'])], chapter, marked, unit, letter,
             last, False, True, _pa_mishnah_daf(text[pos:end], chapter, marked, unit, letter))
-        if ref is not None and not (doubtful and _pa_mishnah_governor(bracket)[0] is None
+        if ref is not None and not (doubtful and _pa_mishnah_governor(bracket, letter)[0] is None
                                     and not _pa_mishnah_proved(_pa_mishnah_quotes(bracket), ref)):
             result.append((raw_start, raw_end, ref))
         elif ref is None and unread is not None and not doubtful and (
-                letter == 'מ' or _pa_mishnah_governor(bracket) in ((None, None), ('gemara', None))):
+                letter == 'מ' or _pa_mishnah_governor(bracket, letter) in ((None, None), ('gemara', None))):
             lead = _pa_view(_PA_FOOTNOTE_RE.sub(' ', content[:raw_start]))[0]  # a note's Yerushalmi is not the text's
             lead = lead[max(lead.rfind('('), lead.rfind('['), 0):]
             unread.append((raw_start, raw_end, _pi_tractate_titles(
@@ -23001,7 +23058,7 @@ _PA_HALACHA_SECOND_RE = re.compile(
     rf"{_PA_HALACHA_EDGE}[ובדל]{{0,2}}(?:(?P<note>ס\"ק|ס'ק|סק'|סעיף קטן|סעי' קטן|אות|או')[ ]*(?P<n1>{_PA_HALACHA_NUM})"
     rf"|סק(?P<n2>\"[א-ת]|[א-ת]{{1,3}}\"[א-ת]){_PA_HALACHA_END}"
     rf"|(?:סעיפים|סעיף|סעי'|סעי(?!ף)|סע'|ס'|ס\"ס)[ ]*(?P<s1>{_PA_HALACHA_NUM})"
-    rf"|ס(?:עי)?(?P<s2>\"(?!ק)[א-ת]|[א-ת]{{1,2}}\"[א-ת]){_PA_HALACHA_END})")
+    rf"|ס(?:עי|ע(?=\"[א-צרשת]{_PA_HALACHA_END}))?(?P<s2>\"(?!ק)[א-ת]|[א-ת]{{1,2}}\"[א-ת]){_PA_HALACHA_END})")
 _PA_HALACHA_NOTE_RE = re.compile(r"ס\"ק|סק[\"א-ת]")
 _PA_HALACHA_BARE_RE = re.compile(rf"(?P<num>{_PA_HALACHA_NUM})")
 _PA_HALACHA_RANGE_RE = re.compile(rf"[ ]*-[ ]*(?:ס\"(?=[א-ת]{_PA_HALACHA_END})|ס(?=[א-ת]\"[א-ת]))?(?P<num>{_PA_HALACHA_NUM})")
@@ -23151,8 +23208,9 @@ def _pa_halacha_beside(bracket, table):
     if stems & _PA_HALACHA_HEADS and not stems & _PA_HALACHA_OPINIONS and not (
             work in _PA_HALACHA_RESPONSA and stems & {'שו"ת', "תשו'", 'תשובות', 'תשובת'}):
         return _PaHalachaOwner(True, '', part, False)
-    if size == 1 and stems & _SA_NUMBER_LABELS and _pa_halacha_number(items[at][0]):
-        return _PaHalachaOwner(True, '', part, False)  # "סימן ט"ז (...)"
+    if size == 1 and _pa_halacha_number(items[at][0]) and (
+            stems & _SA_NUMBER_LABELS or any(_PA_MISHNAH_CHAPTER_RE.fullmatch(stem) for stem in stems)):
+        return _PaHalachaOwner(True, '', part, False)  # "סימן ט"ז (...)", "פ"י מ"ב [סי' ז']"
     if work == 'chelkat mechokek' and items[at][0].endswith('ח"מ') and items[at][0] not in ('הח"מ', 'והח"מ') and not (
             _PA_SEE_RE.fullmatch(head) or _PA_HALACHA_SPEAKER_RE.fullmatch(head) or _pa_halacha_named(rest, 0, table)):
         return _PaHalachaOwner(True, '', part, False)  # "השערי משפט בח"מ (סי' ל"ה)": Choshen Mishpat
@@ -23361,6 +23419,9 @@ def _pa_halacha_code(bracket, pos, prev):
             if not siman:
                 continue
             labelled = bool(counted) or found['label'] is not None
+            if 'shaarei teshuvah' in (work, outer) and not labelled and part is None and 300 < siman < 305 and not (
+                    _PA_HALACHA_NOTE_RE.match(text, _PA_HALACHA_SEP_RE.match(text, found.end(), close).end(), close)):
+                continue  # "(שערי תשובה ש"ב אות יז)": R. Yonah's second gate
             if not labelled and part is None and work is None and _PA_HALACHA_WRITER_NUMBER_RE.fullmatch(found['num']):
                 continue  # "בסמ"ע (ש"ך ס"ק ב)": the Shakh, or siman 320
             if part is None and work is None and not alone:
@@ -23430,6 +23491,7 @@ _PA_HALACHA_HILKHOT_RE = re.compile(
     rf"(?P<name>{_pa_halacha_alternatives(_PA_HALACHA_HILKHOT_OF)}){_PA_HALACHA_END}")
 _PA_HALACHA_TITLE_RE = re.compile(rf"[ו]?[במד]?(?P<name>{_pa_halacha_alternatives(_PA_HALACHA_HILKHOT_OF)}){_PA_HALACHA_END}")
 _PA_HALACHA_CHAPTER_RE = re.compile(rf"[ושדב]{{0,2}}(?:(?:סוף|ריש)[ ]+)?{_PA_MISHNAH_CHAPTER_RE.pattern}")
+_PA_HALACHA_CHAPTER_BEFORE_RE = re.compile(rf"(?<![א-ת\"']){_PA_HALACHA_CHAPTER_RE.pattern}[ ]*$")
 _PA_HALACHA_LAW_RE = re.compile(
     rf"[וב]{{0,2}}(?:(?:סוף|ריש)[ ]+)?(?:(?:הלכות|הלכה|הלכ'|הל'|ה'|דין|דינים)[ ]*(?P<l1>{_PA_HALACHA_NUM})"
     rf"|הל?(?P<l2>\"[א-ת]|[א-ת]{{1,2}}\"[א-ת]){_PA_HALACHA_END})")
@@ -23478,6 +23540,10 @@ def _pa_halacha_rambam_ref(bracket, printed, hilkhot, chapter, law, last, bare, 
     named, outer, _, shared = _pa_halacha_before(bracket, _PA_HALACHA_ON_RAMBAM_OF)
     if outer and _pa_halacha_doubtful_name(bracket):
         return None
+    if (printed is None and bare and _PA_ON_MISHNAH_BEFORE_RE.search(bracket.lead_text)
+            and hilkhot in {_PA_HALACHA_HILKHOT_OF.get(name) for name in _PA_RAMBAM_TRACTATES.values()}
+            and _PA_HALACHA_HILKHOT_RE.search(bracket.text, bracket.open, bracket.close) is None):
+        return None  # "הרמב"ם בפיה"מ (שבת פ"ג)", and not "בפיה"מ (ובהל' שבת פ"ג)"
     work = outer if printed is None else printed
     if work == '' or shared and work != 'rambam' or printed is not None and outer not in (None, 'rambam', printed):
         return None
@@ -23536,6 +23602,8 @@ def _pa_halacha_rambam(bracket, pos, prev):
         for stop, law, last in _pa_halacha_law(text, gap, close):
             yield reading(stop, work, hilkhot, chapter, law, last, bare)
 
+    before = _PA_HALACHA_CHAPTER_BEFORE_RE.search(text, max(0, bracket.open - 12), bracket.open) if single else None
+    before = before and (1 if before['first'] else _pa_halacha_number(before['num']))
     heads = [(None, pos)]
     writer = _PA_HALACHA_RAMBAM_RE.match(text, pos, close)
     if writer is not None:
@@ -23552,6 +23620,9 @@ def _pa_halacha_rambam(bracket, pos, prev):
                 chapter, end = chapter_at(after)
                 if chapter:
                     yield from with_laws(end, keep, hilkhot, chapter, bare)
+                elif not bare and before and of['mark'][0] == 'מ':  # "בפ"ח (מה' עבדים ה' י"ג)"
+                    for stop, law, last in _pa_halacha_law(text, after, close):
+                        yield reading(stop, keep, hilkhot, before, law, last)
                 elif not bare and after > of.end():
                     # "(רמב"ם הלכות תשובה ג, ד)"
                     first = _PA_HALACHA_BARE_RE.match(text, after, close)
@@ -23677,6 +23748,8 @@ def _pa_heading_end(bracket, start, key, families=None):
 
 
 _PA_UNREAD_ADDRESS_RE = re.compile(r"(?<![א-ת])[ובל]{0,2}(?:סי'|סימן|דף)(?![א-ת])")
+# "(חו"מ סי' שס"ג סק"ג, הובא בסימן ב' אות ו')": a place in the citing book ends the list.
+_PA_IN_THIS_BOOK_RE = re.compile(r"ו?(?:ה|כ?מ)ובא[ ]+(?:ל(?:עיל|קמן)[ ]+)?ב?סי(?:מן|')[^;]*")
 # After a heading: a bare number, or a place in the citing book ("ד"ה והנראה, הובא בסימן ב' אות ס"ו").
 _PA_NO_NEW_ADDRESS_RE = re.compile(r"[ ]*(?:ו?[א-ת]{1,3}(?:\"[א-ת]|')?[ ]*(?:[,;)\]]|$)|(?:ה|כ?מ)ובא[ ]+(?:ל(?:עיל|קמן)[ ]+)?ב?סי)")
 # What follows a number in an address ("ע"ד ס"א", "ר', ב"), and not the words "ע"ד" and "ר'" (ראה).
@@ -23695,6 +23768,8 @@ def _pa_items(bracket, families=None, prev=None, start=None):
     while True:
         while pos < close and text[pos] == ' ':
             pos += 1
+        if items and _PA_IN_THIS_BOOK_RE.fullmatch(text, pos, close):
+            return items
         for _ in range(3):
             lead = _PA_ITEM_LEAD_RE.match(text, pos, close)
             if lead is None:
@@ -23706,6 +23781,8 @@ def _pa_items(bracket, families=None, prev=None, start=None):
             if items and word in ('ע"ד', "ר'") and _PA_NUMBER_GOES_ON_RE.match(text, lead.end(), close):
                 break  # "(או"ח סי' ע"ג ס"ב, ע"ד ס"א)": siman 74, which no family reads here
             pos = lead.end()
+            if prev is not None and prev[0] == 'mishnah' and _PA_GEMARA_LEAD_RE.fullmatch(word):
+                prev = 'bavli', prev[2], None, None  # "(ירושלמי שבת ב ב, ובבלי שם ג א)": the tractate goes on, not the work
             while pos < close and text[pos] == ' ':
                 pos += 1
         readings = [reading for family in families for reading in family(bracket, pos, prev)
@@ -23759,15 +23836,19 @@ _PA_PART_CODE_RE = re.compile(
 def _pa_separate_parts(bracket):
     """(part, its items) of each part between semicolons that names its own work, in a bracket that is not read as
     a whole: "(ראה ערך הדחה; חולין ח ב)". Nothing goes on from one part to the next, so a part that may do so is
-    left: numbers alone, "ע"ז" that may be 77, and a tractate after a code, "(רמב"ם גניבה פ"ב; שבת ל ב)"."""
+    left: numbers alone, "ע"ז" that may be 77 (but "ט"ז יו"ד סי' ב" is the Taz), and after a code a name that is
+    also hilkhot's, "(רמב"ם גניבה פ"ב; שבת ל ב)"."""
     coded = False
     for number, found in enumerate(_PA_PART_RE.finditer(bracket.text, bracket.open + 1, bracket.close)):
         part = copy.copy(bracket)
         part.close, part.memo, part.owner, part.shared = found.end(), {}, None, True
         first = re.search(r"[א-ת][א-ת\"']*", found.group())
         code = _PA_PART_CODE_RE.search(found.group()) is not None
-        if first and (code or not coded) and not (
-                number and '"' in first.group() and _is_canonical_numeral(re.sub('[^א-ת]', '', first.group()))):
+        lead = _PA_ITEM_LEAD_RE.match(bracket.text, found.start() + len(found.group()) - len(found.group().lstrip()), found.end())
+        head = lead.end() if lead else first.start() + found.start() if first else found.end()
+        if first and (code or not coded or _PA_HALACHA_TITLE_RE.match(bracket.text, head, found.end()) is None) and not (
+                number and '"' in first.group() and _is_canonical_numeral(re.sub('[^א-ת]', '', first.group()))
+                and _PA_HALACHA_LABELLED_RE.match(bracket.text, found.start() + first.end(), found.end()) is None):
             yield part, _pa_items(part, start=found.start())
         coded = coded or code
 
@@ -23828,7 +23909,8 @@ _PA_OWN_NUMBERS = frozenset({*_WORKS_ON_RAMBAM, *(
     } - {'הלכותיו'})
 # There "דף", "ע"א" or a lone "טז." still shows a page, and "פ"ב מ"ג" a mishnah.
 _PA_PLACE_PRINTED_RE = re.compile(
-    r"(?<![א-ת])ב?דף |(?<![א-ת])ע(?:\"|מוד |'[ ]?)[אב](?![א-ת\"'])|[א-ת]:|(?<![א-ת])מ(?:\"|'[ ]?|שנה )[א-ת]|^[^.]*[א-ת]\.[ ]*$")
+    r"(?<![א-ת])ב?דף |(?<![א-ת])ע(?:\"|מוד |'[ ]?)[אב](?![א-ת\"'])|[א-ת]:|(?<![א-ת])מ(?:\"|'[ ]?|שנה )[א-ת]")
+_PA_LONE_PAGE_RE = re.compile(r"[^.]*[א-ת]\.[ ]*")  # and not "חזו"א (בכורות כה. ה.)", siman and sub-siman
 
 
 def owned_address_readings(content, ref_factory, *, linker=None, source_title='', source_ref=None):
@@ -23848,9 +23930,13 @@ def owned_address_readings(content, ref_factory, *, linker=None, source_title=''
             continue
         for part, items in _pa_parts(bracket):
             links = {start: ref for start, _, ref in _pa_bracket_links(part, items, at, (), (), shared=part is not bracket)}
-            own = owner[0] == 0 and bool(_PA_OWN_NUMBERS.intersection(owner.names)) and (
-                _PA_PLACE_PRINTED_RE.search(text[part.open + 1:part.close]) is None)
-            result += [(at[start], _pa_raw_end(content, text, at, end), links.get(at[start]), own) for start, end, _ in items]
+            own, page = owner[0] == 0 and bool(_PA_OWN_NUMBERS.intersection(owner.names)), False
+            own = own and _PA_LONE_PAGE_RE.fullmatch(text, part.open + 1, part.close) is None
+            for start, end, _ in items:
+                # "(ב"ק דף ל, לא)": a number alone is what the one before it is.
+                page = (_PA_PLACE_PRINTED_RE.search(text[start:end + 1]) is not None
+                        or page and _PA_MISHNAH_NAME_RE.match(text, start, end) is None)
+                result.append((at[start], _pa_raw_end(content, text, at, end), links.get(at[start]), own and not page))
     return result
 
 

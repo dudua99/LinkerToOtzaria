@@ -319,6 +319,38 @@ class PrintedHalachaAddressTest(unittest.TestCase):
         self.check([('וכל מה שנזכר בפוסקים (מ"ב נ"א, ח\') היינו', "Mishnah Berurah 51:8")],
                    source_title='דור המלקטים על אורח חיים')
 
+    def test_a_unit_of_a_chapter_is_no_mishnah_berurah(self):
+        self.check([('דאי משום הקושיא מפ"י מ"ב [סי\' ז\'] לא קשה',), ('כתב המ"ב [סי\' ז\'] דמותר', "Mishnah Berurah 7")])
+
+    def test_the_gates_of_repentance(self):
+        self.check([('יבין זאת (שערי תשובה ש"ב אות יז). ועוד',), ('יבין זאת (שערי תשובה ש"ג, כז). ועוד',),
+                    ('כתב דמותר (שערי תשובה סי\' ש"ב אות יז) ועוד', "Sha'arei Teshuvah on Shulchan Arukh, Orach Chayim 302"),
+                    ('כתב דמותר (שערי תשובה ש"ב ס"ק יז) ועוד', "Sha'arei Teshuvah on Shulchan Arukh, Orach Chayim 302"),
+                    ('כתב דמותר (שערי תשובה ש"ו אות יז) ועוד', "Sha'arei Teshuvah on Shulchan Arukh, Orach Chayim 306")])
+
+    def test_a_place_in_the_citing_book_ends_the_list(self):
+        shach = "Siftei Kohen on Shulchan Arukh, Choshen Mishpat"
+        self.check([('וכן כתב הש"ך (חו"מ סי\' שס"ג סק"ג, הובא בסימן ב\' אות ו\') ועוד', f"{shach} 363:3"),
+                    ('וכן כתב הש"ך (חו"מ סי\' שס"ג סק"ג, ובסימן שס"ד סק"ו) ועוד', f"{shach} 363:3", f"{shach} 364:6")])
+
+    def test_the_chapter_before_the_bracket(self):
+        self.check([('דהרמב"ם כתב בפ"ח (מה\' תשובה ה\' ג\') דפסק', "Mishneh Torah, Repentance 8:3"),
+                    ('דהרמב"ם כתב בפ"ח (מהל\' תשובה ה"ג) דפסק', "Mishneh Torah, Repentance 8:3"),
+                    ('דהרמב"ם כתב (הל\' תשובה ה\' ג\') דפסק', "Mishneh Torah, Repentance 5:3"),
+                    ('דהרמב"ם כתב בפ"ח (מה\' תשובה פ"ה ה"ג) דפסק', "Mishneh Torah, Repentance 5:3")])
+
+    def test_his_commentary_on_the_mishnah_is_not_the_code(self):
+        self.check([('כתב הרמב"ם בפיה"מ (שבת פ"ג) דמותר',), ('בפירוש המשניות לרמב"ם (שבת סוף פ"ב) כתב',),
+                    ('כתב בפיה"מ להרמב"ם (פי"ט משבת) דמותר',), ('כתב הרמב"ם (שבת פ"ג) דמותר', "Mishneh Torah, Sabbath 3"),
+                    ('כתב הרמב"ם בפיה"מ (ובהל\' שבת פ"ג) דמותר', "Mishneh Torah, Sabbath 3"),
+                    ('שפסק כן בפיה"מ, וכן כתב הרמב"ם (פ"ג משבת) דמותר', "Mishneh Torah, Sabbath 3"),
+                    ('כמבואר במשנה, וכתב הרמב"ם (פ"ג משבת) דמותר', "Mishneh Torah, Sabbath 3")])
+
+    def test_a_seif_joined_to_its_mark(self):
+        code = "Shulchan Arukh, Yoreh De'ah"
+        self.check([('וכן פסק בש"ע (יו"ד סימן רלט סע"א) ועוד', f"{code} 239:1"), ('וכן פסק בש"ע (יו"ד סימן רלט סע"ח) ועוד', f"{code} 239:8"),
+                    ('וכן פסק בש"ע (יו"ד סימן רלט סי"א) ועוד', f"{code} 239:11"), ('כתב הש"ך (יו"ד סימן רלט סע"ק ח) ועוד',)])
+
     def test_books_of_numbered_rules(self):
         self.check([
             ('כתב החינוך (מצוה תצ"ז) דנוהג', "Sefer HaChinukh 497"),

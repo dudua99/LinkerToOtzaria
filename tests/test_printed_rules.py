@@ -40,7 +40,7 @@ BOOK = lb.BookKey('DictaToOtzaria', 'ספר')
 
 PAGES = {'Berakhot': 64, 'Shabbat': 157, 'Eruvin': 105, 'Yevamot': 122, 'Ketubot': 112, 'Sotah': 49, 'Bava Metzia': 119}
 CHAPTERS = {'Mishnah Berakhot': 9, 'Mishnah Shabbat': 24, 'Mishnah Ketubot': 13, 'Mishnah Sotah': 9, 'Mishnah Kelim': 30,
-            'Mishnah Terumot': 11, 'Mishnah Negaim': 14, 'Pirkei Avot': 6}
+            'Mishnah Terumot': 11, 'Mishnah Tamid': 7, 'Mishnah Negaim': 14, 'Pirkei Avot': 6}
 CHAPTERS.update({f'{work} {title}': count for work in ('Jerusalem Talmud', 'Tosefta')
                  for title, count in (('Berakhot', 9), ('Shabbat', 24), ('Ketubot', 13), ('Sotah', 9))})
 CHAPTERS.update({title: chapters for title, (chapters, _) in lb._PA_TANAKH_BOOKS.items()})
@@ -717,6 +717,16 @@ class PrintedFormsTest(Library):
          ['Jerusalem Talmud Ketubot 2:3', 'Pirkei Avot 5', 'Proverbs 19:5']),
         ('הנה (ראה ערך הדחה; שבת ח ב; ומקורות נוספים) ועוד', ['Shabbat 8b']),
         ('הנה (רמב"ם גזרות פ"ב; שבת ל ב; ועוד מקורות) ועוד', []),  # or Hilkhot Shabbat 30:2
+        ('הנה (רמב"ם גזרות פ"ב; יבמות ל ב; ועוד מקורות) ועוד', ['Yevamot 30b']),  # there are no such hilkhot
+        ('הנה (רמב"ם שם; ירושלמי ברכות פ"א ה"ב; ועוד) ועוד', ['Jerusalem Talmud Berakhot 1:2']),
+        ('הנה (רמב"ם שם; עיין בראשית ה, ג; ועוד) ועוד', ['Genesis 5:3']),
+        ('הנה (ראה ערך הדחה; רמ"א או"ח קכג ד) ועוד', ['Shulchan Arukh, Orach Chayim 123:4']),
+        ('הנה (ראה ערך הדחה; רמ"א, ד) ועוד', []),  # 241
+        # The Gemara named after another work of the tractate: the tractate goes on, the work does not.
+        ('הנה (ירושלמי שבת ב ב, ובבלי שם ג א) ועוד', ['Jerusalem Talmud Shabbat 2:2', 'Shabbat 3a']),
+        ('הנה (משנה שבת פ"ב מ"ב, ובגמ\' שם ל) ועוד', ['Mishnah Shabbat 2:2', 'Shabbat 30']),
+        ('הנה (ירושלמי שבת ב ב, ושם ג א) ועוד', ['Jerusalem Talmud Shabbat 2:2', 'Jerusalem Talmud Shabbat 3:1']),
+        ('הנה (ירושלמי שבת ב ב, ובבלי כתובות ג א) ועוד', ['Jerusalem Talmud Shabbat 2:2', 'Ketubot 3a']),
         # "שם"
         ('איתא בסוטה (דף כ"ט) ויש לומר בזה (שם דף לח) ועוד', ['Sotah 29', 'Sotah 38']),
         ('איתא בסוטה (דף כ"ט) תלמוד לומר (שם דף לח) ועוד', ['Sotah 29']),  # Scripture was cited on the way
@@ -821,6 +831,32 @@ class OwnedAddressTest(Library):
                              ('אור שמח ({סוטה דף ד ע"ב=>Sotah 4b})', 'Sotah 4b'),
                              ('שנאמר לקטו לחם משנה ({שמות טז, ב=>Exodus 16:2})', 'Exodus 16:2')):
             self.assertEqual(self.targets(line), [target], line)
+
+    def test_a_place_printed_in_one_item_is_of_no_other(self):
+        cases = ('וכתב החזו"א ({שבת י ח=>Mishnah Shabbat 10:8}; {כתובות דף ל ע"א=>Ketubot 30a})',
+                 'וכתב החזו"א ({כתובות דף ל ע"א=>Ketubot 30a}; {שבת י ח=>Mishnah Shabbat 10:8})')
+        for line in cases:
+            self.assertEqual(self.targets(line), ['Ketubot 30a'], line)
+        self.assertEqual(self.targets('וכתב החזו"א ({כתובות דף ל ע"א=>Ketubot 30a}, {לא ע"ב=>Ketubot 31b})'),
+                         ['Ketubot 30a', 'Ketubot 31b'])
+        # "כה. ה." is siman and sub-siman; a lone "כה." shows a page.
+        self.assertEqual(self.targets('וכתב החזו"א ({כתובות כה.=>Ketubot 25a} ה.) ועוד'), [])
+        self.assertEqual(self.targets('וכתב החזו"א ({כתובות כה.=>Ketubot 25a}) ועוד'), ['Ketubot 25a'])
+
+    def test_a_mishnah_cited_by_its_page(self):
+        book = lb.BookKey('MoreBooks', 'מיקרופדיה תלמודית')
+        for line, *expected in (
+                ('הנה ({משנה שבת ב א=>Mishnah Shabbat 2:1}, {@שם ח ב=>Mishnah Shabbat 8:2}) ועוד', 'Shabbat 2a', 'Shabbat 8b'),
+                ('הנה (כן משמע ממשנה {שבת ב א=>Shabbat 2a}) ועוד', 'Shabbat 2a'),
+                ('הנה (כן כתב {משנה שבת ב א=>Mishnah Shabbat 2:1}) ועוד', 'Shabbat 2a'),
+                ('הנה ({משנה שבת פ"ב מ"א=>Mishnah Shabbat 2:1}) ועוד', 'Mishnah Shabbat 2:1'),
+                ('הנה ({משנה שבת ב ג=>Mishnah Shabbat 2:3}) ועוד', 'Mishnah Shabbat 2:3'),
+                ('הנה ({משנה תמיד ד ב=>Mishnah Tamid 4:2}) ועוד', 'Mishnah Tamid 4:2'),
+                ('הנה בספר ({משנה שבת ב א=>Mishnah Shabbat 2:1}) ועוד', 'Shabbat 2a'),
+                ('הנה ({משנה כלים ב א=>Mishnah Kelim 2:1}) ועוד', 'Mishnah Kelim 2:1')):
+            with self.subTest(line=line), mock.patch.dict(self.link.__func__.__globals__, {'BOOK': book}):
+                self.assertEqual(self.targets(line), expected)
+        self.assertEqual(self.targets('הנה ({משנה שבת ב א=>Mishnah Shabbat 2:1}) ועוד'), ['Mishnah Shabbat 2:1'])
 
     def test_what_follows_goes_on_from_the_verse(self):
         line = 'וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}) בזה, ועוד נאמר ({@שם ז=>Genesis 6:7})'
