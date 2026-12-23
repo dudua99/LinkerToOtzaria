@@ -630,6 +630,27 @@ class PrintedScriptureTest(OtherWorkCase):
             ('כדכתיב מלכים א\' פ"ה ט"ז', 'מלכים א\' פ"ה ט"ז', 'I Kings 5:16', None),
             ('כמו שפירש רש"י ירמיה י"ז פ"ה', 'רש"י ירמיה י"ז פ"ה', 'Rashi on Jeremiah 5:17', 'Rashi on Jeremiah 17:5'))
 
+    def test_psalm_eighty_or_the_word_chapter(self):
+        self.check(
+            ('רעה ישראל האזינה (תהלים פ\' ב\')', 'תהלים פ\' ב\'', 'Psalms 2', 'Psalms 80:2'),
+            ('רעה ישראל האזינה (תהלים פ\' ב\')', 'תהלים פ\' ב\'', 'Psalms 80:2', None),
+            ('למה רגשו גוים (תהלים פ\' ב\')', 'תהלים פ\' ב\'', 'Psalms 2', None),
+            ('וכמו שנאמר (תהלים פ\' ב\')', 'תהלים פ\' ב\'', 'Psalms 2', False),
+            ('וכמו שנאמר (תהלים פ\' ס"ב)', 'תהלים פ\' ס"ב', 'Psalms 62', None))
+
+    def test_the_quotation_after_a_bracket_the_anchor_cuts(self):
+        self.check(
+            ('ובתהלים (פ\' ב\') רעה ישראל האזינה', 'ובתהלים (פ\' ב\'', 'Psalms 2', 'Psalms 80:2'),
+            ('רעה ישראל האזינה [נהג כצאן יוסף] (תהלים פ\' ב\')', 'תהלים פ\' ב\'', 'Psalms 2', 'Psalms 80:2'),
+            ('ויחזקאל (כ"ג כ"ד) ומגן - יכרסמנה (תהלים פ\' י"ד)', 'תהלים פ\' י"ד', 'Psalms 14', False))
+
+    def test_a_geresh_inside_a_number(self):
+        self.check(
+            ('צדק ומשפט (תהלים פט\' טו\')', 'תהלים פט\' טו\'', 'Psalms 9:15', 'Psalms 89:15'),
+            ('כמו שנאמר (בראשית כ\'ח)', 'בראשית כ\'ח', 'Genesis 20:8', 'Genesis 28'),
+            ('כי שלח אלי לנשי ולבני (מלכים א\' כ\'ז)', 'מלכים א\' כ\'ז', 'I Kings 20:7', None),
+            ('כמו שנאמר (בראשית כ\' ח\')', 'בראשית כ\' ח\'', 'Genesis 20:8', None))
+
     def test_through_the_batch(self):
         part = [('NAMED', 'ירמיה'), ('NUMBERED', 'י"ז'), ('NUMBERED', 'פ"ה')]
         self.assertEqual(self.links('כדכתיב ירמיה י"ז פ"ה ע"ש', ('ירמיה י"ז פ"ה', part, 'Jeremiah 5:17')),

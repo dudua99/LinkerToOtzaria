@@ -22387,12 +22387,20 @@ _PS_GAP = r"[ ,.:()\[\]]*"
 _PS_NAMED_RE = re.compile(rf"{_PS_NAME}(?P<part>[ ]*-?[ ]*(?:ראשון|שני|[אב])'?(?![א-ת\"']))?{_PS_GAP}")
 # "י"ז פ"ה": the chapter, and a verse marked with the "פ" of "פסוק".
 _PS_MARKED_VERSE_RE = re.compile(rf"(?P<c>{_PA_TANAKH_NUM}){_PS_GAP}(?P<v>פ(?:\"[א-ת]{{1,2}}|[א-ת]{{1,2}}\"[א-ת])(?![א-ת\"']))")
+_PS_INNER = r"[יכלמנסעפצק]'[א-ט](?![א-ת\"'])"  # "כ'ח" is 28
+_PS_GERESH_RE = re.compile(rf"(?P<c>{_PS_INNER}|פ[א-ט]')(?:{_PS_GAP}(?P<v>{_PS_INNER}|{_PA_TANAKH_NUM}))?")
 _PS_SHUT_RE = re.compile(r"(?:[ ]*[)\]])?")
+_PS_EIGHTY_RE = re.compile(rf"פ'{_PS_GAP}(?P<v>{_PA_TANAKH_NUM})")
 
-def _ps_quoted(ref, content, start, end):
-    """The longest run of words beside a citation that ``ref`` holds."""
+
+def _ps_quoted(ref, content, start, end, across=False):
+    """The longest run of words beside a citation that ``ref`` holds; ``across``: past other brackets too."""
     start, end = _citation_bounds(content, start, end)
     end = _PS_SHUT_RE.match(content, end).end()  # "ובתהלים (פ' ו') ותשקמו": cut before the bracket shuts
+    if across:  # "רועה ישראל האזינה [נהג כצאן יוסף] (תהלים פ' ב')"
+        before, after = (re.sub(r"[()\[\]]|(?<![א-ת])[א-ת]{1,3}[\"״][א-ת](?![א-ת])", ' ', part)  # nor their numbers
+                         for part in (content[max(0, start - 300):start], content[end:end + 300]))
+        content, start, end = f'{before}|{after}', len(before), len(before) + 1
     before, after, _ = _adjoining_words(content, start, end)
     text = [_skeleton_word(_divine_word(word)) for word in _tanakh_ref_words(ref.normal())]
     return max(len(_common_run([_skeleton_word(_divine_word(word)) for word in words], text))
@@ -22403,6 +22411,8 @@ def printed_scripture_ref(ref, content, start, end, ref_factory):
     """What an address linked to a chapter or a verse of Tanakh is by its print, or None where that stands.
 
     - "ירמיה י"ז פ"ה" is 17:5, for the plain number after the book is the chapter;
+    - "(תהלים פ' ב')" is 80:2 or psalm 2 by the words quoted, and False without them;
+    - "(תהלים פט' טו')" is 89:15, "(בראשית כ'ח)" chapter 28.
     """
     title = getattr(getattr(ref, 'index', None), 'title', None)
     sections = list(getattr(ref, 'sections', None) or ())
@@ -22424,10 +22434,29 @@ def printed_scripture_ref(ref, content, start, end, ref_factory):
     def place(chapter, verse):
         return _pa_ref(f'{title} {chapter}' + (f':{verse}' if verse else ''), ref_factory)
     marked = _PS_MARKED_VERSE_RE.match(anchor, pos)
-    if marked is None:
+    if marked is not None:
+        chapter, verse = _pa_tanakh_number(marked['c']), _pa_tanakh_number(marked['v'], pe=True)
+        other = place(chapter, verse) if sections == [verse, chapter] and chapter != verse else None
+    elif base != title:
         return None
-    chapter, verse = _pa_tanakh_number(marked['c']), _pa_tanakh_number(marked['v'], pe=True)
-    other = place(chapter, verse) if sections == [verse, chapter] and chapter != verse else None
+    elif title == 'Psalms' and _PS_EIGHTY_RE.match(anchor, pos):
+        verse = _pa_tanakh_number(_PS_EIGHTY_RE.match(anchor, pos)['v'])
+        eighty = place(80, verse) if verse else None
+        if eighty is None or sections[0] not in (80, verse):
+            return None
+        psalm = place(verse, None)
+        scores = [_ps_quoted(found, content, start, end, across=True) for found in (eighty, psalm)]
+        if max(scores) < (1 if sections[0] == 80 else 2) or scores[0] == scores[1]:
+            return False
+        if scores[0] < scores[1]:
+            return None if sections[0] == verse else psalm
+        return None if sections[0] == 80 else eighty
+    else:
+        number = _PS_GERESH_RE.match(anchor, pos)
+        if number is None or number['c'].startswith('פ') and title != 'Psalms' and "'" == number['c'][-1]:
+            return None
+        chapter, verse = (value and _pa_tanakh_number(value) for value in (number['c'], number['v']))
+        other = place(chapter, verse) if chapter and sections != [n for n in (chapter, verse) if n] else None
     if other is None or _ps_quoted(ref, content, start, end) > max(1, _ps_quoted(other, content, start, end)):
         return None
     return other
