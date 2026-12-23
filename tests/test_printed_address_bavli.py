@@ -102,6 +102,26 @@ class PrintedPageTest(unittest.TestCase):
             ('אמרו (שבת קיג, א. ב.)', ''),  # the two amudim of 113, not daf 2
         ))
 
+    def test_two_pages_are_no_chapter_and_mishnah_of_the_tractate(self):
+        """"(סנהדרין נג. נד.)": there is no chapter 53."""
+        def exists(text):
+            if text.startswith('Mishnah '):
+                chapter, _, unit = text.rpartition(' ')[2].partition(':')
+                if int(chapter) > 24 or int(unit or 1) > 12:
+                    raise ValueError(text)
+            return PageRef(text)
+        for text, expected in (
+                ('אמרו (שבת נג. נד.)', ['Shabbat 53a', 'Shabbat 54a']), ('אמרו (שבת נג: ס.)', ['Shabbat 53b', 'Shabbat 60a']),
+                ('אמרו (שבת כא: לג:)', ['Shabbat 21b', 'Shabbat 33b']),  # chapter 21 has no mishnah 33
+                ('אמרו (שבת ב. ג)', [])):  # mishnah 2:3 as well
+            with self.subTest(text=text):
+                self.assertEqual([ref.normal() for *_, ref in lb.printed_address_citations(
+                    text, (), exists, source_title='שו"ת אחיעזר')], expected)
+
+    def test_a_quotation_after_a_list_is_of_one_of_its_pages(self):
+        with mock.patch.object(lb, 'paren_daf_misnumbered', side_effect=lambda content, end, ref, *_: ref.normal() == 'Shabbat 21b'):
+            self.assertLinks((('אמרו (שבת כא:, לג:) דבר', 'Shabbat 21b; Shabbat 33b'), ('אמרו (שבת כא:) דבר', '')))
+
     def test_a_space_alone_joins_only_another_tractate(self):
         self.assertLinks((
             ('אמרו (שבת לז סוטה טו)', 'Shabbat 37; Sotah 15'), ("אמרו (שבת ל\"ז א' סוטה ט\"ו ב')", 'Shabbat 37a; Sotah 15b'),
