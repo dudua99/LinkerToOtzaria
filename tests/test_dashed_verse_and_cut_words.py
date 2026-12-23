@@ -188,6 +188,23 @@ class CutWordTest(unittest.TestCase):
         self.assertEqual(lb.process_batch(linker, lb.BookKey('Dicta', 'ספר'), [(0, content, None)],
                                           lambda *_: None, context_ref_factory=Ref)[0], [])
 
+    def test_a_cut_letter_is_no_verse_after_a_chapter_with_a_geresh(self):
+        # "ה"א" is verse 6: "בראשית כא' ה" alone is read as 21:5.
+        def factory(text):
+            ref = Ref(text.replace('בראשית כא ה', 'Genesis 21:5'))
+            ref.primary_category = 'Tanakh'
+            return ref
+
+        for content, expected in (('(בראשית כא\' ה) ועוד', ['Genesis 21:5']), ('(בראשית כא\' ה"א) ועוד', [])):
+            cited = raw(content, 'בראשית כא\' ה', [('NAMED', 'בראשית'), ('NUMBERED', "כא'"), ('NUMBERED', 'ה')])
+            rr = NS(raw_entity=cited, resolution_failed=True, is_ambiguous=False, ref=None, context_type=None,
+                    resolved_raw_refs=[])
+            linker = NS(bulk_link=lambda *_a, rr=rr, **_k: [NS(resolved_refs=[rr])])
+            with self.subTest(content=content):
+                records = lb.process_batch(linker, lb.BookKey('Dicta', 'ספר'), [(0, content, None)],
+                                           lambda *_: None, context_ref_factory=factory)[0]
+                self.assertEqual([r.target_ref for r in records], expected)
+
 
 class WholeWordAnchorTest(unittest.TestCase):
     def test_the_anchor_covers_the_word_it_cuts(self):
