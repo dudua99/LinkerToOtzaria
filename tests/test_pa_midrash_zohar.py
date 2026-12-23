@@ -288,6 +288,12 @@ class PageDivisionTest(_Case):
             for anchor in ('מ"ב סי\' ש"ח סקל"ד', 'שח ס"ק ל״ד', 'סי\' ש"ח ס"ק לד', '(שח, לד)'):
                 with self.subTest(anchor=anchor):
                     self.assertEqual(lb.marked_note_ref('Mishnah Berurah 308:34', anchor), 'Mishnah Berurah 308:35')
+            marks.update({'Mishnah Berurah 645:20': 19, 'Mishnah Berurah 645:21': 20, 'Mishnah Berurah 645:340': 339,
+                          'Mishnah Berurah 645:341': 340})
+            for anchor in ('מ"ב תרמ"ה סק"ך', 'תרמ"ה ס"ק כ\''):  # a final letter counts as its own
+                with self.subTest(anchor=anchor):
+                    self.assertEqual(lb.marked_note_ref('Mishnah Berurah 645:20', anchor), 'Mishnah Berurah 645:21')
+            self.assertEqual(lb.marked_note_ref('Mishnah Berurah 645:340', 'מ"ב שם'), 'Mishnah Berurah 645:340')
             for target, anchor in (('Mishnah Berurah 307:34', 'סקל"ד'), ('Mishnah Berurah 308:34', 'שם ד"ה משום'),
                                    ('Mishnah Berurah 308:60', 'סק"ס'), ('Mishnah Berurah 308', 'סי\' ש"ח'),
                                    ('Shabbat 34a', 'לד.')):

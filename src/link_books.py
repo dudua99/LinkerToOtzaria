@@ -22598,6 +22598,8 @@ def marked_note_ref(target_ref, anchor, before=''):
     siman, note = int(match[1]), int(match[2])
     numbers = set()
     for word in re.findall(r"[א-ת\"']+", _pa_view(anchor)[0]):
+        if '"' in word:
+            word = word.translate(_PA_HALACHA_FINALS)  # "סק"ך" is 20; "שם" no number
         for printed in (word, re.sub(r'^ו?ב?ס\"?ק\"?', '', word)):  # "סקל"ד", "סק"ד", "ס"ק ל"ד"
             letters = re.sub('[^א-ת]', '', printed)
             if letters and _is_canonical_numeral(letters):
