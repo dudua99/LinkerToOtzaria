@@ -22531,6 +22531,9 @@ def _pa_halacha_rambam(bracket, pos, prev):
         for regex in (_PA_HALACHA_HILKHOT_RE, _PA_HALACHA_TITLE_RE):
             bare = regex is _PA_HALACHA_TITLE_RE
             of = regex.match(text, gap, close) if not bare or work or beside or prev and prev[1] else None
+            if (of is not None and not bare and of['mark'] == "ה'" and _is_canonical_numeral(re.sub(r'[^א-ת]', '', of['name']))
+                    and not any(_pa_halacha_law(text, _PA_HALACHA_SEP_RE.match(text, of.end(), close).end(), close))):
+                continue  # "(פ"ו ה' י"ט)" is halakhah 19; "(פ"ו מה' י"ט)", "(פ"ו ה' י"ט ה"ב)" of the laws of Yom Tov
             if of is not None and not (bare and (text[of.start()] != 'מ' or of.start() == of.start('name'))):
                 yield from with_laws(of.end(), keep, _PA_HALACHA_HILKHOT_OF[_pa_halacha_key(of['name'])], chapter, bare)
         for stop, law, last in _pa_halacha_law(text, gap, close):

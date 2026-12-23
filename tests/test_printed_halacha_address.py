@@ -110,6 +110,20 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('בפרק שני ממסכת זו (הל\' ת"ת פ"א ה"ד) איתא',),  # also in the Shulchan Arukh HaRav
         ])
 
+    def test_a_halakhah_whose_number_is_also_the_name_of_hilkhot(self):
+        self.check([
+            ('הרמב"ם ז"ל בה\' גרושין (פ"ו ה\' י"ט) כתב להיפך',),  # halakhah 19, not the laws of Yom Tov
+            ('כתב הרמב"ם (פ"ט ה\' מ"א) דכל',),
+            ('כתב הרמב"ם (הל\' גירושין פ"ו ה\' י"ח, פ"ז ה\' י"ט) דכל', "Mishneh Torah, Divorce 6:18",
+             "Mishneh Torah, Divorce 7:19"),
+            ('כתב הרמב"ם (פ"ו ה\' י"ט מהל\' גירושין) דכל', "Mishneh Torah, Divorce 6:19"),
+            ('כתב הרמב"ם (פ"ו מה\' י"ט) דכל', "Mishneh Torah, Rest on a Holiday 6"),
+            ('כתב הרמב"ם (פ"ו הל\' י"ט) דכל', "Mishneh Torah, Rest on a Holiday 6"),
+            ('כתב הרמב"ם (ה\' י"ט פ"ו הי"ד) דכל', "Mishneh Torah, Rest on a Holiday 6:14"),
+            ('כתב הרמב"ם (פ"ו ה\' יו"ט) דכל', "Mishneh Torah, Rest on a Holiday 6"),
+            ('כתב הה"מ (פ"ב ה\' מ"א ה"א) דכל', "Maggid Mishneh on Mishneh Torah, Forbidden Foods 2:1"),
+        ])
+
     def test_writers_on_rambam(self):
         self.check([
             ('יעוי\' בכס"מ (פ"ה מהלכות מעילה ה"ו), ומשמע', "Kessef Mishneh on Mishneh Torah, Trespass 5:6"),
