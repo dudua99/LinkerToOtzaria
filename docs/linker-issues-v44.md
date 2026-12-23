@@ -157,7 +157,7 @@ result or emits nothing instead of guessing.
   tractate. Needs brackets, `דף` or an amud mark; not after a code or a
   Rambam commentator or under a Yerushalmi / Rambam / Tosefta heading; a
   Mishnah reading needs a Mishnah word.
-- `non_directional_relative_ref`: a failed citation whose RELATIVE part
+- `without_misread_relative`: a citation whose RELATIVE part
   says nothing of direction (`ע"פ`, `ז"ל` …) is read without it, when a
   title follows the word and the rest resolves alone, unambiguously and
   outside the current book. When that reading is a Rashi / Tosafot amud

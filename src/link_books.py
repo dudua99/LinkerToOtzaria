@@ -20629,7 +20629,7 @@ def _pa_tanakh_ref(bracket, pos, end, book, chapter, verse, last, spelling, proo
             printed, before, after, after_ends=_ends_at_next_citation(content, shut_at, after),
             before_closed=_closed_by_ellipsis(lead), quoted_word=_quoted_word_before(content, open_at),
             beside=lambda: _printed_beside(content[:open_at], open_at, open_at, 'פ') | bracket.memo.get('place', frozenset()))
-    alone = _PA_TAIL_RE.match(bracket.text, end, bracket.close).end() == bracket.close and not re.search(
+    alone = not bracket.shared and _PA_TAIL_RE.match(bracket.text, end, bracket.close).end() == bracket.close and not re.search(
         r'[א-ת]', _PA_ITEM_LEAD_RE.sub('', bracket.text[bracket.open + 1:pos]))
     if alone and contradicted(ref):
         return None  # a misprinted numeral
