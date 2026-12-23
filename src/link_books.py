@@ -172,7 +172,7 @@ def is_ner_eligible_line(content: str) -> bool:
 
 
 def heading_line_indices(lines) -> list[int]:
-    """The sorted indices of a book's source boundaries: no "שם" reaches back across one.
+    """The sorted indices of a book's source boundaries: no new "שם" link reaches back across one.
 
     Its <hN> rows, which transport_batches never sends, and the plain "<work>:" lines
     that recurring_heading_labels reads as headings (plain_section_heading_lines), so
@@ -2824,7 +2824,7 @@ def process_batch(
     line quotes, for recovered Tanakh citations and bare portion labels only.
     ``heading_lines`` (from :func:`heading_line_indices`, over the whole book) are
     the source boundaries: the <hN> rows, which transport batches never carry, and
-    the plain "<work>:" lines read as headings. No "שם" reaches back across one.
+    the plain "<work>:" lines read as headings. No new "שם" link reaches back across one.
     Production callers must pass it; without it only the <hN> rows inside ``batch``
     are seen (direct calls in tests).
     """
@@ -24156,12 +24156,12 @@ def _pi_tanakh(bracket, pos, sham, key):
             yield end, found, resolve
 
 
-_PI_VERSE_RE = re.compile(r'[ ]*שם,? [א-ת"]+:[ ]?(?![אב][ ]*$)[א-ת"]+[ ]*')
+_PI_VERSE_RE = re.compile(r'[ ]*שם,? [א-ת"]+:[ ]?(?![אב][ ]*$)(?P<number>[א-ת"]+)[ ]*')
 _PI_SEIF_RE = re.compile(r"[ ]*שם,? (?:(?:סימן|סי')[ ]*[א-ת\"']+[ ,]+ס(?:\"[א-ת]{1,2}|[א-ת]\"[א-ת])"
                          r"|(?:(?:סימן|סי')[ ]*[א-ת\"']+[ ,]*)?(?:סעיף|סעי')[ ]*[א-ת\"']+)[ ]*")
 
 
-_PI_PAGE_RE = re.compile(r"[ ]*שם,? (?:דף [^;]*|[א-ת\"']+,? (?:עמוד |ע['\"][ ]?)[אב])[ ]*")
+_PI_PAGE_RE = re.compile(r"[ ]*שם,? (?:דף [^;]*|(?!פ' )(?P<number>[א-ת\"']+),? (?:עמוד |ע['\"][ ]?)[אב])[ ]*")
 
 
 _PI_UNIT_RE = re.compile(r"[ ]*שם,? (?:(?:פרק |פ['\"])[ ]*[א-ת\"']+[ ,]+)?(?:משנה|הלכה)[ ]+[א-ת]{1,2}(?:'|\"[א-ת])[ ]*")
@@ -24171,10 +24171,20 @@ def _pi_printed_otherwise(bracket, ref):
     """Whether ``ref`` cannot be the "(שם מו:יא)", "(שם סעיף ד')", "(שם משנה ה')" or "(שם דף כה)" printed: no page is
     a verse, none has a seif or a mishnah's number, and Scripture and the Mishnah have no pages."""
     key = _pi_key(ref)
-    forms = () if key is None else (_PI_SEIF_RE, _PI_VERSE_RE, _PI_UNIT_RE) if key[0] == 'bavli' else (
-        _PI_SEIF_RE, _PI_PAGE_RE) if key[0] == 'tanakh' or key[:2] in (('mishnah', 'mishnah'), ('mishnah', 'tosefta')) else (
-        _PI_SEIF_RE,)
-    return any(form.fullmatch(bracket.text, bracket.open + 1, bracket.close) for form in forms)
+    if key is None:
+        return False
+    forms = [_PI_SEIF_RE]
+    if key[0] == 'bavli':
+        forms += _PI_VERSE_RE, _PI_UNIT_RE
+    elif key[0] == 'tanakh' and key[3] not in (71, 72) or key[:2] in (('mishnah', 'mishnah'), ('mishnah', 'tosefta')):
+        forms.append(_PI_PAGE_RE)  # but "(שם ע"ח, ע"א)" is Psalms 78:71
+    for form in forms:
+        found = form.fullmatch(bracket.text, bracket.open + 1, bracket.close)
+        number = found and found.groupdict().get('number')
+        # "(שם כו: ובפירש"י)", "(שם פסוק ע"א)": a word, not a number.
+        if found and (not number or _is_canonical_numeral(re.sub('[^א-ת]', '', number).translate(_QE_FINALS))):
+            return True
+    return False
 
 
 _PI_CHAPTER_WORD_RE = re.compile(r"[ ,]*(פרק|פ') ?[א-ת\"']+[ .,]*")
@@ -24484,7 +24494,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         return changed, added, place
     text, at = _pa_line_view(content)
     marks = sorted(marks, key=lambda mark: (mark.start, mark.end))
-    events, held, handled = [], set(), set()
+    events, held, handled, settled = [], set(), set(), {}
     starts, longest = [mark.start for mark in marks], max((mark.end - mark.start for mark in marks), default=0)
     for open_at, close_at in _pa_brackets(text) if has_brackets else ():
         near = marks[bisect.bisect_left(starts, at[open_at] - longest):bisect.bisect_right(starts, at[close_at])]
@@ -24593,17 +24603,22 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
 
     def passed(mark, bracket=None):
         """The mark as it stands now, and the place after it."""
-        now = mark
-        whose = commentary(mark) if mark.ref is not None else None  # the model tags the writer's name, not an ibid
+        now = settled.get(id(mark), mark)  # an anchor may touch two brackets
+        whose = commentary(mark) if now is mark and mark.ref is not None else None  # the model tags the writer's name, not an ibid
         if whose is not None:
             handled.add(id(mark))
             if not whose:
                 changed.append((mark, None))
-                return mark._replace(ref=None)
+                walk.place = walk.place and walk.place._replace(unseen=True)  # the resolver goes on from what it read
+                settled[id(mark)] = mark._replace(ref=None)
+                return settled[id(mark)]
         if mark.ibid and mark.ref is not None and walk.place is not None and (
                 bracket is not None or walk.place.unseen) and id(mark) not in handled:  # an anchor may touch two brackets
             handled.add(id(mark))
-            now = reviewed(mark, bracket)
+            seen = not walk.place.unseen
+            now = settled[id(mark)] = reviewed(mark, bracket)
+            if now.ref is None and seen:
+                walk.place = walk.place._replace(unseen=True, beyond=('',))
         spot = None
         if now.ref is not None and _pi_key(now.ref) is not None:
             spot = _PrintedPlace(line_index, now.ref, now is not mark or not mark.seen, 2 if mark.owned else 0, label)

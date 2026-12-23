@@ -445,12 +445,38 @@ class OlderCitationTest(Fixture):
         for ibid, at, stale, changed in (
                 ("(שם משנה ה')", place, 'Shabbat 3a', True), ("(שם פ\"ב משנה ה')", unread, 'Sotah 3a', True),
                 ('(שם דף כה)', place, 'Isaiah 17', True), ('(שם יז ע"א)', place, 'Isaiah 17', True),
-                ('(שם)', unread, 'Sotah 8a', True), ('(שם ח.)', unread, 'Sotah 8a', False)):
+                ('(שם)', unread, 'Sotah 8a', True), ('(שם ח.)', unread, 'Sotah 8a', False),
+                ('(שם מו:יא)', place, 'Shabbat 46a', True), ('(שם כו: ובפירש"י)', place, 'Shabbat 26b', False),
+                # 71 and 72 look like a side.
+                ('(שם פסוק ע"א)', place, 'Psalms 119:71', False), ('(שם מזמור ע"ב)', place, 'Psalms 72', False),
+                ('(שם ע"ח, ע"א)', place, 'Psalms 78:71', False)):
             with self.subTest(ibid=ibid, stale=stale):
                 text = f'ועוד {ibid} דבר'
                 mark = lb._PrintedMark(6, 5 + text[5:].index(')'), ref_factory(stale), False, True, True)
                 found = lb.printed_ibid_citations(text, [mark], at, ref_factory, line_index=1)[0]
                 self.assertEqual(bool(found), changed)
+
+
+    def walked(self, text, *marks):
+        """What becomes of the resolver's links ``(printed, target, "שם")`` after Shabbat 31a: their new targets."""
+        made, at = [], 0
+        for printed, target, ibid in marks:
+            at = text.index(printed, at)
+            made.append(lb._PrintedMark(at, at + len(printed), ref_factory(target), False, True, ibid))
+            at += 1
+        place = lb._PrintedPlace(0, ref_factory('Shabbat 31a'), False, 0, None)
+        changed, added, _ = lb.printed_ibid_citations(text, made, place, ref_factory, line_index=0)
+        self.assertEqual(len({id(mark) for mark, _ in changed}), len(changed))
+        return [(text[mark.start:mark.end], ref and ref.normal()) for mark, ref in changed], [ref.normal() for *_, ref in added]
+
+    def test_nothing_goes_on_from_a_dropped_link(self):
+        self.assertEqual(self.walked('ועוד (שם מו:יא) דבר ועוד (שם) דבר ועוד (שם ע"ב) דבר', ('שם מו:יא', 'Shabbat 46a', True),
+                                     ('שם', 'Shabbat 46a', True), ('שם ע"ב', 'Shabbat 46b', True)),
+                         ([('שם מו:יא', None), ('שם', None), ('שם ע"ב', None)], []))
+
+    def test_an_anchor_over_two_brackets_is_dropped_once(self):
+        self.assertEqual(self.walked('ועוד (שם מז:יא) פ"ה (מי"א) דבר ועוד (שם ע"ב) דבר', ('שם מז:יא) פ"ה (מי"א', 'Shabbat 47a', True)),
+                         ([('שם מז:יא) פ"ה (מי"א', None)], []))
 
 
 class RelativePageTest(Fixture):
