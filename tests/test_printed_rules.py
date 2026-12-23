@@ -865,6 +865,29 @@ class OwnedAddressTest(Library):
                 self.assertEqual(self.targets(line), expected)
         self.assertEqual(self.targets('הנה ({משנה שבת ב א=>Mishnah Shabbat 2:1}) ועוד'), ['Mishnah Shabbat 2:1'])
 
+    def test_a_verse_quoted_goes_on_past_the_gemara(self):
+        quote = words("Genesis 6:7")
+        self.same((f'נאמר ({{בראשית ו, ו=>Genesis 6:6}}) וכן ({{שבת לא ע"א=>Shabbat 31a}}) אף שנאמר {quote} ({{@שם ז=>Genesis 6:7}}) ועוד',
+                   'Genesis 6:6', 'Shabbat 31a', 'Genesis 6:7'))
+        self.assertEqual(self.targets(f'נאמר (בראשית ו, ו) וכן (שבת לא ע"א) אף שנאמר (שם ז) ועוד'), ['Genesis 6:6', 'Shabbat 31a'])
+
+    def test_a_sham_before_a_linked_item(self):
+        self.assertEqual(self.targets('הנה ({שבת לא ע"א=>Shabbat 31a}) ועוד (שם; {בראשית ו, ו=>Genesis 6:6}) ועוד'),
+                         ['Shabbat 31a', 'Genesis 6:6', 'Shabbat 31a'])
+        self.assertEqual(self.targets('הנה ({שבת לא ע"א=>Shabbat 31a}) ועוד (שם {בראשית ו, ו=>Genesis 6:6}) ועוד'),
+                         ['Shabbat 31a', 'Genesis 6:6'])
+
+    def test_who_wrote_on_the_rambam_keeps_the_link_to_him(self):
+        code = 'Mishneh Torah, Sabbath 6:3'
+        mock.patch.dict(CHAPTERS, {'Mishneh Torah, Sabbath': 30}).start()
+        for writer, kept in (('וה"ה', True), ('והכס"מ', True), ('והלחם משנה', True), ('ועוד', False), ('ורש"י', False)):
+            line = f'הנה ({{שבת לא ע"א=>Shabbat 31a}}) וגם ({{שבת ו ג=>{code}}}) ועוד (בד"ה אמר) {writer} ({{@שם=>{code}}}) ועוד'
+            self.assertEqual(self.targets(line), ['Shabbat 31a'] + [code] * (1 + kept), writer)
+
+    def test_odd_signs_after_a_midrash(self):
+        for odd in ('ח, ה, p', 'ח/ה', 'ח?', 'ח*', 'ח=ה', '8', 'ח, 5', 'ח\u200f'):
+            self.targets(f'איתא בבראשית רבה ({odd}) ועוד')
+
     def test_what_follows_goes_on_from_the_verse(self):
         line = 'וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}) בזה, ועוד נאמר ({@שם ז=>Genesis 6:7})'
         self.assertEqual(self.targets(line), ['Rashi on Genesis 6:6', 'Genesis 6:7'])

@@ -22705,7 +22705,8 @@ _PA_MIDRASH_BEFORE_RE = re.compile(
     + '|'.join(names for _, names, _ in _PA_RABBAH + _PA_MIDRASH_CHAPTERS)
     + r"|תנחומא|תנח'|ילקוט שמעוני|ילק\"ש|ילקו\"ש|תורת כהנים|תו\"כ|ת\"כ)(?![א-ת\"'])"
     r"(?:[ ,]+(?:" + _PA_MZ_PORTION + '|(?:' + '|'.join(_PA_RABBAH_SCROLLS) + r")(?![א-ת\"'])))?)(?:[ ]+שם)?[ ,:]*$")
-_PA_MIDRASH_TITLES = frozenset(title for title, _, _ in _PA_RABBAH + _PA_MIDRASH_CHAPTERS)
+_PA_MIDRASH_TITLES = frozenset(title for title, _, _ in _PA_RABBAH + _PA_MIDRASH_CHAPTERS) | {
+    'Midrash Tanchuma', 'Midrash Tanchuma Buber', 'Sifra', 'Yalkut Shimoni on Torah', 'Yalkut Shimoni on Nach'}
 # "ב"ר (בראשית מ"ט)", "שמות רבה (שמות ג, ב)" is the verse expounded; "מ"ר (שמות ג, ב)" names the midrash.
 _PA_MIDRASH_VERSE_RE = re.compile(
     r"[ ]*(?:ספר )?(?:בראשית|שמות|ויקרא|במדבר|דברים|" + '|'.join(_PA_RABBAH_SCROLLS) + r")[ ,]+(?!פ|אות|סי)")
@@ -22761,7 +22762,8 @@ def midrash_named_citations(content, taken, ref_factory, *, linker=None, source_
                 continue
         result += links
         if unread is not None and not links and all(
-                _PA_MIDRASH_COUNT_RE.fullmatch(word) or _is_canonical_numeral(re.sub(r"[\"']", '', word))
+                _PA_MIDRASH_COUNT_RE.fullmatch(word)
+                or re.fullmatch(r"[א-ת\"']+", word) and _is_canonical_numeral(_numeral_letters(word))
                 for word in re.findall(r"[^ ,.:;()\[\]-]+", text[open_at + 1:close_at])):
             unread.append((*span, _PA_MIDRASH_TITLES))
     return result
@@ -24664,14 +24666,26 @@ def _pi_running_pages(content):
     text = _pa_view(_PA_FOOTNOTE_RE.sub(' ', content))[0]
     if 'דף' not in text and 'ע"' not in text:
         return set()
-    return {f"{title} {_numeral(re.sub('[^א-ת]', '', page['a'] or page['b']))}" for title, end in _printed_tractates(text, _tractate_names())
-            for page in [_PI_RUNNING_PAGE_RE.match(text, end)] if page}
+    pages = ((title, _PI_RUNNING_PAGE_RE.match(text, end)) for title, end in _printed_tractates(text, _tractate_names()))
+    numbers = ((title, _numeral_letters(page['a'] or page['b'])) for title, page in pages if page)
+    return {f"{title} {_numeral(letters)}" for title, letters in numbers if _is_canonical_numeral(letters)}  # not "דף זה"
 
 
 def names_another_work(content):
     """Whether running text names a writer, a work or another book of the Talmud or Scripture: "וכתב הרמב"ם",
     "ובמסכת ברכות דף ז". A "שם" after it may be there (line_baseline.moves_ibid_context asks this too)."""
     return _pi_other_work_re().search(_pa_view(_PA_FOOTNOTE_RE.sub(' ', content))[0]) is not None
+
+
+_PI_CODE_WRITER_RE = re.compile(rf"(?<![א-ת\"'])(?:[ושדכב]{{0,3}}ה)?[ושדכבל]{{0,3}}(?:{_pa_halacha_alternatives(
+    name for name, work in _PA_HALACHA_ON_RAMBAM_OF.items() if work not in ('', 'rambam'))})$")
+
+
+def _pi_on_the_code(bracket, ref):
+    """Whether "(רמב"ם אישות ו, יז) ... וה"ה (שם)" says that the link to the Rambam is right: who wrote on him stands before it."""
+    title = ref.index.title
+    return (title.startswith('Mishneh Torah') or title.startswith("Hasagot HaRa'avad")) and _PI_CODE_WRITER_RE.search(
+        ' '.join(bracket.lead_words[-3:])) is not None
 
 
 def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, label=None, linker=None,
@@ -24743,6 +24757,11 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         if _pi_other_chapter(bracket, walk.place, line_index, content, walk.read_to) in ('book', False):
             doubt = max(doubt, 2)
         found = _pi_links(bracket, walk.place, doubt)
+        if walk.verse is not None and _pi_key(walk.place.ref)[0] != 'tanakh' and not _pi_alone(bracket) and not (
+                found and found[0][2] is not None and _pi_proved(bracket, found[0][2])):
+            # "(במדבר ה, ג) לוקה (מכות יג.) אף על פי ... וישלחו מן המחנה (שם ב)": the verse quoted, past the Gemara.
+            verse = _pi_links(bracket, walk.verse, 3)
+            found = verse if verse and verse[0][2] is not None else found
         return found, [found[0][3]] if found and found[0][3] is not None else []
 
     def reviewed(mark, bracket):
@@ -24758,7 +24777,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
                    for page in _pi_running_pages(content[walk.read_to:mark.start])))
         if walk.place.beyond or key is None or alone:
             if not otherwise and (not alone and mark.ref.index.title in (walk.place.beyond or (walk.place.ref.index.title,))
-                                  or bracket is not None and _pi_proved(bracket, mark.ref)):
+                                  or bracket is not None and (_pi_proved(bracket, mark.ref) or _pi_on_the_code(bracket, mark.ref))):
                 return mark
             changed.append((mark, None))
             return mark._replace(ref=None)
@@ -24836,6 +24855,18 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         walk.page = page and (*page, mark.end)
         return now
 
+    def first_item(opening, open_at, mark, raw_open):
+        """The bracket up to its first link, where the "שם" it opens with is an item of its own that has none."""
+        if opening is None or walk.place is None or _pi_key(walk.place.ref) is None:
+            return None
+        stop = bisect.bisect_left(at, mark.start)
+        while 'א' <= text[stop - 1] <= 'ת':
+            stop -= 1
+        if stop <= opening.end() or not re.search(r";[ ]*$", text[opening.end():stop]) or any(
+                left < mark.start and right > raw_open for left, right in rejected):
+            return None
+        return bracket_at(open_at, stop, raw_open)
+
     for raw_open, open_at, close_at, inside in events:
         walk.enter(next((note for note in notes if note[0] <= raw_open < note[1]), None), content)
         if open_at is None:
@@ -24848,6 +24879,13 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         if linked:
             several = len(linked) > 1 or _pi_more_places(text, at, open_at, close_at, linked)
             titles, fresh = set(), True  # ``fresh``: nothing of the bracket has been read yet
+            own = first_item(opening, open_at, linked[0], raw_open)
+            if own is not None:  # "(מו"ק ט.) ... (שם; רמ"א יו"ד רמב, טז)", the Rema linked
+                for start, end, ref, _ in read(own, raw_open)[0]:
+                    if ref is not None:
+                        added.append((at[start], _pa_raw_end(content, text, at, end), ref))
+                        titles.add(ref.index.title)
+                        walk.place, fresh = _PrintedPlace(line_index, ref, True, 0, label), False
             for mark in linked:
                 if mark.start < raw_open:
                     # "שם (ח.)", with the word before the bracket, goes on from the place like "(שם ח.)".
@@ -24941,10 +24979,13 @@ class _PrintedWalk:
         self.place, self.read_to = place, 0
         self.line, self.label = line, label
         self.note = self.outside = self.inside = None  # ``inside``: the place where the note began
+        self.verse = None  # the last place of Tanakh cited in the line
         self.page = None  # the last page cited in the line, of the Gemara or a commentary: (*_pi_commented_page, its end)
 
     def move(self, place, read_to):
         self.place, self.read_to = place, read_to
+        if place is not None and not place.unplaced and (_pi_key(place.ref) or ('',))[0] == 'tanakh':
+            self.verse = place
 
     def lost(self, ref=None, seen=False, works=(), base=None):
         """The place after a citation nobody placed, or one in a work that gives no place here (``ref``):

@@ -98,9 +98,9 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
 
 - These links never enter the resolver's `שם` history. What a following `שם` goes on from is
   kept apart (`printed_ibid_citations`, below).
-- No pattern takes more than linear time on a bracket or a tag that never closes (`tests/test_regex_time.py`, all patterns of
-  the module). A line's cost grows with its length times its citations: the library's heaviest line, 323 citations, takes
-  half a second. No rule raises on odd input (`tests/test_printed_*.py`).
+- No pattern takes exponential time on a bracket or a tag that never closes (`tests/test_regex_time.py`, the patterns at
+  the top of the module). A line's cost grows with its length times its citations: the library's heaviest line, 323 citations, takes
+  half a second. No rule raises on odd input, such as `בבראשית רבה (ח/ה)` (`tests/test_printed_*.py`).
 - A new link and an existing one get one decision: an address whose work is printed right before
   its bracket (`named_before_readings`) replaces the resolver's reading of the same numbers in
   the work cited last (`בתהלים (ה ז)` after Job), or removes it where the rule abstains.
@@ -233,6 +233,11 @@ All counts are of the last full run (2,831,110 records).
   chapter or the Mishnah's; `בתהלים (פרק ה)`) hides the older one: until the next place, a `שם` is
   linked only in one of those works, or with a proof (`_PrintedPlace.beyond`); a `(שם)` alone is that unplaced address,
   and needs the proof in any work.
+- `(במדבר ה, ג) ... (מכות יג.) ... (שם ב)` is the verse cited before the page only where its own words, three or more, stand
+  beside the bracket.
+- `(שם; רמ"א יו"ד רמב, טז)` with the Rema linked: the `שם` is read as if it stood in a bracket of its own.
+- `וה"ה (שם)`, `והכס"מ (שם)` after a citation that was not placed: who wrote on the Rambam proves the resolver's link to the
+  Rambam (`_pi_on_the_code`).
 - A `שם` after a Shulchan Arukh siman is left to the resolver: about 260 such brackets in the
   library have no link, and most cite another commentary's note.
 - A line with no bracket and no citation that names another work puts the place in doubt for
