@@ -46,6 +46,25 @@ class PrintedAddressCoreTest(unittest.TestCase):
             if "א" <= char <= "ת":
                 self.assertEqual(text[at[i]], char)
 
+    def test_the_marks_around_a_books_name_are_no_part_of_the_view(self):
+        for text, shown in (
+            ('כתב ה"<b>לחם משנה</b>" (פי"ח ה"ב)', 'כתב הלחם משנה (פי"ח ה"ב)'),
+            ('ב״קצות החושן״&nbsp;[רנה ב]', 'בקצות החושן [רנה ב]'),
+            ("ה''מגן אברהם'' (סי' ש''ח)", "המגן אברהם (סי' ש\"ח)"),
+            ('דבר (ה"מגן אברהם" ש"ח) וה"משנה ברורה" שם', 'דבר (המגן אברהם ש"ח) והמשנה ברורה שם'),
+            # Words that are no book, and a mark that opens a longer quotation.
+            ('ה"דבר הזה" (פי"ח ה"ב)', 'ה"דבר הזה" (פי"ח ה"ב)'),
+            ('"אמר רבא לחם משנה" (שבת לא.)', '"אמר רבא לחם משנה" (שבת לא.)'),
+        ):
+            with self.subTest(text):
+                view, at = lb._pa_view(text)
+                self.assertEqual(view, shown)
+                self.assertEqual(len(view), len(at))
+                self.assertEqual(at, sorted(set(at)))
+                for i, char in enumerate(view):
+                    if "א" <= char <= "ת" or char in "()[]":
+                        self.assertEqual(text[at[i]], char)
+
     def test_brackets_innermost_balanced(self):
         text = "א) (ב (ג) ד) [ה (ו] ז)"
         self.assertEqual([text[a:b + 1] for a, b in lb._pa_brackets(text)], ["(ג)"])

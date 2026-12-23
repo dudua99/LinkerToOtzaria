@@ -251,6 +251,27 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text) + self.named(text), [])
 
+    def test_a_name_between_quotation_marks_owns_the_address(self):
+        for text in ('פליאת ה"אור שמח" (פ"א דמקואות) שהעיר', 'ו"משנה למלך" [בכורים ב יא]', 'ה"תפארת ישראל" (אהלות פ"ז מ"ג)',
+                     '"תפארת ישראל" (אהלות פ"ז מ"ג)', 'ה״אור שמח״ (מעשר שני ג, י)'):
+            with self.subTest(text=text):
+                self.assertEqual(self.cites(text) + self.named(text), [])
+        self.check((('דתנן "אלו דברים" (פאה פ"א מ"ו)', [('פאה פ"א מ"ו', "Mishnah Peah 1:6")]),))
+
+    def test_the_mishnah_of_the_pious_is_avot_and_elsewhere_a_book(self):
+        self.check((
+            ('והוא אמרם במשנת חסידים (אבות פ"א מ"ז)', [('אבות פ"א מ"ז', 'Pirkei Avot 1:7')]),
+            ('משנת חסידים (שבת פ"ט מ"ד)', []),
+            ('הובא במשנת חסידים בשחרית (שבת פ"ט מ"ד)', []),
+            ('לאו משנת חסידים היא (ירושלמי תרומות ח, ד)', [('ירושלמי תרומות ח, ד', 'Jerusalem Talmud Terumot 8:4')]),
+            ('לאו משנת חסידים היא דתנן (שבת פ"ט מ"ד)', [('שבת פ"ט מ"ד', 'Mishnah Shabbat 9:4')]),
+        ))
+        self.check((
+            ('לאו משנת חסידים היא, כדאיתא באבות (פ"א מ"ג)', [('באבות (פ"א מ"ג)', 'Pirkei Avot 1:3')]),
+            ('במשנת חסידים באבות (פ"א מ"ג)', [('באבות (פ"א מ"ג)', 'Pirkei Avot 1:3')]),
+            ('הובא במשנת חסידים בשחרית דשבת (פ"ט מ"ד)', []),
+        ), self.named)
+
     def test_a_title_in_bold_owns_the_address(self):
         self.check((
             ('9. <u>לחם שמים</u> (ע"ז פרק א\' משנה ח\').', []),

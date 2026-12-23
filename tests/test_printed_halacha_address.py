@@ -110,6 +110,20 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('בפרק שני ממסכת זו (הל\' ת"ת פ"א ה"ד) איתא',),  # also in the Shulchan Arukh HaRav
         ])
 
+    def test_a_halakhah_whose_number_is_also_the_name_of_hilkhot(self):
+        self.check([
+            ('הרמב"ם ז"ל בה\' גרושין (פ"ו ה\' י"ט) כתב להיפך',),  # halakhah 19, not the laws of Yom Tov
+            ('כתב הרמב"ם (פ"ט ה\' מ"א) דכל',),
+            ('כתב הרמב"ם (הל\' גירושין פ"ו ה\' י"ח, פ"ז ה\' י"ט) דכל', "Mishneh Torah, Divorce 6:18",
+             "Mishneh Torah, Divorce 7:19"),
+            ('כתב הרמב"ם (פ"ו ה\' י"ט מהל\' גירושין) דכל', "Mishneh Torah, Divorce 6:19"),
+            ('כתב הרמב"ם (פ"ו מה\' י"ט) דכל', "Mishneh Torah, Rest on a Holiday 6"),
+            ('כתב הרמב"ם (פ"ו הל\' י"ט) דכל', "Mishneh Torah, Rest on a Holiday 6"),
+            ('כתב הרמב"ם (ה\' י"ט פ"ו הי"ד) דכל', "Mishneh Torah, Rest on a Holiday 6:14"),
+            ('כתב הרמב"ם (פ"ו ה\' יו"ט) דכל', "Mishneh Torah, Rest on a Holiday 6"),
+            ('כתב הה"מ (פ"ב ה\' מ"א ה"א) דכל', "Maggid Mishneh on Mishneh Torah, Forbidden Foods 2:1"),
+        ])
+
     def test_writers_on_rambam(self):
         self.check([
             ('יעוי\' בכס"מ (פ"ה מהלכות מעילה ה"ו), ומשמע', "Kessef Mishneh on Mishneh Torah, Trespass 5:6"),
@@ -122,6 +136,19 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('פרי האדמה (הל\' מגילה פ"ב הי"ד) - לענין פורים',),
             ('וכ"מ (פ"ב מהל\' שבת ה"ג) דמותר',),
             ('ועיין בהגהות על הרמב"ם (פ"ב מהל\' שבת ה"ג) ע"ש',),
+        ])
+
+    def test_a_name_between_quotation_marks(self):
+        self.check([
+            ('וכתב ה"לחם משנה" (פי"ח מהל\' עדות ה"ב) דמותר', "Lechem Mishneh on Mishneh Torah, Testimony 18:2"),
+            ('וב"משנה למלך" (פרק כ"ד מהלכות שבת הלכה ז)', "Mishneh LaMelech on Mishneh Torah, Sabbath 24:7"),
+            ('כתב ה״מגן אברהם״ (סי׳ ש״ח ס״ק ה׳)', "Magen Avraham 308:5"),
+            ('כתב ה"<b>מגן אברהם</b>" (סי\' ש"ח ס"ק ה\')', "Magen Avraham 308:5"),
+            ('דבר (ה"מגן אברהם" סי\' ש"ח ס"ק ה\')', "Magen Avraham 308:5"),
+            ('ביאר ב"קצות החושן" [רנה ב]', "Ketzot HaChoshen on Shulchan Arukh, Choshen Mishpat 255:2"),
+            ('"קצות החושן" [רנה ב]', "Ketzot HaChoshen on Shulchan Arukh, Choshen Mishpat 255:2"),
+            # A book that is not in the library keeps its address from the Rambam.
+            ('וכתב ה"מרכבת המשנה" (פ"ח מהלכות שבת הל"ד) ע"ש',),
         ])
 
     def test_a_quotation_moves_the_halakhah(self):
@@ -142,6 +169,20 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('כתב הטור (חו"מ סי\' ש"ן) בשם', "Tur, Choshen Mishpat 350"),
             ('פסק הרמ"א (או"ח סי\' תע"ג ס"ג וס"ה, סי\' תע"ו ס"ב) דאין', "Shulchan Arukh, Orach Chayim 473:3",
              "Shulchan Arukh, Orach Chayim 473:5", "Shulchan Arukh, Orach Chayim 476:2"),
+        ])
+
+    def test_a_heading_ends_where_the_next_address_begins(self):
+        self.check([
+            ('כתב המג"א (סי\' ש"ח סק"ה ד"ה כתב, סי\' ש"ט סק"ג ד"ה אבל) דכל', "Magen Avraham 308:5", "Magen Avraham 309:3"),
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב, ויו"ד סי\' ג) דכל', "Beit Yosef, Orach Chayim 308", "Beit Yosef, Yoreh De'ah 3"),
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב. שו"ע יו"ד סי\' ג ס"ב) דכל', "Beit Yosef, Orach Chayim 308",
+             "Shulchan Arukh, Yoreh De'ah 3:2"),
+            ('כתב המג"א (סי\' ש"ח סק"ה, "דכל שאין בו, אסור", סי\' ש"ט סק"ג) דכל', "Magen Avraham 308:5", "Magen Avraham 309:3"),
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב, ג) דכל', "Beit Yosef, Orach Chayim 308"),
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב עוד, דמותר) דכל', "Beit Yosef, Orach Chayim 308"),
+            # What the citing book has in a siman of its own, and a series the list changed to.
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב, הובא בסימן ב\' אות ס"ו) דכל', "Beit Yosef, Orach Chayim 308"),
+            ('כתב הנוב"ק (יו"ד סי\' מ"ו ד"ה ואתחיל, תנינא סי\' צ"א, סי\' צ"ב) דכל', "Noda BiYehudah I, Yoreh Deah 46"),
         ])
 
     def test_a_section_and_siman_alone_name_no_work(self):
@@ -212,6 +253,23 @@ class PrintedHalachaAddressTest(unittest.TestCase):
     def test_kings_is_no_mishnah_berurah(self):
         self.check([('כדכתיב (מ"ב ה, ב) וארם יצאו',), ('שנאמר (מ"א יז, א) ויאמר',),
                     ('כתב (מ"ב רמ"ב, ה) דכבוד', "Mishnah Berurah 242:5")])
+
+    def test_a_number_that_may_be_a_page_or_a_chapter_is_no_siman(self):
+        self.check([
+            ('כתיב "ושלשים אמה קומתו" (מ"א מ\', ב\') וכתיב',),
+            ('דכתיב (מ"ב לג א) בן שתים עשרה שנה מנשה',),
+            ('כדאיתא בריש פרקין (מ"א סח,א). ונראה',),
+            ('דוד וכו\' (יחזקאל מ, ג; מ"א לג, ח)',),
+            # A note's label, a section, a siman no page reaches, or his full name: the writer.
+            ('כתב דמותר (מ"א ע"ו סק"ד) להרהר', "Magen Avraham 76:4"),
+            ('כתב דמותר (מ"א או"ח מ\', ב\') להרהר', "Magen Avraham 40:2"),
+            ('כתב דמותר (מ"ב רפ"ה, ו\') לקרות', "Mishnah Berurah 285:6"),
+            ('כתב דמותר (מ"א קי"ט ה\') דאם', "Magen Avraham 119:5"),
+            ('כתב דמותר (מג"א מ\', ב\') להרהר', "Magen Avraham 40:2"),
+            ('כתב המ"ב (נ"א, ח\') דמותר', "Mishnah Berurah 51:8"),
+        ])
+        self.check([('וכל מה שנזכר בפוסקים (מ"ב נ"א, ח\') היינו', "Mishnah Berurah 51:8")],
+                   source_title='דור המלקטים על אורח חיים')
 
     def test_books_of_numbered_rules(self):
         self.check([

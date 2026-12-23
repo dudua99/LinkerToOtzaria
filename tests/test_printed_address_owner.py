@@ -99,6 +99,25 @@ class OwnerTest(OwnerCase):
             with self.subTest(names=lead):
                 self.assertEqual(self.owner(f'{lead} (|ברכות דף נד.)').names, names)
 
+    def test_a_name_between_quotation_marks_owns_as_any_other(self):
+        for lead in ('וכתב ה"אור שמח"', 'ה"פני יהושע"', '"פני יהושע"', 'עיין "צאן קדשים"', 'ה"צאן קדשים"', 'בספר "מים חיים"',
+                     'וב"שער המלך"', 'שבספר "יום תרועה"', 'ו"המקנה"', 'הקדוש "אור החיים"', 'ראה "תורת חיים"',
+                     'ה״פני יהושע״', "ה''פני יהושע''", 'ה"<b>פני יהושע</b>"', 'ב"ראש יוסף"', 'תמה ה"מגיד משנה"'):
+            with self.subTest(lead=lead):
+                plain = lead.replace('"', '').replace('״', '').replace("''", '')
+                owner = self.owner(f'{lead} (|ברכות דף נד.)')
+                self.assertIsNotNone(owner)
+                self.assertEqual(owner, self.owner(f'{plain} (|ברכות דף נד.)'))
+
+    def test_a_quotation_of_the_source_is_no_name(self):
+        # Words of the Gemara, of a verse or of a blessing that are also a book's title.
+        for text in ('וחותמין ב"מגן אברהם" (|פסחים קיז:)', 'נקראו ישראל "צאן קדשים" (|יחזקאל לו, לח)',
+                     'הנקרא "לחם אבירים" (|תהלים עח, כה)', 'נקראים "מים חיים" [|במדבר יט, יז]',
+                     'דאיתא "אמר רבא לחם משנה" (|שבת לא.)'):
+            with self.subTest(text=text):
+                self.assertIn('"', lb._pa_view(text.replace('|', ''))[0].split('(')[0].split('[')[0])
+        self.assertIsNone(self.owner('וחותמין ב"מגן אברהם" (|פסחים קיז:)'))
+
     def test_marks_between_the_lead_and_the_address(self):
         for text in ('ועיין הריטב״א (|ברכות דף נד.)', "ועיין הריטב''א (|ברכות דף נד.)", 'ועיין הריטב"א  [|ברכות דף נד.]',
                      'ועיין הריטב&quot;א (|ברכות דף נד.).', 'ועיין ה<b>ריטב"א</b>&nbsp;(|ברכות דף נד.) – "ונראה"',

@@ -176,6 +176,29 @@ class PrintedPageTest(unittest.TestCase):
             self.assertEqual(self.targets('כתב רש"י (שבת לא. ד"ה אמר)'), ['Sotah 5a'])
         self.assertEqual(owned.call_args[0][2].normal(), 'Shabbat 31a')
 
+    def test_a_heading_ends_where_the_next_address_begins(self):
+        with mock.patch.object(lb, '_pa_owned_ref', side_effect=lambda bracket, owner, base: base):
+            for text, *expected in (
+                ('(שבת לא. ד"ה אמר, סוטה ז:)', ('שבת לא. ד"ה אמר', 'Shabbat 31a'), ('סוטה ז:', 'Sotah 7b')),
+                ('(שבת לא. ד"ה אמר; ובסוטה ז:)', ('שבת לא. ד"ה אמר', 'Shabbat 31a'), ('ובסוטה ז:', 'Sotah 7b')),
+                ('(שבת דף לא. ד"ה אמר, עי\' דף לג. ד"ה אלא, סוטה דף ז: ד"ה מאי)', ('שבת דף לא. ד"ה אמר', 'Shabbat 31a'),
+                 ('דף לג. ד"ה אלא', 'Shabbat 33a'), ('סוטה דף ז: ד"ה מאי', 'Sotah 7b')),
+                ('[שבת פ"ה ע"ב ד"ה שודא, צ"ד ע"א ד"ה שודא]', ('שבת פ"ה ע"ב ד"ה שודא', 'Shabbat 85b'),
+                 ('צ"ד ע"א ד"ה שודא', 'Shabbat 94a')),
+                # Its own commas and numbers, and an address no family reads, stay in it.
+                ('(שבת לא. ד"ה אמר רבא, דלא)', ('שבת לא. ד"ה אמר רבא, דלא', 'Shabbat 31a')),
+                ('(שבת לא. ד"ה תרי, ג)', ('שבת לא. ד"ה תרי, ג', 'Shabbat 31a')),
+                ('(שבת לא. ד"ה מי, ריש דף לב:, שם ד"ה הא, סוטה ז:)',
+                 ('שבת לא. ד"ה מי, ריש דף לב:, שם ד"ה הא, סוטה ז:', 'Shabbat 31a')),
+            ):
+                with self.subTest(text=text):
+                    self.assertEqual(self.cites(f'כתב רש"י {text} דבר'), expected)
+
+    def test_a_bracket_of_many_headings_is_read_once(self):
+        with mock.patch.object(lb, '_pa_bavli_pages', side_effect=lb._pa_bavli_pages) as pages:
+            self.cites('כתב רש"י (' + ', '.join(['שבת לא. ד"ה א'] * 11) + ', דבר)')
+        self.assertLess(pages.call_count, 400)
+
     def test_sources_with_pages_of_their_own(self):
         for title in ('נמוקי יוסף על בבא קמא', 'רי"ף ברכות', 'פני משה על תלמוד ירושלמי ברכות'):
             with self.subTest(title=title):
