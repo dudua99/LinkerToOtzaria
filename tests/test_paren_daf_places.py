@@ -130,6 +130,71 @@ class PlaceTest(Case):
                 found = lb.printed_page_ref(DafRef(ref), text, start, start + len(anchor), DafRef, names)
                 self.assertEqual(found and found.normal(), expected)
 
+    def test_a_whole_page_is_never_added_to_the_place_before_it(self):
+        """The number of a printed page was counted from the citation before it, or from the chapter beside it."""
+        def page(text):  # "Tosafot on Shabbat 41a" too
+            work, on, gemara = text.rpartition(' on ')
+            ref = DafRef(gemara)
+            ref.index.title, ref.value = work + on + ref.index.title, work + on + ref.value
+            if on:
+                ref.index.dependence, ref.index.base_text_titles = 'Commentary', [ref.index.title[len(work + on):]]
+            return ref
+
+        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+        quoted = mock.patch.object(lb, '_paren_daf_quoted', return_value=False).start()
+        names = {'שבת': 'Shabbat', 'ב"ק': 'Bava Kamma', 'ב"מ': 'Bava Metzia', 'יבמות': 'Yevamot', 'סנהדרין': 'Sanhedrin',
+                 'ע"ז': 'Avodah Zarah', 'ברכות': 'Berakhot', 'כתובות': 'Ketubot', 'הפרה': 'Parah'}
+
+        def read(anchor, ref):
+            text = f'כדאיתא {anchor} ועוד'
+            start = text.index(anchor)
+            found = lb.whole_page_ref(page(ref), text, start, start + len(anchor), None, page, names)
+            return found and found.normal()
+
+        for anchor, ref, expected in (
+                # "שם" beside it, before or after.
+                ('שם (יבמות מו א', 'Yevamot 68a', 'Yevamot 46a'),
+                ("ביבמות מ\"ו א' שם", 'Yevamot 79a', 'Yevamot 46a'),
+                ('שם דף מ"ו סע"ב', 'Yevamot 79a', 'Yevamot 46b'),
+                # The chapter beside it.
+                ('כתובות פ"ה דף נט ב', 'Ketubot 101b', 'Ketubot 59b'),
+                ('פ"ה דכתובות דנ"ט סע"א', 'Ketubot 101b', 'Ketubot 59a'),
+                ('ביבמות פ"ט ב\'. שם', 'Yevamot 104b', 'Yevamot 89b'),
+                # A bracket opens inside the record; two addresses are never read as one.
+                ('בגמרא (שבת פ"ג דף מ"ו ב', 'Shabbat 87b', 'Shabbat 46b'),
+                ('בשבת (פ"ג דף מ"ו ב', 'Shabbat 87b', 'Shabbat 46b'),
+                ('ב)פ"ב דיבמות [כ"ג ע"א', 'Yevamot 44a', 'Yevamot 23a'),
+                ('(שבת ב.) (נ"ג ע"ב)', 'Shabbat 54b', 'Shabbat 2a'),
+                ('(שבת ב.) (נ"ג ע"ב)', 'Shabbat 53b', None),
+                # A commentary on the page.
+                ('תוס\' שבת קמא. בסופו', 'Tosafot on Shabbat 19b', 'Tosafot on Shabbat 141a'),
+                # The tractate printed beside the page.
+                ('בסנהדרין שם (כ"ח ע"א', 'Yevamot 30a', 'Sanhedrin 28a'),
+                ('פ"ק דסנהדרין דף ז.', 'Tosafot on Yevamot 7a', 'Tosafot on Sanhedrin 7a'),
+                ('ע"ז עד ב', 'Sanhedrin 77', 'Avodah Zarah 74b'),
+                # A page of an unknown tractate, or of a volume.
+                ('נ"ט ע"ב', 'Yevamot 79a', False),
+                ('שם ר"פ ד [ב, מב:', 'Yevamot 43a', False),
+                ('נ"ב א\' יבמות דף ע"ט', 'Yevamot 104b', False),
+                # It opens at a page it prints, or prints none.
+                ('יבמות מו א', 'Yevamot 46a', None),
+                ('יבמות מ"ו, מ"ז א\'', 'Yevamot 46', None),
+                ('יבמות פרק ב\' א\'', 'Yevamot 20a', None),
+                ('יבמות פ"ב.', 'Yevamot 20a', None),
+                ('כתובות קע"א', 'Ketubot 102a', None),
+                ('ב"מ דף פ"ט ק"ג ע"א', 'Bava Metzia 89a', None),
+                ('שבת (בע"ב)', 'Shabbat 4', None),
+                ('שם ע"ב:', 'Shabbat 4b', None),
+                # Two tractates, and a chapter's name that is a tractate's too.
+                ('יבמות מו א, ברכות ח א', 'Yevamot 79a', None),
+                ('בפ\' ב"מ (כג.', 'Shabbat 23a', None),
+                ('בהפרה (דף נג.', 'Bava Kamma 53a', None)):
+            with self.subTest(anchor=anchor, ref=ref):
+                self.assertEqual(read(anchor, ref), expected)
+        # The quoted words place a page that nothing beside it names.
+        quoted.return_value = True
+        self.assertEqual(read('נ"ט ע"ב', 'Yevamot 79a'), 'Yevamot 59b')
+
     def test_the_resolvers_whole_daf_two(self):
         """Sefaria reads "ביצה ד' ב'" as the whole daf 2."""
         mock.patch.object(lb, '_paren_daf_quoted', return_value=False).start()

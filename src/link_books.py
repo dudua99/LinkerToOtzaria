@@ -3326,6 +3326,8 @@ def process_batch(
                     continue
                 quote_stop = next((at for at in citation_starts if at >= end), None)
                 on_page = printed_page_ref(ref, content, start, end, context_ref_factory)
+                if on_page is None and ref is not None:
+                    on_page = whole_page_ref(ref, content, start, end, quote_stop, context_ref_factory)
                 if on_page:
                     ref, original_ref = on_page, on_page if ref is original_ref else original_ref
                 four_b = daf_four_b_ref(ref, content, start, end, quote_stop, context_ref_factory,
@@ -3789,8 +3791,10 @@ def process_batch(
                                            and other.raw_entity.span.range[0] >= site[1]] + [len(content)])
                         decision = printed_tractate_decision(content, site, target_ref, context_ref_factory, site_stop)
                         if decision == 'drop' and site[4] is not None and (
-                                _paren_daf_clause(content, site[0])[0] or ('',))[-1] in _FUSED_DAF_LEADS:
-                            # "כדאיתא בשבת (דף כז)" is no day: linked as where the resolver read nothing.
+                                _paren_daf_clause(content, site[0])[0] or ('',))[-1] in _FUSED_DAF_LEADS or (
+                                decision == 'keep' and on_page is False):
+                            # "כדאיתא בשבת (דף כז)" is no day, "בע"ז (ב'.)" no 57a: linked as where the resolver
+                            # read nothing.
                             decision = next((found for left, right, found in paren_daf_citations(
                                 content, [], context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
                                 source_ref=relative_source) if left < site[1] and site[0] < right), decision)
@@ -14541,6 +14545,104 @@ def printed_page_ref(ref, content, start, end, ref_factory, names=None):
         return False if marked and not named else None
     found = _amud_ref(target['tractate'], _numeral(letters), printed['side'] or printed['letter'], ref_factory)
     return found if found is not None and target_has_text(found) else False
+
+
+# A whole page wherever it stands in a record: "נ"ד ב' שם", "(דף נ"ד סע"א", "י"ג:", "כ"ה הע"א", "[קנד:ב]".
+_WHOLE_PAGE_RE = re.compile(
+    r"(?<![א-ת\"'])(?P<word>[ובדמל]{0,2}דף[ ]*|ד'[ ]*(?=[א-ת]{1,2}\"[א-ת]|[א-ת]{2}))?(?P<daf>[א-ת]{1,3}\"[א-ת]|[א-ת]{1,4}'?)"
+    r"(?:(?:[ ]*,[ ]*|[ ]+|(?<='))(?P<amud>(?:[הסר]|סו)?ע\"|עמוד[ ]|ע'[ ]?)(?P<side>[אב])|(?:[ ]*,[ ]*|[ ]+|:)(?P<letter>[אב])'?"
+    r"|[ ]?(?P<mark>[.:]))(?![א-ת\"'])")
+# "פרק ב' א'", "סי' מ"ב א'", "פ"ו ה' ב": a number of another kind.
+_NO_PAGE_BEFORE_RE = re.compile(
+    r"(?<![א-ת\"'])[ובדמלכ]{0,2}(?:(?:פרק|פ'|[רס]\"פ|סימן|סי'|סעיף|סעי'|ס\"ק|סק|אות|הלכה|הל'|משנה|פסוק|כלל|מצוה|עמוד|עמ'"
+    r"|חלק|ח\"[א-ד])[ ,]*$|[רס]?פ(?:\"[א-ת]{1,2}|[א-ת]\"[א-ת])[ ,]*(?=ה'$))")
+_CHAPTER_NAMED_RE = re.compile(r"(?<![א-ת\"'])[ובדמלכ]{0,2}(?:פרק|פ'|[רס]\"פ) (?:[^ ]+ )*(?!ד)[^ ]+$")
+_BIDI_MARK_RE = re.compile("[\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+_FINAL_LETTERS = str.maketrans('ךםןףץ', 'כמנפצ')
+_IBID_PAGE_RE = re.compile(r"(?<![א-ת])[ובכדמ]{0,2}(?:שם|התם|לעיל|לקמן|להלן)(?![א-ת\"'])")
+_PAGED_TARGET_RE = re.compile(
+    r"(?P<work>(?:.+ on |Rif )?(?P<tractate>.+?)) (?P<first>\d+)(?P<side>[ab])?(?::[\d:]+)?(?:-(?:(?P<last>\d+)[ab])?[\d:]*)?")
+
+
+def _whole_pages(text, names, caption=False):
+    """[(start, end of its daf, dafim it can be, side)] of the whole pages printed in ``text``; ``caption``: a ד"ה follows it."""
+    pages, at = [], 0
+    while (match := _WHOLE_PAGE_RE.search(text, at)) is not None:
+        lead, daf, at = text[:match.start()], match['daf'], match.end('daf')
+        letters = re.sub('[^א-ת]', '', daf).translate(_FINAL_LETTERS)
+        if not _is_canonical_numeral(letters) and letters[0] in 'ובדמלכה':
+            letters = letters[1:]  # "דנ"ד", "וה:"
+        side = match['side'] or match['letter'] or _PUNCT_SIDE[match['mark']]
+        name = next((names[daf[cut:]] for cut in range(3) if daf[cut:] in names and not daf[:cut].strip('ובדמלכה')), None)
+        if (not _is_canonical_numeral(letters) or daf.endswith('דף') or _numeral(letters) > 176 or daf == 'קמא' and lead.endswith('בבא ')
+                or _NO_PAGE_BEFORE_RE.search(lead + (daf if daf == "ה'" else ''))
+                or name and not match['word'] and {title for title, _ in _printed_tractates(lead, names)} <= {name}  # "ע"ז ב'"
+                or re.fullmatch(r"[ובדמלכ]{0,2}[פע]'", daf) and match['letter']
+                or re.match(r"פ\"", daf) and not caption and (
+                    match['mark'] == '.' or re.compile(r"(?<!')[.:]").match(text, match.end()))  # "פ"ב.", "פ"א ב."
+                # "שם ע"ב:", "(ע"ב:)", "ע"א ב'": more often a side than a daf
+                or daf in ('ע"א', 'ע"ב') and not match['word'] and not match['amud'] and not any(
+                    not lead[end:].strip(" ,([") for _, end in _printed_tractates(lead, names))
+                or daf == 'ו' and match['amud'] == 'רע"'):  # "ו רע"א": and Rabbi Akiva Eger
+            continue
+        dafim = {_numeral(letters)}
+        if re.fullmatch("[ובדמל]?ד'", daf) and not match['word']:  # the number four, or the word "דף"
+            dafim |= {70 + _GEMATRIA[side]} if match['amud'] == 'ע"' else {_GEMATRIA[side]} if match['letter'] else set()
+        pages.append((match.start(), at, dafim, side))
+        at = match.end()
+    return pages
+
+
+def whole_page_ref(ref, content, start, end, stop, ref_factory, names=None):
+    """The page printed whole in a record that Sefaria opens at another daf; False when it cannot be placed.
+
+    "ביומא נ"ג א' שם" was Yoma 79a, "שם (ב"ב ח א)" 13a, "פ"ה דעירובין דנ"ד סע"א" 96a: the number was added to the
+    citation before it or to the chapter. The record, of the Gemara or of a commentary on its pages, opens at the
+    first page it prints, in the tractate printed beside it or in the one its "שם" goes on with; any other page
+    only where the words quoted beside it are on it. None: it opens at a page it prints, or prints none. A right
+    daf of another tractate than the one printed beside it moves there too.
+    """
+    index = getattr(ref, 'index', None)
+    target = _PAGED_TARGET_RE.fullmatch(ref.normal()) if index is not None else None
+    if ref_factory is None or target is None or 'Bavli' not in (getattr(index, 'categories', None) or ()) or not (
+            target['side'] or _bavli_tractate_itself(index)):
+        return None
+    names = _tractate_names() if names is None else names
+    if not names:
+        return None  # unit tests without the library
+    text = ' '.join(re.sub("''|”|“", '"', _BIDI_MARK_RE.sub('', _fp_plain(content[start:end]))).replace('יו"ד', "י'").split())
+    text, *caption = re.split(r'(?<![א-ת"])[א-ת]{0,3}ד"ה(?![א-ת"])', text, maxsplit=1)
+    pages = _whole_pages(text, names, bool(caption) or re.match(r'[\s)\]]*[א-ת]{0,2}ד"ה', _fp_plain(content[end:end + 20])))
+    if not pages:
+        return None
+    named = sorted((at, title) for title, at in _printed_tractates(text, names)
+                   if not any(page[0] < at <= page[1] for page in pages))  # "בפסחים ע"ז א'"
+    if len({title for _, title in named}) > 1:
+        return None
+    tractate = target['tractate']
+    sure = _IBID_PAGE_RE.search(text) is not None and not re.search(r"(?<![א-ת\"'])[א-י], ?$", text[:pages[0][0]])  # "שם [ב, מב:]": a volume
+    (at, _, dafim, side), before = pages[0], text[:pages[0][0]]
+    if named:
+        beside, tractate = named[0]
+        at, _, dafim, side = next((page for page in pages if page[0] >= beside), pages[-1])
+        sure = at >= beside and _MARKED_PAGE_AFTER_NAME_RE.fullmatch(re.sub('[^א-ת"\', ]|[בד]?ש"ס', ' ', text[beside:at])) is not None
+        before = before[:beside].rpartition(' ')[0] + before[beside:]  # "ע"ז עד ב": no 77
+    first, last = int(target['first']), int(target['last'] or target['first'])
+    moved = _amud_ref(target['work'][:-len(target['tractate'])] + tractate, *dafim, side, ref_factory) if len(dafim) == 1 else None
+    if moved is None or not target_has_text(moved):
+        moved = False
+    if any(first <= daf <= last for _, _, dafim, _ in pages for daf in dafim) or any(
+            _is_canonical_numeral(word) and _numeral(word) in (first, last)
+            for word in re.findall('[א-ת]+', re.sub(r"(?<!דף )(?<![א-ת\"'])[א-ת]{0,2}פ\"[א-ת]|[\"']", '', before))):
+        # The daf is right. "פ"ק דע"ז דף ז.", never Sanhedrin 7a; "פ' ב"מ (כג.)", "בהפרה (נ"ג.)" name a chapter.
+        gemara = None if tractate == target['tractate'] or not sure or re.search(
+            _CHAPTER_NAMED_RE, text[:beside]) or len(dafim) > 1 else _amud_ref(tractate, *dafim, side, ref_factory)
+        return moved if gemara is not None and target_has_text(gemara) else None
+    if moved is not False and not sure and caption and ' on ' in target['work'] and (cited := _dh_cited_words(caption[0], 0))[0]:
+        segment = _dh_segment_matches(moved.index.title, *dafim, side, cited[0], cited[2], ref_factory)[0]
+        if segment is not None:  # "תוס' ב': ד"ה לפי": the caption is on that page
+            return segment
+    return moved if sure or moved is not False and _paren_daf_quoted(content, start, end, moved, stop) else False
 
 
 def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_title='', source_ref=None):
