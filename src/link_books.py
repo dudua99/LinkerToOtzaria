@@ -20662,6 +20662,21 @@ def _pa_mishnah_checked(ref_factory, quotes, unit, chapter):
     return _pa_ref(f"{chapter.normal()}:{found.sections[1]}", ref_factory), True
 
 
+def _pa_mishnah_own_unit(bracket, quotes, unit, chapter):
+    """_pa_mishnah_checked, unless the words that move the printed unit are the address's before it:
+    "[כלים פ"ב מ"ה] <the words of 2:5> בכלים (פ"ב מ"ט)"."""
+    found, proved = _pa_mishnah_checked(bracket.ref_factory, quotes, unit, chapter)
+    if unit is None or not proved or found is None or found.normal() == unit.normal() or not quotes[1]:
+        return found, proved
+    moved = _pa_mishnah_checked(bracket.ref_factory, (quotes[0], ()), unit, chapter)
+    before = next((span for span in reversed(_pa_brackets(bracket.text)) if span[1] < bracket.open), None)
+    if not moved[1] and len(found.sections) > 1 and before and any(
+            _pa_mishnah_number(word) == found.sections[1]
+            for word in re.findall(r"[א-ת]+(?:\"[א-ת])?", re.sub(r'(?<![א-ת])[מה]"', '', bracket.text[before[0]:before[1]]))):
+        return moved
+    return found, proved
+
+
 # The tractates whose name is also hilkhot of Mishneh Torah (_PA_HALACHA_HILKHOT_OF).
 _PA_RAMBAM_TRACTATES = {
     'Berakhot': 'ברכות', 'Kilayim': 'כלאים', 'Sheviit': 'שביעית', 'Terumot': 'תרומות', 'Maasrot': 'מעשרות',
@@ -20760,7 +20775,7 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         if not marked and comma and unit <= 2:  # "(ירוש' יומא ה,א)": the Venice edition's daf 5a
             return printed_unit if _pa_mishnah_proved(quotes, printed_unit) else None
         # "(ירושלמי מעשרות פ"ג ה"ז)": other editions divide a chapter into more halakhot.
-        return _pa_mishnah_checked(bracket.ref_factory, quotes, printed_unit, whole)[0] or whole
+        return _pa_mishnah_own_unit(bracket, quotes, printed_unit, whole)[0] or whole
     if letter == 'ה':
         # No work is named: only the one work whose halakhah holds the words quoted here.
         proved = [found for found in (ref('yerushalmi', chapter, unit), ref('tosefta', chapter, unit))
@@ -20798,7 +20813,7 @@ def _pa_mishnah_resolve(bracket, printed, tractate, chapter, marked, unit, lette
         return whole
     if last:
         return mishnah
-    found, proved = _pa_mishnah_checked(bracket.ref_factory, quotes, mishnah, whole)
+    found, proved = _pa_mishnah_own_unit(bracket, quotes, mishnah, whole)
     if not proved and found is not None and tractate == 'Avot' and unit > _PA_MISHNAH_AVOT_SHARED.get(chapter, 0):
         return whole
     return found

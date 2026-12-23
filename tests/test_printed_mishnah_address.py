@@ -238,6 +238,13 @@ class PrintedMishnahAddressTest(unittest.TestCase):
             ('[כלים פ"א מ"ח] בין האולם ולמזבח מקודש ממנה, שאין בעלי מומין', [('כלים פ"א מ"ח', "Mishnah Kelim 1:9")]),
         ))
 
+    def test_the_words_of_the_address_before_do_not_move_the_unit(self):
+        words = 'דיני ממונות מחזירין בין לזכות בין לחובה דיני נפשות מחזירין לזכות'
+        for before, expected in (('מ"א', "Mishnah Sanhedrin 4:5"), ('מ"ב', "Mishnah Sanhedrin 4:1")):  # the words are 4:1
+            with self.subTest(before=before):
+                self.assertEqual(self.named(f'(סנהדרין פ"ד {before}) {words} בסנהדרין (פ"ד מ"ה)'),
+                                 [('בסנהדרין (פ"ד מ"ה)', expected)])
+
     def test_a_writer_or_a_book_on_the_work_owns_the_address(self):
         for text in ('הרמב"ם (כלים פ"א מ"ב)', 'תוי"ט (כלים פ"א מ"ב)', 'עי\' רע"ב (שבת פ"ו מ"ט)',
                      'משנה אחרונה (אהלות פ"ז מ"ג)', 'תפארת ישראל (אהלות פ"ז מ"ג)', 'בפירוש המשנה (אבות פ"א מ"א)',
