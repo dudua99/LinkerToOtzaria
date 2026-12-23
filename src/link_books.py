@@ -8804,7 +8804,7 @@ _WRITER_RELATIVE_RE = re.compile(
     r'(?:\s*(?P<mark>[.:])|\s*,?\s*ע"(?P<amud>[אב])(?![א-ת"\']))')
 # "(ד"ה X)", "תוד"ה X", "בד"ה X", and the end of a heading: "סוד"ה X", "(סוף ד"ה X)".
 _WRITER_RELATIVE_DH_RE = re.compile(
-    r'\s*[)\]]?\s*,?\s*[\[(]?\s*(?:ב?(?:סוף|ריש)\s+)?(?P<dhmark>ו?ב?(?:סו?|תו?|ר)?ד"ה)\s+')
+    r'\s*(?:[)\]]\s*)?(?:,\s*)?(?:[\[(]\s*)?(?:ב?(?:סוף|ריש)\s+)?(?P<dhmark>ו?ב?(?:סו?|תו?|ר)?ד"ה)\s+')
 # A gloss on the commentary, or the author's own remark on it, is not the commentary.
 _WRITER_RELATIVE_GLOSS_RE = re.compile(
     r'ו?[בלמ]?(?:הגהות|הגהת|הגה"ה|גליון|גליוני|גליונות|ביאור|באור|דברינו|דברי"נו)'
@@ -14601,10 +14601,14 @@ def printed_page_ref(ref, content, start, end, ref_factory, names=None):
     return found if found is not None and target_has_text(found) else False
 
 
-_PAREN_DAF_MARK_RE = re.compile(
-    r'[\u0591-\u05bd\u05bf-\u05c2\u05c4-\u05c7\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00ad]+'
-    r'|&(?:lrm|rlm|zwnj|zwj);|</?(?:b|i|big|small|strong|em|u)>')
-_PAREN_DAF_MARKED_RE = re.compile(rf'(?P<open>[(\[])(?P<inside>(?:[^()\[\]<>]|{_PAREN_DAF_MARK_RE.pattern}){{1,80}})(?=[)\]])')
+_UNPRINTED = r'\u0591-\u05bd\u05bf-\u05c2\u05c4-\u05c7\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00ad'
+_UNPRINTED_ENTITY = r'&(?:lrm|rlm|zwnj|zwj);'
+_PLAIN_TAG = r'</?(?:b|i|big|small|strong|em|u)>'
+_PAREN_DAF_MARK_RE = re.compile(rf'[{_UNPRINTED}]+|{_UNPRINTED_ENTITY}|{_PLAIN_TAG}')
+# Each character fits one alternative only: two ways to read a mark would double the time with every vowel point.
+_PAREN_DAF_MARKED_RE = re.compile(
+    rf'(?P<open>[(\[])(?P<inside>(?:[{_UNPRINTED}]*(?:{_PLAIN_TAG}|{_UNPRINTED_ENTITY}|(?!{_UNPRINTED_ENTITY})[^()\[\]<>{_UNPRINTED}]))'
+    rf'{{1,80}}[{_UNPRINTED}]*)(?=[)\]])')
 
 
 def _paren_daf_letters(content):
