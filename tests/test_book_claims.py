@@ -54,8 +54,9 @@ import link_books
 
 run, cid, ready, stop = sys.argv[1:5]
 claim = link_books.BookClaim.acquire(run, cid)
-with open(ready, "w", encoding="utf-8") as fh:
+with open(ready + ".part", "w", encoding="utf-8") as fh:
     fh.write("won" if claim is not None else "lost")
+os.replace(ready + ".part", ready)  # the test never reads it half-written
 while not os.path.exists(stop):
     time.sleep(0.02)
 if claim is not None:
