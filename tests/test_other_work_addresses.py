@@ -631,6 +631,17 @@ class PrintedScriptureTest(OtherWorkCase):
             ('יתחלל ש"ש בפרהסיא. (ש"א י"ז ד\')', 'ש"א י"ז ד\'', 'I Samuel 17:4', None),
             ('כמו שכתוב (ש"א י"ז)', 'ש"א י"ז', 'I Samuel 17', None))
 
+    def test_the_midrash_named_before_the_book(self):
+        self.check(
+            ('וברבה שמות פ"מ איתא', 'שמות פ"מ', 'Exodus 40', 'Shemot Rabbah 40'),
+            ('במדרש רבה (בראשית פי"ב) איתא', 'בראשית פי"ב', 'Genesis 12', 'Bereshit Rabbah 12'),
+            ('במדרש רבה (בראשית פ"א) איתא', 'בראשית פ"א', 'Genesis 1', False),
+            ('בת"כ ויקרא פ"א איתא', 'ויקרא פ"א', 'Leviticus 1', False),
+            ('בתורת כהנים (ויקרא טו) וכי יטהר', 'ויקרא טו', 'Leviticus 15', None),
+            ('בבראשית רבה (בראשית יב) לך לך', 'בראשית יב', 'Genesis 12', None),
+            ('אהבה רבה (שמות מ)', 'שמות מ', 'Exodus 40', None),
+            ('ויקם משה את המשכן במדרש רבה (שמות מ)', 'שמות מ', 'Exodus 40', None))
+
     def test_a_chapter_and_a_verse_marked_with_pe(self):
         self.check(
             ('כדכתיב ירמיה י"ז פ"ה', 'ירמיה י"ז פ"ה', 'Jeremiah 5:17', 'Jeremiah 17:5'),

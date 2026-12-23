@@ -22396,6 +22396,10 @@ _PS_GATES_RE = re.compile(
     r"(?<![א-ת\"'])[ושדכבלמ]{0,3}ה?(?:ש\"ש|שב[ -]שמעת[א-ת]*'?|שע\"י|שער\"י|שערי (?:ישר|יושר|תשובה)|עבודת הקו?דש|עבוה\"ק|"
     r"נפש החיים|נפה\"ח)[ ,(\[]*$")
 _PS_GATE_RE = re.compile(r"[( \[]*[ושדכבלמ]{0,3}ש\"[אב](?![א-ת])[ ,(\[]*(?P<chapter>(?:ב?(?:ריש|סוף) )?ב?[רס]?פ[א-ת]?\"[א-ת])?")
+# "וברבה שמות פ"מ", "במדרש רבה (בראשית פ"א)"; not "אהבה רבה (איוב לח)", nor "בבראשית רבה (בראשית לד) ויחן".
+_PS_MIDRASH_RE = re.compile(
+    r"(?<![א-ת\"'])(?<!בית )(?:[ושדכבלמ]{0,3}(?:(?P<rabbah>ה?מדרש(?: רבה| רבא| רבות)?|מד\"ר|רבות)|(?P<sifra>ה?(?:ת\"כ|תו\"כ|תורת כהנים|ספרא)))"
+    r"[ ,(\[]+|(?P<bare>ו?ברבה[ (\[]+|ו?רבה ))(?:(?:ריש|סוף|ספר|ס') )?(?=(?:פרשת |פר' |פ' |סדר )?(?P<book>[א-ת]+))")
 
 
 def _ps_quoted(ref, content, start, end, across=False):
@@ -22412,11 +22416,34 @@ def _ps_quoted(ref, content, start, end, across=False):
                for words in (before, after[:_AFTER_RUN_WORDS]))
 
 
+def _ps_midrash(ref, content, text, at, first, last, start, end, ref_factory):
+    """The midrash's own section for "וברבה שמות פ"מ"; False when it has none, None for other addresses."""
+    named = [match for match in _PS_MIDRASH_RE.finditer(text, max(0, first - 40), last) if first <= match.start('book')]
+    if not named:
+        return None
+    match = named[-1]
+    address = ' '.join(re.sub(r"[()\[\]]", ' ', text[match.end():last]).split()).strip(' ,.:;')
+    sifra = match['sifra'] is not None
+    if sifra and not re.search(r" [רס]?פ(?:רק |' |[א-ת]?\"[א-ת])", address):
+        return None  # "בתורת כהנים (ויקרא טו)": the chapter of the Torah it explains
+    address = ('ת"כ ' if sifra else 'מד"ר ') + address
+    bracket = _PrintedBracket(address, -1, len(address), content, at[match.start()],
+                              _citation_bounds(content, start, end)[1] - 1, ref_factory, None, '', None)
+    read = next((resolve for stop, _, resolve in (_pa_midrash if sifra else _pa_rabbah)(bracket, 0, None)
+                 if stop == len(address)), None)
+    if read is None and not sifra:
+        return None
+    if _ps_quoted(ref, content, start, end) >= 3:
+        return None
+    return read and read() or False
+
+
 def printed_scripture_ref(ref, content, start, end, ref_factory):
     """What an address linked to a chapter or a verse of Tanakh is by its print, or None where that stands.
 
     - "ש"ש ש"א פי"ז", "נפה"ח ש"א פ"ב": gate and chapter of that work, not Samuel: False. "ש"א פי"ז" is Samuel
       only with words of the chapter beside it; nothing else tells it from "כמ"ש לעיל בש"א פ"ג";
+    - "וברבה שמות פ"מ", "בת"כ ויקרא פ"א": the midrash's section, or False (_ps_midrash);
     - "ירמיה י"ז פ"ה" is 17:5, for the plain number after the book is the chapter;
     - "(תהלים פ' ב')" is 80:2 or psalm 2 by the words quoted, and False without them;
     - "(תהלים פט' טו')" is 89:15, "(בראשית כ'ח)" chapter 28.
@@ -22435,6 +22462,10 @@ def printed_scripture_ref(ref, content, start, end, ref_factory):
             owned = _PS_GATES_RE.search(text, max(0, first - 40), first) is not None
             if (owned or gate['chapter']) and _ps_quoted(ref, content, start, end) < (3 if owned else 2):
                 return False
+    if title in _TORAH_TITLES and sections == list(getattr(ref, 'toSections', sections)):
+        found = _ps_midrash(ref, content, text, at, first, last, start, end, ref_factory)
+        if found is not None:
+            return found
     named = _PS_NAMED_RE.search(anchor)
     if named is None:
         return None
