@@ -638,11 +638,12 @@ def hidden(rng):
 
 
 def corrected(writer, rng):
-    """The same book, each address right after its book's name printed as an editor's correction of another."""
-    book = Writer(None)
-    for text, tokens in zip(writer.lines, writer.tokens):
+    """The same book, each address right after its book's name printed as an editor's correction of another; and what
+    the model reads there: {(line, address): (the book's name with the wrong address, that address)}."""
+    book, rejected = Writer(None), {}
+    for line, (text, tokens) in enumerate(zip(writer.lines, writer.tokens)):
         shift, moved = 0, []
-        for token in tokens:
+        for at, token in enumerate(tokens):
             start, end = (offset + shift for offset in token.span)
             if token.kind == 'before' and rng.random() < .8:
                 wrong = random_address(rng, token.address.title)
@@ -652,13 +653,17 @@ def corrected(writer, rng):
                 old = (alike or [None])[0]
                 if old and old != token.text and len(re.findall('[א-ת]', token.text)) > 1:
                     gap = rng.choice(('', ' ', '</small> <small>'))
+                    before = text[:start - 1].rstrip()
+                    name = max((name for name in NAMES[wrong.title] if before.endswith(name)), key=len)
+                    rejected[line, at] = len(before) - len(name), start + len(old), 'NAMED', normal(wrong._replace(
+                        second=wrong.second and token.address.second and wrong.second))
                     text = f'{text[:start - 1]}({old}){gap}[{text[start:end]}]{text[end + 1:]}'
                     added = len(old) + len(gap) + 2
                     shift, start, end = shift + added, start + added, end + added
             moved.append(token._replace(span=(start, end)))
         book.lines.append(text)
         book.tokens.append(moved)
-    return book
+    return book, rejected
 
 
 def rows(lines):
@@ -741,18 +746,21 @@ class Library(unittest.TestCase):
         return dict(found)
 
 
+    def all_printed(self, writer, links):
+        for record in links:
+            held = self.held(writer, record)
+            self.assertTrue(any(token.address and (
+                within(record[3], normal(token.address)) if token.kind != 'chapter' else
+                # The chapter of that tractate in any of its works.
+                re.fullmatch(rf"(?:.+ )?{token.address.title.split()[-1]} {token.address.first}", record[3]))
+                for _, token in held), (record, held))
+
+
 class PrintedRulesTest(Library):
     def test_a_link_is_the_printed_place(self):
         for seed in range(SEED, SEED + BOOKS):
             with self.generated(seed) as (_rng, writer, resolver):
-                for record in self.link(writer, resolver):
-                    held = self.held(writer, record)
-                    self.assertTrue(any(token.address and (
-                        within(record[3], normal(token.address)) if token.kind != 'chapter' else
-                        # The chapter of that tractate in any of its works.
-                        re.fullmatch(rf"(?:.+ )?{token.address.title.split()[-1]} {token.address.first}", record[3]))
-                        for _, token in held),
-                                    (record, held))
+                self.all_printed(writer, self.link(writer, resolver))
 
     def test_an_address_in_full_is_linked(self):
         for seed in range(SEED, SEED + BOOKS):
@@ -787,9 +795,20 @@ class PrintedRulesTest(Library):
     def test_a_corrected_address_is_the_new_one(self):
         for seed in range(SEED, SEED + BOOKS):
             with self.generated(seed) as (rng, writer, _):
-                book = corrected(writer, rng)
+                book, rejected = corrected(writer, rng)
+                expected = self.read(writer)
                 with self.subTest(corrected=book.lines):
-                    self.assertEqual(self.read(book), self.read(writer))
+                    self.assertEqual(self.read(book), expected)
+                # Nor is it another where the model read the rejected address.
+                read = {text: [cite for (at, _), cite in sorted(rejected.items()) if at == line]
+                        for line, text in enumerate(book.lines)}
+                resolver = NS(_ref_resolver=NOTHING._ref_resolver, bulk_link=lambda batch, **_: [
+                    NS(resolved_refs=[Resolver.built(text, *cite) for cite in read.get(text, ())]) for text in batch])
+                with self.subTest(corrected=book.lines, read=read):
+                    self.all_printed(book, self.link(book, resolver))
+                    after = {(line, at) for line, at in expected  # after these, read by the model, "שם" is not linked
+                             if book.tokens[line][at].kind == 'ibid' and book.tokens[line][at].address.title.startswith(('Tosefta', 'Pirkei'))}
+                    self.assertLessEqual({*expected, *rejected} - after, set(self.read(book, resolver)))
 
     def test_company_changes_no_target(self):
         for seed in range(SEED, SEED + BOOKS):
@@ -1161,6 +1180,23 @@ class OwnedAddressTest(Library):
             with self.subTest(mark=mark):
                 line = f'ובבראשית רבה ({mark}) וכן (סוטה ל ע"א) ועוד (שם לא ע"א)'
                 self.assertEqual(self.targets(line), ['Sotah 30a', 'Sotah 31a'])
+
+    def test_the_model_read_the_rejected_address(self):
+        """"(old) [new]": the link, over both, is to the new one; and so is what goes on from it."""
+        for lines, expected in (
+                (['{בסוטה (ח.=>Sotah 8a}) [ט:] ועוד [שם]', 'ועוד ({@שם ע"א=>Sotah 8a})'], ['Sotah 9b', 'Sotah 9b', 'Sotah 9a']),
+                (['{בסוטה (ח.=>Sotah 8a}) [{#ט:=>Sotah 9b}] ועוד'], ['Sotah 9b']),  # the model read both
+                (['{מאירי ברכות (ח ע"א=>Meiri on Berakhot 8a}) [ט ע"ב] ועוד'], ['Meiri on Berakhot 9b']),
+                (['{בבראשית (ד\' ב\'=>Genesis 4:2}) [י"ז ז\'] ועוד ({@שם=>Genesis 4:2})', '({@שם ט=>Genesis 4:9})'],
+                 ['Genesis 17:7', 'Genesis 17:7', 'Genesis 17:9']),
+                (['{בתהלים (פ"ו ט\'=>Psalms 86:9}) [פ"ט ז\'] ועוד'], ['Psalms 89:7']),
+                # The numbers of the link are not those corrected: which place it is is not known.
+                (['{בבראשית (ד\' ב\'=>Genesis 5:2}) [י"ז ז\'] ועוד'], []),
+                # Another citation, and a side added.
+                (['({סוטה ח ע"א=>Sotah 8a}) [{שבת לא ע"א=>Shabbat 31a}]'], ['Sotah 8a', 'Shabbat 31a']),
+                (['{בסוטה (ח=>Sotah 8}) [ע"ב] ועוד'], ['Sotah 8'])):
+            with self.subTest(lines=lines):
+                self.assertEqual(self.targets(*lines), expected)
 
     def test_a_line_does_not_link_to_itself(self):
         self.book = lb.BookKey('Sefaria', 'ספר')

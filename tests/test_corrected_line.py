@@ -56,6 +56,28 @@ class CorrectedLineTest(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertEqual(lb.corrected_line(line), line)
 
+    def test_the_address_of_a_link(self):
+        for target, line, expected in (
+                ('Yoma 25', 'ביומא (כ"ה) [ס"ה] ע"א', 'Yoma 65'), ('Avodah Zarah 22b', '(כ"ב ע"ב) [כא:]', 'Avodah Zarah 21b'),
+                ('Ketubot 95b', 'צ"ה (ע"ב) [ע"א]', 'Ketubot 95a'), ('Nedarim 41', '(דמ"א) [מג.]', 'Nedarim 43a'),
+                ('Tosafot on Nazir 25', '(כ"ה) [לה, א]', 'Tosafot on Nazir 35a'), ('Makkot 10', '(ד"י) [דף י"ג]', 'Makkot 13'),
+                ('Shabbat 87', '(פ"ז) [פ"ד ע"א]', 'Shabbat 84a'), ('Bava Batra 98', '(ד\' צ"ח) [צ"ז ע"ב]', 'Bava Batra 97b'),
+                ('Makkot 2a:1-7a:13', '(בפ"ק) [בפ"ב]', None), ('Rosh Hashanah', '(ר"ה ר"ה) [ר"ח ר"ח]', None),
+                ('Yoma 26', '(כ"ה) [ס"ה]', None)):
+            with self.subTest(target=target, line=line):
+                self.assertEqual(lb.corrected_address(target, lb._cr_corrections(line)[0], True), expected)
+        for target, line, expected in (
+                ('Mishneh Torah, Forbidden Foods 10', '(פ"י) [פי"ד]', 'Mishneh Torah, Forbidden Foods 14'),
+                ('Jerusalem Talmud Horayot 1:3', '(ה"ג) [ה"ח]', 'Jerusalem Talmud Horayot 1:8'),
+                ('Mishnah Megillah 1', '(פ"ק) [פ"ב]', 'Mishnah Megillah 2'),
+                ('Mishnah Demai 5', '(פ"ה) [פ"ד מ"א]', 'Mishnah Demai 4:1'),
+                ("Sha'arei Teshuvah 582:5", '(סק"ה) [סק"ד]', "Sha'arei Teshuvah 582:4"),
+                ('SMAG, Negative Commandments 67', '(ס"ז) [ס"ה דף י"ז ע"ד]', 'SMAG, Negative Commandments 65'),
+                ('Isaiah 1:9', '(א:ט)[ב:ד]', 'Isaiah 2:4'), ('Genesis 4:2', "(ד' ב') [ד' ט']", 'Genesis 4:9'),
+                ('Psalms 86:9', '(פ"ו ט\') [קכ"ז ט\']', 'Psalms 127:9'), ('Isaiah 6:9', '(פ"ו ט\') [פ"ז ט\']', 'Isaiah 7:9')):
+            with self.subTest(target=target, line=line):
+                self.assertEqual(lb.corrected_address(target, lb._cr_corrections(line)[0]), expected)
+
     def test_what_is_in_a_tag_is_not_printed(self):
         for value in ('"x > (שבת לא ע&quot;א)"', "'x > (שבת לא.)'", '"א < ב"', '"לד."', ' "[דף ב]"'):
             line = f'אמרו <span class="x" title={value}>דבר</span> (שבת לב.) ועוד'

@@ -3088,10 +3088,13 @@ def process_batch(
                 if ref is not None and dh_retry is None and misread_place is not None:
                     if not has_raw_part_type(rr, "IBID"):
                         misread_place = None  # a new address: the next "שם" goes on from it
-                    elif printed_correction is None and _pi_same_reading(ref, misread_place[0]):
+                    elif printed_correction is None and (
+                            _pi_same_reading(ref, misread_place[0])
+                            or misread_place[1] is not None and _same_chapter_by_ibid(rr, ref, misread_place[0])):
                         # "[ב"מ ד' ע"ב] ... ואמרו בגמ' [שם]", read as page 72: the "שם" is 4b too, and
-                        # after a reading that was refused it is nothing.
-                        ref = misread_place[1]
+                        # after a reading that was refused it is nothing. "בראשית (ד ב) [יז ז] ... (שם ט)": 17:9.
+                        ref = misread_place[1] if _pi_same_reading(ref, misread_place[0]) else _pa_ref(
+                            _in_chapter_of(misread_place[1], ref), context_ref_factory)
                         if ref is None:
                             previous = (line_index, rr.raw_entity.span.range[1], True, [], None)
                             last_ref = recovered_citation = None
@@ -3927,6 +3930,32 @@ def process_batch(
                     last_ref = recovered_citation = history_ref
                 if bavli_display is not None and target_ref == ref.normal():
                     target_ref = bavli_display.normal()
+                rejected_at = rejected_reading(content, start, end) if reading is not content else None
+                if rejected_at is not None:
+                    # "ביומא (כ"ה) [ס"ה]" is page 65, linked over both. Where the model read the new address
+                    # too, that citation is the link; where the old one cannot be corrected there is none.
+                    begins, stops = rejected_at[0].span('new')
+                    if any(other is not rr and not getattr(other, "resolution_failed", False)
+                           and not getattr(other, "is_ambiguous", False)
+                           and begins <= other.raw_entity.span.range[0] < stops for other in doc.resolved_refs):
+                        continue
+                    was_base = ref if history_ref is None else history_ref
+                    paged = bool(_bavli_tractate_itself(was_base.index)
+                                 or _commented_tractates(was_base, context_ref_factory))
+                    now_at = corrected_address(target_ref, rejected_at, paged)
+                    now_at = now_at and _pa_ref(now_at, context_ref_factory)
+                    base_at = corrected_address(was_base.normal(), rejected_at, paged)
+                    base_at = base_at and _pa_ref(base_at, context_ref_factory)
+                    if last_ref is not None and last_ref is history_ref:
+                        last_ref = base_at or None
+                    if recovered_citation is not None and recovered_citation is history_ref:
+                        recovered_citation = base_at or None
+                    if not now_at or not base_at:
+                        misread_place = was_base, None
+                        continue
+                    ref, target_ref, end = base_at, now_at.normal(), corrected_span_end(rejected_at)
+                    history_ref = None if history_ref is None else base_at
+                    resolver_reading = resolver_reading or was_base
                 if (named_book is None and target_ref == ref.normal() and relative_direction is None
                         and local_target_ref is None):
                     # "בתוספתא דב"ק (פ"ט ה"ה)": the edition and the halakhah the writer cites.
@@ -6899,8 +6928,8 @@ _CR_SIDE = r"""(?:[הרס]|סו)?ע(?:"|מוד |' ?)[אב]'?(?![א-ת"'])"""
 # The kinds of number, each by the word or letter that marks it.
 _CR_UNIT_RE = re.compile("|".join((
     rf"(?P<side>{_CR_PREFIX}{_CR_SIDE})",
-    rf"""(?P<page>{_CR_PREFIX}(?:דף ?(?={_CR_NUMBER})|ד' ?(?=[א-ת])|ד(?=[א-ת]?"[א-ת](?![א-ת"'])))(?P<daf>{_CR_NUMBER}|"[א-ת]))""",
-    rf"""(?P<chapter>{_CR_PREFIX}(?:(?:ריש|סוף|[רס]) ?)?(?:פרק |פ' ?)(?={_CR_NUMBER}){_CR_NUMBER}"""
+    rf"""(?P<page>{_CR_PREFIX}(?:דף ?(?={_CR_NUMBER})|ד' ?(?!{_CR_SIDE})(?=[א-ת])|ד(?=[א-ת]?"[א-ת](?![א-ת"'])))(?P<daf>{_CR_NUMBER}|"[א-ת]))""",
+    rf"""(?P<chapter>{_CR_PREFIX}(?:(?:ריש|סוף|[רס]) ?)?(?:פרק |פ' ?(?!{_CR_SIDE}))(?={_CR_NUMBER}){_CR_NUMBER}"""
     r"""|(?<![א-ת"'])[ובדמלכה]{0,2}(?:[רס]|סו)?פ(?:[א-ת]?"[א-ת]|"[א-ת]{2})(?![א-ת"']))""",
     rf"""(?P<note>{_CR_PREFIX}(?:ס"ק ?{_CR_NUMBER}|סק(?:[א-ת]{{0,2}}"[א-ת]|[א-ת]'?)(?![א-ת"'])))""",
     rf"""(?P<siman>{_CR_PREFIX}(?:סימן|סי'?) ?{_CR_NUMBER})""",
@@ -6927,14 +6956,20 @@ def _cr_units(text):
                 break
             units.append((kind, unit[0]))
             pos = unit.end()
-            if kind in ('number', 'page') and text[pos:pos + 1] in ('.', ':'):
+            if kind == 'number' and re.match(":[א-ת]", text[pos:pos + 2]):
+                pos += 1  # "יז:ח", chapter and verse
+            elif kind in ('number', 'page') and text[pos:pos + 1] in ('.', ':'):
                 units[-1] = ('page', unit[0])
                 units.append(('side', text[pos]))
                 pos += 1
             pos = _CR_GAP_RE.match(text, pos).end()
         if units and pos >= len(text):
-            if [kind for kind, _ in units[:2]] in (['side', 'side'], ['chapter', 'side']):
-                units[0] = ('number', units[0][1])  # pages 72 and 82: "ע"ב ע"א", "פ"ב ע"ב"
+            if [kind for kind, _ in units[:2]] in (
+                    ['side', 'side'], ['side', 'number'], ['chapter', 'side']):
+                units[0] = ('number', units[0][1])  # 72, 72 and 82: "ע"ב ע"א", "תהלים ע"ב ט'", "פ"ב ע"ב"
+            psalm = re.fullmatch("(.*ע') ?([אב]'?)", units[0][1])
+            if psalm is not None:  # "תהלים (ע' ב')"; beside a page its side is all the same corrected
+                units[:1] = ('number', psalm[1]), ('number', psalm[2])
             return first.start(), units
     return None
 
@@ -6965,44 +7000,132 @@ def _cr_corrects(old, title, new) -> bool:
 
 
 @functools.lru_cache(maxsize=4)
-def corrected_line(content: str) -> str:
-    """The line as its editor corrected it, at the same length and offsets: "(old) [new]" reads "(new)".
-
-    For the passes that read addresses from the text; the old reading leaves a blank tag behind.
-    """
-    if not _CR_PREFILTER_RE.search(content):
-        return content
-    out = None
-    for pair in _CR_PAIR_RE.finditer(content):
+def _cr_corrections(content: str) -> tuple:
+    """Each "(old) [new]" of the line: (its match, where the numbers of the old reading begin, whether words stand
+    before them, the units of the old reading, those of the new)."""
+    found = []
+    for pair in _CR_PAIR_RE.finditer(content) if _CR_PREFILTER_RE.search(content) else ():
         start, end = pair.span()
         if content[end:end + 1] and 'א' <= content[end] <= 'ת':
             continue  # "(ב)[כ]עצים": a letter of the word
         old_view, at = _pa_view(pair['old'])
-        old, new = _cr_units(old_view), _cr_units(re.sub(r'^\s*(?:צ"ל|צריך (?:לומר|להיות))[ :,]+', '', _pa_view(pair['new'])[0]))
+        old = _cr_units(old_view)
+        new = _cr_units(re.sub(r'^\s*(?:צ"ל|צריך (?:לומר|להיות))[ :,]+', '', _pa_view(pair['new'])[0]))
         if old is None or new is None or new[0]:
             continue
         glued = re.search(r"[א-ת][א-ת\"'׳״]*$", content[max(0, start - 12):start])
         if glued and (len(glued[0]) > 2 or not re.search("[\"']", old_view)):
             continue  # "הו(א)[ה]", but "ב(פי"א)[פי"ב]"
-        if not _cr_corrects(old[1], old_view[:old[0]].strip(' ,') != '', new[1]):
-            continue
-        out = out or list(content)
-        opened, shut = pair.start('new') - 1, end - 1
-        if old_view[:old[0]].strip(' ,'):
-            blank = start + 1 + at[old[0]], opened + 1  # "(שבת לא ע"א) [לב ע"א]": the book stays
-            out[blank[0]:blank[1]] = '\u200b' * (blank[1] - blank[0])
-            out[shut] = ')'
-            continue
+        titled = old_view[:old[0]].strip(' ,') != ''
+        if _cr_corrects(old[1], titled, new[1]):
+            found.append((pair, start + 1 + at[old[0]], titled, old[1], new[1]))
+    return tuple(found)
+
+
+@functools.lru_cache(maxsize=4)
+def corrected_line(content: str) -> str:
+    """The line as its editor corrected it, at the same length and offsets: "(old) [new]" reads "(new)".
+
+    For the passes that read addresses from the text; the old reading leaves a blank tag behind.
+    """
+    corrections = _cr_corrections(content)
+    if not corrections:
+        return content
+    out = list(content)
+    for pair, numbers, titled, _old, _new in corrections:
+        start, opened, shut = pair.start(), pair.start('new') - 1, pair.end() - 1
         # "(דף (פ"ה) [י"ג]:)": inside another bracket the new reading joins the words around it.
         before = content[max(0, start - _PA_MAX_BRACKET):start]
-        inner = max(before.rfind('('), before.rfind('[')) > max(before.rfind(')'), before.rfind(']'))
-        if inner:
+        if titled:  # "(שבת לא ע"א) [לב ע"א]": the book stays
+            out[numbers:opened + 1] = '\u200b' * (opened + 1 - numbers)
+            out[shut] = ')'
+        elif max(before.rfind('('), before.rfind('[')) > max(before.rfind(')'), before.rfind(']')):
             out[start:opened + 1] = '\u200b' * (opened + 1 - start)
             out[shut] = '\u200b'
         else:
             out[start:opened] = '<i' + ' ' * (opened - start - 3) + '>'
             out[opened], out[shut] = '(', ')'
-    return content if out is None else ''.join(out)
+    return ''.join(out)
+
+
+def _same_chapter_by_ibid(rr, ref, last) -> bool:
+    """Whether ``ref``, of a "שם" with one number, is in the chapter of ``last`` for no other reason than the "שם"."""
+    parts = [part.type.name for part in rr.raw_entity.raw_ref_parts]
+    places = [list(getattr(one, 'sections', None) or ()) for one in (ref, last)]
+    return (parts.count('NUMBERED') == 1 and 'NAMED' not in parts
+            and ref.index.title == last.index.title and not _bavli_tractate_itself(ref.index)
+            and places[0] == list(getattr(ref, 'toSections', None) or ())
+            and len(places[0]) == len(places[1]) > 1 and places[0][:-1] == places[1][:-1])
+
+
+def _in_chapter_of(place, ref) -> str:
+    """The name of the verse or halakhah of ``ref`` in the chapter of ``place``."""
+    sections = list(place.sections)[:len(ref.sections) - 1]
+    return f"{place.index.title} {':'.join(map(str, [*sections, ref.sections[-1]]))}"
+
+
+def rejected_reading(content: str, start: int, end: int):
+    """The correction whose old reading ends the citation content[start:end], "ביומא (כ"ה" before ") [ס"ה]", or None."""
+    return next((one for one in _cr_corrections(content) if one[1] < end < one[0].start('new')), None)
+
+
+def corrected_span_end(correction) -> int:
+    """Where the new reading of ``correction`` ends."""
+    pair = correction[0]
+    return pair.start('new') + len(re.sub(rf"(?:[\s,;]|{_CR_TAG})+$", "", pair['new']))
+
+
+# The letters and words that mark a number of each kind: the "פ" of "פי"ג", the "ד" of "דמ"א".
+_CR_MARK_RES = {kind: re.compile(rf"^[ובדמלכה]{{0,2}}(?:{mark})") for kind, mark in (
+    ('page', """דף ?|ד' ?|ד(?=[א-ת]?")"""), ('chapter', """(?:(?:ריש|סוף|[רס]) ?)?(?:פרק |פ' ?)|(?:[רס]|סו)?פ"""),
+    ('note', 'ס"ק ?|סק'), ('siman', "סימן ?|סי'? ?"), ('seif', "סעיף ?|סעי'? ?"),
+    ('law', """הלכה |הל' ?|משנה |פסוק |פס' ?|אות |[המ]\""""))}
+_CR_ADDRESS_RE = re.compile(r"^(?P<title>.*[^\d:]) (?P<address>\d+[ab]?(?::\d+)*)$")
+
+
+def _cr_values(units, paged, whole):
+    """What the numbers of an address say, 13 of "פי"ג", "a" of "ע"א", None for one that is no plain number; up to
+    the page of a print or the note after the address: "[ס"ה דף י"ז ע"ד]", "[ל' ע"א סקי"ג]".
+
+    ``paged``: the work is cited by its pages; ``whole``: "פ"ז" is the number 87.
+    """
+    values = []
+    for kind, printed in units:
+        if values and (kind == 'page' or values[-1] in ('a', 'b')):
+            break
+        fourth = None if paged or kind != 'page' else re.match(r"[ובדמלכה]{0,2}ד' ?(.+)", printed)
+        if kind == 'side':
+            values.append('a' if printed == '.' or re.search("א'?$", printed) else 'b')
+        elif fourth is not None:  # "בראשית (ד' ב')"
+            values += 4, _pa_mz_number(fourth[1])
+        elif kind == 'chapter' and re.search('פ"?ק$|קמא$', printed):
+            values.append(1)
+        else:
+            if kind in _CR_MARK_RES and not (kind == 'chapter' and whole):
+                printed = _CR_MARK_RES[kind].sub('', printed)
+            value = _pa_mz_number(printed.lstrip('"'))
+            values.append({1: 'a', 2: 'b'}.get(value, value) if paged and values else value)  # "[לה, א]"
+    return values
+
+
+def corrected_address(target: str, correction, paged: bool = False):
+    """``target``, read at the old reading of ``correction``, at the new one: "Yoma 25" at "(כ"ה) [ס"ה]" is "Yoma 65".
+
+    None where the target's own numbers are not the ones corrected: then what is right is not known.
+    """
+    place = _CR_ADDRESS_RE.match(target)
+    if place is None:
+        return None
+    parts = [int(part) if part.isdigit() else part for part in re.findall(r"\d+|[ab]", place['address'])]
+    for whole in (True,) if paged else (True, False) if place['title'].endswith('Psalms') else (False, True):
+        was, now = (_cr_values(units, paged, whole) for units in correction[3:])
+        if None in was or None in now or parts[-len(was):] != was:
+            continue
+        fixed = parts[:-len(was)] + now
+        if isinstance(fixed[0], int) and not any(part in ('a', 'b') for part in fixed[2:]):
+            return f"{place['title']} {fixed[0]}" + ''.join(
+                part if part in ('a', 'b') else f':{part}' for part in fixed[1:])
+    return None
 
 
 def _bare_anchor(anchor_text: str) -> str:

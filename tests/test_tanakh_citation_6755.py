@@ -1388,11 +1388,11 @@ class RecoveredIbidChainTest(Fixtures, unittest.TestCase):
     def test_the_third_ibid_keeps_the_corrected_chapter(self):
         for split in (False, True):
             with self.subTest(split=split):
-                self.assertEqual(self.run_lines('Exodus 21:19', split=split),
-                                 [('למעלה יב טו', 'Exodus 12:15'), ('שם שם יח', 'Exodus 12:18')])
-                self.assertEqual(self.run_lines('Exodus 12:19', split=split),
-                                 [('למעלה יב טו', 'Exodus 12:15'), ('שם שם יח', 'Exodus 12:18'),
-                                  ('שם שם יט', 'Exodus 12:19')])
+                # Read in the chapter that was corrected for the "שם" before it, it moves with it.
+                for third in ('Exodus 21:19', 'Exodus 12:19'):
+                    self.assertEqual(self.run_lines(third, split=split),
+                                     [('למעלה יב טו', 'Exodus 12:15'), ('שם שם יח', 'Exodus 12:18'),
+                                      ('שם שם יט', 'Exodus 12:19')])
 
     def test_the_chain_survives_a_second_ibid_chosen_between_candidates(self):
         """Fifth review: Sefaria offers 12:18 and 21:18, the preceding citation picks 12:18,
