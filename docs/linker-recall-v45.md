@@ -35,7 +35,7 @@ Passes of the same kind for a name printed before its bracket: `paren_daf_citati
 expounded; `במ"ר (פ"ח)` may be Bamidbar Rabbah or "in Midrash Rabbah", and is linked where the quotation tells.
 
 A final letter in a numeral is the letter it stands for (`ך'`, `ק"ן`), and a `ם` that opens one a misprinted `ס`
-(`ברכות ם, ב`); `שם` is always the word (`_numeral_letters`).
+(`ברכות ם, ב`), in an existing link too (`samekh_misprint_ref`); `שם` is always the word (`_numeral_letters`).
 
 ### Whose address it is (`_pa_owner`, `_pa_owned_ref`)
 

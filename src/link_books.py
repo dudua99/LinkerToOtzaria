@@ -12920,6 +12920,22 @@ def cut_commentator_misread(ref, content: str, start: int, end: int) -> bool:
         lead['name'] != 'לחם' and bool(_bavli_tractate_itself(ref.index))))
 
 
+_SAMEKH_MISPRINT_RE = re.compile(r"(?<![א-ת\"'])ם(?:[\"']?(?P<unit>[א-ט]))?(?![א-ת\"])")
+
+
+def samekh_misprint_ref(ref, content: str, start: int, end: int, ref_factory):
+    """"(ברכות ם, ב)", "(ישעיהו םו, ה)", read as 40 and 46: the misprinted samekh of 60 and 66 (_numeral_letters).
+    False where the book has no such place."""
+    printed = list(_SAMEKH_MISPRINT_RE.finditer(_fp_plain(content[start:end])))
+    if len(printed) != 1:
+        return None
+    read, title = 40 + _numeral(printed[0]['unit'] or 'א') - (not printed[0]['unit']), ref.index.title
+    address, count = re.subn(rf"(?<![\d]){read}(?!\d)", str(read + 20), ref.normal()[len(title):])
+    if count != 1:
+        return None
+    return _pa_ref(title + address, ref_factory) or False
+
+
 def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book_title, previous_refs, ref_factory):
     """None: ``ref`` stands; False: the address is of a work this one is not; or the work's Ref."""
     if getattr(ref, "index", None) is None or getattr(ref, "sections", None) is None:
@@ -12928,7 +12944,8 @@ def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book
             rr, ref, content, start, end, source_ref, book_title) or ibid_side_misread(ref, content, start, end) or (
             cut_commentator_misread(ref, content, start, end)):
         return False
-    for reading in (midrash_on_book_ref(ref, content, start, end, ref_factory),
+    for reading in (samekh_misprint_ref(ref, content, start, end, ref_factory),
+                    midrash_on_book_ref(ref, content, start, end, ref_factory),
                     yerushalmi_list_ref(ref, content, start, end, ref_factory),
                     chapter_of_named_tractate(rr, ref, content, start, end, ref_factory)):
         if reading is not None:

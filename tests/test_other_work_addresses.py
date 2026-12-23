@@ -111,6 +111,17 @@ class CutCommentatorTest(OtherWorkCase):
                                                             len(text)), misread)
 
 
+class SamekhMisprintTest(OtherWorkCase):
+    def test_a_final_mem_that_opens_a_numeral(self):
+        for text, target, read in (
+                ('ברכות ם, ב', 'Berakhot 40b', 'Berakhot 60b'), ('בראשית םו, ה', 'Genesis 46:5', False),
+                ('יבמות דף ם"ד ע"א', 'Yevamot 44a', 'Yevamot 64a'), ('ברכות מ, ב', 'Berakhot 40b', None),
+                ('הרמב"ם ברכות מ ב', 'Berakhot 40b', None), ('ברכות (ם, ב)', 'Berakhot 41b', None)):
+            with self.subTest(text=text):
+                ref = lb.samekh_misprint_ref(Ref(target), text, 0, len(text), Ref)
+                self.assertEqual(ref and ref.normal(), read)
+
+
 class ResponsaTest(OtherWorkCase):
     def misread(self, text, anchor, target="Shulchan Arukh, Yoreh De'ah 81"):
         start = text.index(anchor)
