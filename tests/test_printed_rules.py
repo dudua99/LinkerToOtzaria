@@ -14,6 +14,8 @@ tractate, whose pages they cite bare. The production path must satisfy, on each 
 - recall: an address printed in full is linked, whatever the resolver made of it;
 - form: brackets, quotation marks, tags, niqqud and characters outside the BMP change no target;
 - company: an address is read the same alone, in a list and between other lines;
+- tags: what a tag's attribute says is not printed: it is never linked, and changes no other link;
+- corrections: "(old) [new]" is the new address alone;
 - transport: batch cuts and checkpoints change nothing;
 - incremental: after an edit, the planned relink gives the links of the full one.
 
@@ -601,6 +603,64 @@ def rewritten(writer, form):
     return book
 
 
+def noted(writer, rng):
+    """The same book, with tags between its words whose attribute cites."""
+    book = Writer(None)
+    for text, tokens in zip(writer.lines, writer.tokens):
+        depth, cuts = 0, []
+        for at, char in enumerate(re.sub(r'<[^>]*>', lambda tag: '(' * (len(tag[0]) - 1) + ')', text)):
+            depth += (char in '([') - (char in ')]')
+            if char == ' ' and depth <= 0:
+                cuts.append(at)
+        pieces, at, put = [], [0] * (len(text) + 1), 0
+        chosen = {} if lb.is_heading_line(text) else {cut: hidden(rng) for cut in cuts if rng.random() < .5}
+        for index, char in enumerate(text):
+            at[index] = put
+            piece = chosen.get(index, '') + char
+            pieces.append(piece)
+            put += len(piece)
+        at[len(text)] = put
+        book.lines.append(''.join(pieces))
+        # A token that ends at a tag ends before it.
+        book.tokens.append([token._replace(span=(at[token.span[0]], at[token.span[1] - 1] + 1)) for token in tokens])
+    return book
+
+
+def hidden(rng):
+    """An empty tag whose attribute holds an address, and the signs that would end the tag."""
+    address = random_address(rng)
+    cited = f'{rng.choice(NAMES[address.title])} ({rng.choice(place_forms(address, rng))})' if rng.random() < .5 else (
+        f'({rng.choice(NAMES[address.title])} {rng.choice(place_forms(address, rng))})')
+    mark = rng.choice('"\'')
+    cited = cited.replace('"', '&quot;') if mark == '"' else cited.replace("'", '&#39;')
+    said = rng.choice(('', '> ', 'א > ב ', '<b>', 'x < y > ')) + cited + rng.choice(('', ' >', ' <'))
+    return f' <span class="x" {rng.choice(("title", "data-note"))}{rng.choice(("=", " = "))}{mark}{said}{mark}></span>'
+
+
+def corrected(writer, rng):
+    """The same book, each address right after its book's name printed as an editor's correction of another."""
+    book = Writer(None)
+    for text, tokens in zip(writer.lines, writer.tokens):
+        shift, moved = 0, []
+        for token in tokens:
+            start, end = (offset + shift for offset in token.span)
+            if token.kind == 'before' and rng.random() < .8:
+                wrong = random_address(rng, token.address.title)
+                forms = place_forms(token.address, rng)
+                alike = [form for form, own in zip(place_forms(wrong._replace(second=wrong.second and token.address.second and wrong.second), rng), forms)
+                         if own == token.text] if bool(wrong.second) == bool(token.address.second) else []
+                old = (alike or [None])[0]
+                if old and old != token.text and len(re.findall('[א-ת]', token.text)) > 1:
+                    gap = rng.choice(('', ' ', '</small> <small>'))
+                    text = f'{text[:start - 1]}({old}){gap}[{text[start:end]}]{text[end + 1:]}'
+                    added = len(old) + len(gap) + 2
+                    shift, start, end = shift + added, start + added, end + added
+            moved.append(token._replace(span=(start, end)))
+        book.lines.append(text)
+        book.tokens.append(moved)
+    return book
+
+
 def rows(lines):
     return [(index, text, None) for index, text in enumerate(lines)]
 
@@ -710,6 +770,26 @@ class PrintedRulesTest(Library):
                 plain = self.read(writer)
                 for name, form in FORMS.items():
                     self.assertEqual(self.read(rewritten(writer, functools.partial(form, rng))), plain, name)
+
+    def test_a_tag_says_nothing(self):
+        for seed in range(SEED, SEED + BOOKS):
+            with self.generated(seed) as (rng, writer, _):
+                book, blank = noted(writer, rng), Writer(None)
+                blank.tokens = book.tokens
+                blank.lines = [re.sub(r"""(<span class="x" [a-z-]+ ?= ?)(["'])(.*?)(\2></span>)""", lambda tag: ''.join(
+                    (tag[1], tag[2], 'x' * len(tag[3]), tag[4])), line) for line in book.lines]
+                with self.subTest(noted=book.lines):
+                    self.assertEqual(self.link(book, NOTHING), self.link(blank, NOTHING))
+                    self.assertEqual([record for record in self.link(book, NOTHING) for tag in re.finditer(
+                        r'<span class="x" .*?></span>', book.lines[record[0]]) if record[1] < tag.end() and tag.start() < record[2]
+                        and not record[1] <= tag.start() < tag.end() <= record[2]], [])
+
+    def test_a_corrected_address_is_the_new_one(self):
+        for seed in range(SEED, SEED + BOOKS):
+            with self.generated(seed) as (rng, writer, _):
+                book = corrected(writer, rng)
+                with self.subTest(corrected=book.lines):
+                    self.assertEqual(self.read(book), self.read(writer))
 
     def test_company_changes_no_target(self):
         for seed in range(SEED, SEED + BOOKS):

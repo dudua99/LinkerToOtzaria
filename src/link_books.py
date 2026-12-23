@@ -2968,6 +2968,9 @@ def process_batch(
             # placed by headings (e.g. Chavruta) a bracket often cites another
             # rishon or the book's own note. Offsets/hash stay the original's.
             content = bracketed_relative_as_parenthesized(content)
+        content = without_words_in_tags(content)
+        # What the passes over the text read: "(פ"ג) [פ"ז]" is chapter 7.
+        reading = corrected_line(content)
         # spaCy spans are Python code-point offsets; the Kotlin consumer indexes the
         # SAME content string in UTF-16 units. They diverge only past a non-BMP char
         # (each adds one extra UTF-16 unit) — convert exactly, on the rare lines only.
@@ -3106,7 +3109,7 @@ def process_batch(
                                                               context_ref_factory)
                     if applies:
                         if printed_sites is None:
-                            printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+                            printed_sites = printed_bracket_sites(reading, context_ref_factory, linker=linker,
                                                                   source_title=bk.canonical_he_title,
                                                                   source_ref=relative_source)
                         raw = rr.raw_entity.span.range
@@ -3140,11 +3143,11 @@ def process_batch(
                 if (portion_context is not None and dh_retry is None and not failed
                         and has_raw_part_type(rr, "IBID")):
                     if printed_sites is None:
-                        printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+                        printed_sites = printed_bracket_sites(reading, context_ref_factory, linker=linker,
                                                               source_title=bk.canonical_he_title,
                                                               source_ref=relative_source)
                     if printed_names is None:
-                        fused_dafs = fused_daf_citations(content, [other.raw_entity.span.range
+                        fused_dafs = fused_daf_citations(reading, [other.raw_entity.span.range
                                                                    for other in doc.resolved_refs], context_ref_factory)
                         printed_names = printed_tractate_names(printed_sites, fused_dafs)
                     # "ביבמות (דף ו' ע"ב)" that no citation of the model covers is printed as well.
@@ -3312,7 +3315,7 @@ def process_batch(
                             # another tractate printed at it refutes Sefaria's: no "שם" continues
                             # that. An emitted record states its own correction instead.
                             if printed_sites is None:
-                                printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+                                printed_sites = printed_bracket_sites(reading, context_ref_factory, linker=linker,
                                                                       source_title=bk.canonical_he_title,
                                                                       source_ref=relative_source)
                             raw = rr.raw_entity.span.range
@@ -3950,7 +3953,7 @@ def process_batch(
                 # the antecedent in the printed tractate, a refuted one is no antecedent.
                 correction = None
                 if printed_sites is None:
-                    printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+                    printed_sites = printed_bracket_sites(reading, context_ref_factory, linker=linker,
                                                           source_title=bk.canonical_he_title,
                                                           source_ref=relative_source)
                 site = next((site for site in printed_sites
@@ -3981,7 +3984,7 @@ def process_batch(
                             # "כדאיתא בשבת (דף כז)" is no day, "בע"ז (ב'.)" no 57a: linked as where the resolver
                             # read nothing.
                             decision = next((found for left, right, found in paren_daf_citations(
-                                content, [], context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
+                                reading, [], context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
                                 source_ref=relative_source) if left < site[1] and site[0] < right), decision)
                     if decision != 'keep' or on_page is False:
                         if decision in ('drop', 'keep') or heading_work_contradicts(
@@ -4100,7 +4103,7 @@ def process_batch(
         # and records, and kept out of the "שם" history.
         if fused_dafs is None:
             fused_dafs = fused_daf_citations(
-                content, [rr.raw_entity.span.range for rr in doc.resolved_refs], context_ref_factory)
+                reading, [rr.raw_entity.span.range for rr in doc.resolved_refs], context_ref_factory)
         for start, end, ref in fused_dafs:
             if has_non_bmp:
                 start = u16_at[start]
@@ -4116,7 +4119,7 @@ def process_batch(
         # A tractate printed after every citation of the model is the work printed last,
         # linked or not ("ופירש רש"י שם ... ביבמות (דף ו' ע"ב)" is a writer's and stays unlinked).
         if printed_sites is None:
-            printed_sites = printed_bracket_sites(content, context_ref_factory, linker=linker,
+            printed_sites = printed_bracket_sites(reading, context_ref_factory, linker=linker,
                                                   source_title=bk.canonical_he_title, source_ref=relative_source)
         trailing = [name for name in printed_tractate_names(printed_sites, fused_dafs) if name[0] >= printed_end]
         if trailing:
@@ -4130,7 +4133,7 @@ def process_batch(
                        for at, stop in [emitted[id(rr)]]
                        for title in [chapter_before_bracket(records[at].target_ref, content[stop:])] if title}
         for start, end, ref in paren_daf_citations(
-                content, paren_daf_blocking_spans([
+                reading, paren_daf_blocking_spans([
                     rr for rr in doc.resolved_refs
                     if id(rr) in refused_pages or id(rr) in emitted and id(rr) not in chapters_on]),
                 context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
@@ -4181,16 +4184,16 @@ def process_batch(
                 (zohar_name_citations, (), {'rejected': rejected}),
                 (tanakh_name_before_citations, resolved_spans, {})):
             for start, end, ref in cites(
-                    content, [(record.start, record.end) if u16_at is None else
+                    reading, [(record.start, record.end) if u16_at is None else
                               (bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end))
                               for record in records[line_first_record:]] + list(blocked),
                     context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
                     source_ref=relative_source, **more):
                 label = heading_labels.get(line_index) if heading_labels else None
-                scripture = printed_scripture_ref(ref, content, start, end, context_ref_factory)
+                scripture = printed_scripture_ref(ref, reading, start, end, context_ref_factory)
                 if scripture is False:
                     continue
-                ref = _pa_tanakh_under_heading(label, scripture or ref, content, start, end, context_ref_factory)
+                ref = _pa_tanakh_under_heading(label, scripture or ref, reading, start, end, context_ref_factory)
                 if ref is None or (
                         heading_work_contradicts(label, ref, context_ref_factory, _bracket_lead(content, start))
                         or cites_own_location(ref, relative_source)):
@@ -4207,7 +4210,7 @@ def process_batch(
         if bk.source_name != "Sefaria":
             position = talmud_positions.get(line_index) if talmud_positions and context_ref else None
         for start, end, ref, direction in relative_page_citations(
-                content, [(record.start, record.end) if u16_at is None else
+                reading, [(record.start, record.end) if u16_at is None else
                           (bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end))
                           for record in records[line_first_record:]],
                 context_ref_factory, position, linker=linker, source_title=bk.canonical_he_title,
@@ -4248,7 +4251,7 @@ def process_batch(
                     mark.start < end and start < mark.end for mark in linked):
                 marks.append((None, _PrintedMark(start, end, None, False, False, False)))
         changed, added, printed_place = printed_ibid_citations(
-            content, [mark for _, mark in marks], printed_place, context_ref_factory, line_index=line_index,
+            reading, [mark for _, mark in marks], printed_place, context_ref_factory, line_index=line_index,
             label=label, linker=linker, source_title=bk.canonical_he_title, source_ref=relative_source,
             tagged=[rr.raw_entity.span.range for rr in doc.resolved_refs], rejected=rejected)
         for old, ref in changed:
@@ -4257,14 +4260,14 @@ def process_batch(
             if ref is not None:
                 start = record.start if u16_at is None else bisect.bisect_left(u16_at, record.start)
                 end = record.end if u16_at is None else bisect.bisect_left(u16_at, record.end)
-                ref = _pa_tanakh_under_heading(label, ref, content, start, end, context_ref_factory)
+                ref = _pa_tanakh_under_heading(label, ref, reading, start, end, context_ref_factory)
             if ref is None or cites_own_location(ref, relative_source) or heading_work_contradicts(
                     label, ref, context_ref_factory, _bracket_lead(content, start)):
                 del records[at]
             else:
                 records[at] = dataclasses.replace(record, target_ref=ref.normal(), relative_direction=None, context_ref=None)
         for start, end, ref in added:
-            ref = _pa_tanakh_under_heading(label, ref, content, start, end, context_ref_factory)
+            ref = _pa_tanakh_under_heading(label, ref, reading, start, end, context_ref_factory)
             if ref is None or (
                     heading_work_contradicts(label, ref, context_ref_factory, _bracket_lead(content, start))
                     or cites_own_location(ref, relative_source)):
@@ -6859,6 +6862,147 @@ def bracketed_relative_as_parenthesized(content: str) -> str:
             chars = chars or list(content)
             chars[match.start("open")], chars[match.end("close") - 1] = "(", ")"
     return content if chars is None else "".join(chars)
+
+
+# A tag as a browser reads it: only a quotation mark after "=" opens a value, and a ">" in a value closes nothing.
+_WHOLE_TAG_RE = re.compile(r"""</?[a-zA-Z](?:=\s*"[^"]*"|=\s*'[^']*'|=(?!\s*["'])|[^=<>])*>""")
+_READ_AS_PRINTED = r"[<>()\[\]\u0591-\u05ea]"
+_PRINTED_IN_VALUE_RE = re.compile(rf"""=\s*(?:"[^"]*?{_READ_AS_PRINTED}|'[^']*?{_READ_AS_PRINTED})""")
+
+
+def without_words_in_tags(content: str) -> str:
+    """The line with the Hebrew, the brackets and the angles inside its tags as spaces, at the same length and offsets.
+
+    What an attribute says is not printed. The rules here take a tag to end at its first ">", and some read a window
+    of the line that may open inside one: there "<span title="x > (שבת לא.)">" would be an address, and
+    "<i data-value="לד.">" a page.
+    """
+    if '=' not in content or '<' not in content or not _PRINTED_IN_VALUE_RE.search(content):
+        return content
+    return _WHOLE_TAG_RE.sub(lambda tag: f"<{re.sub(_READ_AS_PRINTED, ' ', tag[0][1:-1])}>", content)
+
+
+# -- An editor's correction: "(old) [new]" ----------------------------------------
+#
+# "בשמות רבה (פ"ג) [פ"ז]", "דף (פ"ז) [פ"ד ע"א]", "סימן (צ"ו) [ק"ו]": printed editions keep the reading they
+# reject in parentheses and put the right one after it in brackets. Both are then an address without a book, of one
+# kind. These are none: "(דף מ') [ע"ב]" (the side is added), "(ויקרא כז לב) [ו]" (a word is), "(דף קיב ע"א)
+# [ופרק ג']", "(דף ס"ו ע"ב) [ברכות פ"ח]" (another citation), "(פ"ג) [12]" (a note).
+_CR_TAG = r"<[^<>]*>"
+_CR_PAIR_RE = re.compile(
+    rf"\((?P<old>(?:[^()\[\]<>]|{_CR_TAG}){{1,72}})\)(?:\s|&nbsp;|{_CR_TAG}){{0,8}}"
+    rf"\[(?P<new>(?:[^()\[\]<>]|{_CR_TAG}){{1,72}})\]")
+_CR_PREFILTER_RE = re.compile(rf"\)(?:\s|&nbsp;|{_CR_TAG}){{0,8}}\[")
+_CR_NUMBER = r"""(?:[א-ת]{1,3}"[א-ת]|[א-ת]{1,4}'?)(?![א-ת"'])"""
+_CR_PREFIX = r"(?<![א-ת\"'])[ובדמלכה]{0,2}"
+_CR_SIDE = r"""(?:[הרס]|סו)?ע(?:"|מוד |' ?)[אב]'?(?![א-ת"'])"""
+# The kinds of number, each by the word or letter that marks it.
+_CR_UNIT_RE = re.compile("|".join((
+    rf"(?P<side>{_CR_PREFIX}{_CR_SIDE})",
+    rf"""(?P<page>{_CR_PREFIX}(?:דף ?(?={_CR_NUMBER})|ד' ?(?=[א-ת])|ד(?=[א-ת]?"[א-ת](?![א-ת"'])))(?P<daf>{_CR_NUMBER}|"[א-ת]))""",
+    rf"""(?P<chapter>{_CR_PREFIX}(?:(?:ריש|סוף|[רס]) ?)?(?:פרק |פ' ?)(?={_CR_NUMBER}){_CR_NUMBER}"""
+    r"""|(?<![א-ת"'])[ובדמלכה]{0,2}(?:[רס]|סו)?פ(?:[א-ת]?"[א-ת]|"[א-ת]{2})(?![א-ת"']))""",
+    rf"""(?P<note>{_CR_PREFIX}(?:ס"ק ?{_CR_NUMBER}|סק(?:[א-ת]{{0,2}}"[א-ת]|[א-ת]'?)(?![א-ת"'])))""",
+    rf"""(?P<siman>{_CR_PREFIX}(?:סימן|סי'?) ?{_CR_NUMBER})""",
+    rf"""(?P<seif>{_CR_PREFIX}(?:סעיף|סעי'?) ?{_CR_NUMBER})""",
+    rf"""(?P<law>{_CR_PREFIX}(?:הלכה |הל' ?|משנה |פסוק |פס' ?|אות ){_CR_NUMBER})""",
+    r"""(?P<glued>(?<![א-ת"'])[המ]"[א-ת]{1,2}(?![א-ת"']))""",
+    rf"(?P<number>(?<![א-ת\"']){_CR_NUMBER})")))
+_CR_GAP_RE = re.compile(r"[ ,]*")
+_CR_LETTERED = frozenset({'number', 'page', 'chapter', 'siman', 'seif', 'note'})
+# Numerals that are words: "שמות (י"ג) [לא] יאכל".
+_CR_WORDS = frozenset('לא לו לה לי לך לכם מה מי כי כל של יש גם בה בו בא זה על עד אל אם את רב שם הם הן אף או אך'.split())
+
+
+def _cr_units(text):
+    """(offset of the first number, [(kind, printed)]) of the address that ends ``text``, or None: "דף לא ע"א"."""
+    text = text.rstrip(' ,;')
+    for first in _CR_UNIT_RE.finditer(text):
+        units, pos = [], first.start()
+        while pos < len(text) and (unit := _CR_UNIT_RE.match(text, pos)):
+            kind = unit.lastgroup if unit.lastgroup != 'daf' else 'page'
+            if kind == 'glued':  # "פ"ב מ"ג" is a mishnah, "מ"ג ע"א" page 43
+                kind = 'law' if units and units[-1][0] == 'chapter' or unit[0][0] == 'ה' else 'number'
+            if kind in ('number', 'page') and _pa_mz_number(unit['daf'] if kind == 'page' else unit[0]) is None:
+                break
+            units.append((kind, unit[0]))
+            pos = unit.end()
+            if kind in ('number', 'page') and text[pos:pos + 1] in ('.', ':'):
+                units[-1] = ('page', unit[0])
+                units.append(('side', text[pos]))
+                pos += 1
+            pos = _CR_GAP_RE.match(text, pos).end()
+        if units and pos >= len(text):
+            if [kind for kind, _ in units[:2]] in (['side', 'side'], ['chapter', 'side']):
+                units[0] = ('number', units[0][1])  # pages 72 and 82: "ע"ב ע"א", "פ"ב ע"ב"
+            return first.start(), units
+    return None
+
+
+def _cr_corrects(old, title, new) -> bool:
+    """Whether the numbers ``new`` are the right reading of ``old``; ``title``: words stand before ``old``."""
+    kinds, right = [kind for kind, _ in old], [kind for kind, _ in new]
+    word = re.sub(r"[^א-ת\"']", '', new[0][1])
+    if title:
+        # "(שבת לא ע"א) [לב ע"א]", but "(משלי טז) [ו]", "(דברים יד) [לא]".
+        return len(kinds) > 1 and len(right) > 1 and kinds == right and not word.startswith('ו')
+    if right == ['number']:
+        if len(kinds) > 1 and '"' not in word:
+            return False  # "(ס"ה ע"א) [מה]"
+        if word in _CR_WORDS or re.fullmatch('[א-ת]', word) and re.search("[\"']", old[0][1]):
+            return False  # "(י"ג) [לא]", "(ט"ז) [ו]", but "(ד) [ה]"
+    if len(word) > 1 and word.startswith('ו') and not old[0][1].startswith('ו') and not _is_canonical_numeral(
+            re.sub('[^א-ת]', '', word)):
+        return False  # "[ופ"ג]", "[וסי' ד]": one more
+    if kinds[0] == right[0] or all(re.match("[ובדמלכה]{0,2}פ\"", unit[0][1]) for unit in (old, new)):
+        return True  # "(פ"ז) [פ"ד ע"א]": pages 87 and 84
+    if kinds == ['side'] and right in (['number', 'side'], ['page', 'side']):
+        return True  # "(ע"א) [ע"ב ע"א]": page 71
+    if 'side' in (kinds[0], right[0]) or 'number' not in (kinds[0], right[0]):
+        return False
+    # A bare number is of the other's kind, "(כ"ו) [פ"ו]", "(ט"ו) [ט"ז ע"א]"; "(פ"ב) [מט, ב]" is another edition's page.
+    return {kinds[0], right[0]} <= _CR_LETTERED and not (kinds[0] == 'chapter' and len(right) > len(kinds))
+
+
+@functools.lru_cache(maxsize=4)
+def corrected_line(content: str) -> str:
+    """The line as its editor corrected it, at the same length and offsets: "(old) [new]" reads "(new)".
+
+    For the passes that read addresses from the text; the old reading leaves a blank tag behind.
+    """
+    if not _CR_PREFILTER_RE.search(content):
+        return content
+    out = None
+    for pair in _CR_PAIR_RE.finditer(content):
+        start, end = pair.span()
+        if content[end:end + 1] and 'א' <= content[end] <= 'ת':
+            continue  # "(ב)[כ]עצים": a letter of the word
+        old_view, at = _pa_view(pair['old'])
+        old, new = _cr_units(old_view), _cr_units(re.sub(r'^\s*(?:צ"ל|צריך (?:לומר|להיות))[ :,]+', '', _pa_view(pair['new'])[0]))
+        if old is None or new is None or new[0]:
+            continue
+        glued = re.search(r"[א-ת][א-ת\"'׳״]*$", content[max(0, start - 12):start])
+        if glued and (len(glued[0]) > 2 or not re.search("[\"']", old_view)):
+            continue  # "הו(א)[ה]", but "ב(פי"א)[פי"ב]"
+        if not _cr_corrects(old[1], old_view[:old[0]].strip(' ,') != '', new[1]):
+            continue
+        out = out or list(content)
+        opened, shut = pair.start('new') - 1, end - 1
+        if old_view[:old[0]].strip(' ,'):
+            blank = start + 1 + at[old[0]], opened + 1  # "(שבת לא ע"א) [לב ע"א]": the book stays
+            out[blank[0]:blank[1]] = '\u200b' * (blank[1] - blank[0])
+            out[shut] = ')'
+            continue
+        # "(דף (פ"ה) [י"ג]:)": inside another bracket the new reading joins the words around it.
+        before = content[max(0, start - _PA_MAX_BRACKET):start]
+        inner = max(before.rfind('('), before.rfind('[')) > max(before.rfind(')'), before.rfind(']'))
+        if inner:
+            out[start:opened + 1] = '\u200b' * (opened + 1 - start)
+            out[shut] = '\u200b'
+        else:
+            out[start:opened] = '<i' + ' ' * (opened - start - 3) + '>'
+            out[opened], out[shut] = '(', ')'
+    return content if out is None else ''.join(out)
 
 
 def _bare_anchor(anchor_text: str) -> str:
@@ -18067,6 +18211,9 @@ def _qe_is_negation(token) -> bool:
     return token is not None and bool(token[0] & _QE_NEGATION_FORMS)
 
 
+_QE_INDEX_WORTH = 2  # segments looked through for each word of a target before it is indexed
+
+
 @functools.lru_cache(maxsize=4096)
 def _qe_segment_keys(words):
     """(number of words, {comparison key: its places}, places of negations) of one segment's words.
@@ -18086,7 +18233,7 @@ def _qe_segment_keys(words):
 class _QuoteTarget:
     """One target's words, their segment, and where each comparison key occurs."""
 
-    __slots__ = ("segments", "seg_of", "size", "negations", "_keys")
+    __slots__ = ("segments", "seg_of", "size", "negations", "_keys", "_asked", "_places")
 
     def __init__(self, segments):
         self.segments = tuple(normal for normal, _words in segments)
@@ -18100,10 +18247,26 @@ class _QuoteTarget:
                 at += size
         self.size = at
         self.negations = frozenset(negations)
+        self._asked, self._places = 0, None  # segments looked through so far; {key: where it stands}
 
     def places(self, forms):
-        """Where a word of any of ``forms`` stands, in order."""
-        return sorted({at + i for at, places in self._keys for form in forms if form in places for i in places[form]})
+        """Where a word of any of ``forms`` stands, in order.
+
+        Most targets are asked a few words and dropped, so their segments are looked through one by one; a target
+        that has been asked for as much work as one index of all its segments costs gets that index.
+        """
+        if self._places is None:
+            self._asked += len(self._keys)
+            if self._asked <= _QE_INDEX_WORTH * self.size:
+                return sorted({at + i for at, places in self._keys
+                               for form in forms if form in places for i in places[form]})
+            index = collections.defaultdict(list)
+            for at, places in self._keys:
+                for form, found in places.items():
+                    index[form].extend([at + i for i in found])
+            self._places, self._keys = dict(index), ()
+        found = [self._places[form] for form in forms if form in self._places]
+        return found[0] if len(found) == 1 else sorted(set().union(*found))
 
 
 def _qe_strings(item):
