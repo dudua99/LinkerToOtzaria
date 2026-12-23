@@ -96,7 +96,8 @@ class ReportedChapterCitationsTest(unittest.TestCase):
         rr = citation(text, anchor, [('RELATIVE', 'לקמן'), ('NAMED', 'בפרק אלמנה'),
                        ('NUMBERED', 'דף סט:')], failed=True)
         rows = self.rows(text, [rr])
-        self.assertEqual([row.target_ref for row in rows], ['Yevamot 69b'])
+        self.assertEqual([row.target_ref for row in rows], ['Yevamot 69b', 'Kiddushin 75b', 'Bava Kamma 69b'])
+        # The last two are printed whole: "בפרק עשרה יוחסין (קידושין עה:", "ובמרובה (ב"ק סט:)".
         self.assert_anchor(text, rows[0], anchor)
         self.assertEqual(rows[0].relative_direction, 'below')
         self.assertEqual(rows[0].context_ref, SOURCE)

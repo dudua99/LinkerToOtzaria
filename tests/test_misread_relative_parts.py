@@ -10,6 +10,7 @@ import types
 import unittest
 from unittest import mock
 
+import test_recovery_evidence as recovery
 from test_recovery_evidence import lb, citation, NS
 
 TITLES = {'Avodah Zarah': 76, 'Berakhot': 64, 'Gittin': 90}
@@ -253,30 +254,87 @@ class ProcessBatchTest(unittest.TestCase):
         self.assertNotIn(6, labels)
         self.assertEqual(labels[10], 'תלמוד בבלי')  # only the listed works' names open a section
 
-    def test_non_directional_lead_is_read_without_it(self):
-        self.resolved = {'ברכות ח.': 'Berakhot 8a', 'גיטין יח.': 'Gittin 18a'}
-        for text, anchor, parts, expected in (
-            ('(ע"פ ברכות ח.) ודו"ק', 'ע"פ ברכות ח.', [('RELATIVE', 'ע"פ'), ('NAMED', 'ברכות'), ('NUMBERED', 'ח.')],
-             ('Berakhot 8a', 'ברכות ח.', None)),
-            ('[ע"ע גיטין יח.] ודו"ק', 'ע"ע גיטין יח.', [('RELATIVE', 'ע"ע'), ('NAMED', 'גיטין'), ('NUMBERED', 'יח.')],
-             ('Gittin 18a', 'גיטין יח.', None)),
+
+class NonDirectionalWordTest(unittest.TestCase):
+    """dotted_tanakh_addresses reads a citation without a word the NER wrongly typed RELATIVE."""
+    TITLES = {'ברכות': 'Berakhot', 'בחולין': 'Chullin', 'הרמב"ם': 'Repentance', 'גיטין': 'Gittin',
+              'במועד קטן': 'Moed Katan', 'בפרק הנזקין': 'Gittin', 'ישעיה': 'Isaiah'}
+
+    def setUp(self):
+        self.context_type = None
+
+        def resolve_raw_ref(_context, raw):
+            """Like Sefaria: every NAMED part must be a title, and a RELATIVE one fails the citation."""
+            titles = {self.TITLES.get(part.text) for part in raw.raw_ref_parts if part.type.name == 'NAMED'}
+            numbers = [part for part in raw.raw_ref_parts if part.type.name == 'NUMBERED']
+            if len(titles) != 1 or None in titles or any(part.type.name == 'RELATIVE' for part in raw.raw_ref_parts):
+                return None
+            return NS(raw_entity=raw, resolution_failed=False, is_ambiguous=False,
+                      context_type=NS(name=self.context_type),
+                      ref=NS(index=NS(title=titles.pop()), sections=[1] * len(numbers)))
+
+        module = types.ModuleType('sefaria.model.linker.ref_part')
+        module.RawRef = recovery.Raw
+        module.RefPartType = NS(NAMED='NAMED')
+        patcher = mock.patch.dict(sys.modules, {'sefaria.model.linker.ref_part': module})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.linker = NS(_ref_resolver=NS(resolve_raw_ref=resolve_raw_ref, bulk_resolve=lambda *_a, **_k: []))
+
+    def read(self, text, *parts):
+        """(title, the words left in its span) of the citation of ``parts``, the first to the last."""
+        anchor = text[text.index(parts[0][1]):text.rindex(parts[-1][1]) + len(parts[-1][1])]
+        raw = citation(text, anchor, parts).raw_entity
+        with lb.dotted_tanakh_addresses(self.linker):
+            found = self.linker._ref_resolver.resolve_raw_ref(None, raw)
+        self.assertEqual([part.type.name for part in raw.raw_ref_parts], [kind for kind, _ in parts])  # never changed
+        if found is None:
+            return None
+        span = found.raw_entity.span
+        for part in found.raw_entity.raw_ref_parts:
+            self.assertEqual(span.text[slice(*part.span.range)], part.text)
+        return found.ref.index.title, span.text
+
+    def test_a_word_that_points_nowhere_is_left_out(self):
+        for text, parts, expected in (
+            ('(ע"פ ברכות ח.) ודו"ק', [('RELATIVE', 'ע"פ'), ('NAMED', 'ברכות'), ('NUMBERED', 'ח.')], ('Berakhot', 'ברכות ח.')),
+            ('[ע"ע גיטין יח.] ודו"ק', [('RELATIVE', 'ע"ע'), ('NAMED', 'גיטין'), ('NUMBERED', 'יח.')], ('Gittin', 'גיטין יח.')),
+            ('כתב הרמב"ם ז"ל בפ"ג כי', [('NAMED', 'הרמב"ם'), ('RELATIVE', 'ז"ל'), ('NUMBERED', 'בפ"ג')],
+             ('Repentance', 'הרמב"ם ז"ל בפ"ג')),
+            ('מוכח להדיא בחולין יב. וכו\'', [('RELATIVE', 'להדיא'), ('NAMED', 'בחולין'), ('NUMBERED', 'יב.')],
+             ('Chullin', 'בחולין יב.')),
+            ('וכן בחולין יב. ג"כ מוכח', [('NAMED', 'בחולין'), ('NUMBERED', 'יב.'), ('RELATIVE', 'ג"כ')], ('Chullin', 'בחולין יב.')),
         ):
-            rr = citation(text, anchor, parts, failed=True)
-            self.assertEqual(self.run_line(text, rr), [expected], text)
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text, *parts), expected)
 
-    def test_non_directional_word_needs_a_title_after_it(self):
-        self.resolved = {'ופירש"י מה': 'Berakhot 45a'}
-        text = 'ופירש"י ע"פ מה שאמרו'
-        rr = citation(text, 'ופירש"י ע"פ מה', [('NAMED', 'ופירש"י'), ('RELATIVE', 'ע"פ'), ('NUMBERED', 'מה')],
-                      failed=True)
-        self.assertEqual(self.run_line(text, rr), [])
+    def test_a_name_is_read_as_a_name(self):
+        self.assertEqual(self.read('בפרק הנזקין (גיטין נב.)', ('RELATIVE', 'בפרק הנזקין'), ('NAMED', 'גיטין'), ('NUMBERED', 'נב.')),
+                         ('Gittin', 'בפרק הנזקין (גיטין נב.'))
+        self.assertEqual(self.read('איתא במועד קטן (ד:)', ('RELATIVE', 'במועד קטן'), ('NUMBERED', 'ד:')),
+                         ('Moed Katan', 'במועד קטן (ד:'))
+        self.assertIsNone(self.read('בפרק הנזקין (ברכות נב.)', ('RELATIVE', 'בפרק הנזקין'), ('NAMED', 'ברכות'), ('NUMBERED', 'נב.')))
+        # An unknown word may name another work: "ש"כ יו"ד" is the Shakh, "מ"ל" is the Mishneh LaMelekh, not the Rambam he explains.
+        self.assertIsNone(self.read('ועי\' מ"ל הרמב"ם פ"ב', ('RELATIVE', 'מ"ל'), ('NAMED', 'הרמב"ם'), ('NUMBERED', 'פ"ב')))
 
-    def test_genuine_relative_word_is_not_reread(self):
-        self.resolved = {'דף כד.': 'Avodah Zarah 24a'}
-        text = 'כמו שכתבתי לעיל (דף כד.) ודו"ק'
-        rr = citation(text, 'לעיל (דף כד.', [('RELATIVE', 'לעיל'), ('NUMBERED', 'דף כד.')], failed=True)
-        self.assertIsNone(lb.non_directional_relative_ref(self.linker, rr, None))
-        self.assertEqual(self.run_line(text, rr), [])
+    def test_a_word_of_place_stays(self):
+        for word in ('לעיל', 'בסימן הקודם', 'בפרקין', 'התם', 'כנ"ל', 'בפרק זה', 'ע"ז'):
+            with self.subTest(word=word):
+                self.assertIsNone(self.read(f'כתבתי {word} ברכות ח.', ('RELATIVE', word), ('NAMED', 'ברכות'), ('NUMBERED', 'ח.')))
+
+    def test_only_a_title_with_its_number_is_an_address(self):
+        self.assertIsNone(self.read('הרמב"ם ז"ל כתב', ('NAMED', 'הרמב"ם'), ('RELATIVE', 'ז"ל')))
+        self.assertIsNone(self.read('להדיא דף יב.', ('RELATIVE', 'להדיא'), ('NUMBERED', 'דף יב.')))
+        # "according to what they said", not page 45 of Rashi.
+        self.assertIsNone(self.read('הרמב"ם ע"פ מה שאמרו', ('NAMED', 'הרמב"ם'), ('RELATIVE', 'ע"פ'), ('NUMBERED', 'מה')))
+        for number in ('לא', "כ'", 'דף'):  # "not", "wrote", a page without its number
+            with self.subTest(number=number):
+                self.assertIsNone(self.read(f'גיטין ג"כ {number} הביא', ('NAMED', 'גיטין'), ('RELATIVE', 'ג"כ'), ('NUMBERED', number)))
+        self.assertEqual(self.read("מדתנן גיטין (כ')", ('RELATIVE', 'מדתנן'), ('NAMED', 'גיטין'), ('NUMBERED', "כ'")), ('Gittin', "גיטין (כ'"))
+        self.assertEqual(self.read("(ע\"פ ישעיה י\"ט כ')", ('RELATIVE', 'ע"פ'), ('NAMED', 'ישעיה'), ('NUMBERED', 'י"ט'), ('NUMBERED', "כ'")),
+                         ('Isaiah', "ישעיה י\"ט כ'"))
+        self.context_type = 'CURRENT_BOOK'
+        self.assertIsNone(self.read('(ע"פ ברכות ח.)', ('RELATIVE', 'ע"פ'), ('NAMED', 'ברכות'), ('NUMBERED', 'ח.')))
 
 
 if __name__ == '__main__':

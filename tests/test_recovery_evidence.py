@@ -63,6 +63,9 @@ class Part:
     def __init__(self, kind, text, start, end):
         self.type, self.text, self.span = NS(name=kind), text, NS(range=(start, end))
 
+    def clone(self, type):
+        return Part(getattr(type, "name", type), self.text, *self.span.range)
+
     def realign_to_new_raw_ref(self, old, new):
         delta = old.range[0] - new.range[0]
         return Part(self.type.name, self.text, self.span.range[0] + delta, self.span.range[1] + delta)
