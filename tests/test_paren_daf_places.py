@@ -273,6 +273,123 @@ class PageRef:
         return NS(as_string=lambda: self.heading)
 
 
+class PlacedChapter(Chapter):
+    """A chapter as Sefaria gives it: a Ref over its amudim."""
+    dependence, categories, base_text_titles = None, ['Talmud', 'Bavli', 'Seder Moed'], []
+
+    def __init__(self, title, first, last):
+        super().__init__(title, first, last)
+        self.index, self.sections, self.toSections = NS(title=title, **{name: getattr(self, name) for name in (
+            'dependence', 'categories', 'base_text_titles')}), [first], [last]
+
+    def normal(self):
+        amud = lambda n: f'{(n + 1) // 2}{"a" if n % 2 else "b"}'
+        return f'{self.title} {amud(self.first)}-{amud(self.last)}'
+
+    def is_empty(self):
+        return False
+
+    is_talmud = is_range = lambda self: True
+
+
+class ChapterRecordTest(Case):
+    """A record on a whole chapter whose printed words go on: a longer name, or the page."""
+    NAMES = {
+        'Gittin': (('הזורק', 3, 17), ('המביא תניין', 18, 40)),
+        'Shabbat': (('כל כתבי', 3, 40), ('כל כתבי הקדש', 41, 72), ('יום טוב שחל', 73, 90)),
+        'Ketubot': (('בתולה נשאת', 3, 30), ('האשה שנתארמלה', 31, 60), ('שני דייני גזירות', 61, 90)),
+        'Chullin': (('השוחט', 3, 52), ('הכל שוחטין', 53, 84)),
+        'Sanhedrin': (('דיני ממונות', 3, 35), ('השוחט והמעלה', 36, 60)),
+        'Bava Kamma': (('כיצד', 3, 20),),
+        'Bava Metzia': (('כיצד הרגל', 3, 20),),
+        'Kiddushin': (('כיצד הרגל', 3, 20),),
+        'Sotah': (('יום טוב', 3, 20),),
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.books = tuple((title, aliases, tuple(
+            (PlacedChapter(title, first, last), frozenset({name})) for name, first, last in self.NAMES.get(title, ())))
+            for title, aliases, _ in BOOKS)
+        mock.patch.object(lb, '_bavli_chapter_books', return_value=self.books).start()
+        mock.patch.object(lb, '_book_chapters', side_effect={title: c for title, _, c in self.books}.get).start()
+        mock.patch.object(lb, '_tractate_names', return_value={
+            alias: title for title, aliases, _ in self.books for alias in aliases}).start()
+        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+        lb._chapter_full_names.cache_clear()
+        self.addCleanup(lb._chapter_full_names.cache_clear)
+
+    def place(self, text, anchor, target):
+        start = text.index(anchor)
+        found = lb.completed_chapter_name(text, start, start + len(anchor), target)
+        return found and (found[0] if found[0] == 'drop' else found[0].normal(), text[found[1]:found[2]])
+
+    def test_a_name_that_goes_on(self):
+        for text, anchor, target, expected in (
+            ("כדאיתא בפ' השוחט והמעלה דאמר", "בפ' השוחט", 'Chullin 2a:1-26b:3', ('Sanhedrin 18b-30b', "בפ' השוחט והמעלה")),
+            ("כדאיתא בפ' <b>השוחט</b> והמעלה דאמר", 'השוחט', 'Chullin 2a:1-26b:3', ('Sanhedrin 18b-30b', 'השוחט</b> והמעלה')),
+            ('כתובות פרק שני דייני גזירות אמר', 'כתובות פרק שני', 'Ketubot 16a:1-30b:3',
+             ('Ketubot 31a-45b', 'כתובות פרק שני דייני גזירות')),
+            ("בפ' השוחט והמעלה תנן", "בפ' השוחט", 'Mishnah Chullin 1', ('Sanhedrin 18b-30b', "בפ' השוחט והמעלה")),
+            ("תוס' פ' השוחט והמעלה תנן", "תוס' פ' השוחט", 'Tosafot on Chullin 2a:1:1-26b:3:2', ('drop', "תוס' פ' השוחט")),
+            ("ירושלמי כתובות פ' שני דייני גזירות", "ירושלמי כתובות פ' שני", 'Jerusalem Talmud Ketubot 2:1:1-10:8',
+             ('drop', "ירושלמי כתובות פ' שני")),
+            ("בפ' כיצד הרגל מועדת", "בפ' כיצד", 'Bava Kamma 2a-10b', ('drop', "בפ' כיצד")),  # two chapters
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.place(text, anchor, target), expected)
+
+    def test_a_name_that_does_not(self):
+        for text, anchor, target in (
+            ("כדאיתא בפ' השוחט והמוכר דאמר", "בפ' השוחט", 'Chullin 2a:1-26b:3'),
+            ("כדאיתא בפ' השוחט, והמעלה דאמר", "בפ' השוחט", 'Chullin 2a:1-26b:3'),
+            ("כדאיתא בפ' השוחט והמעלה דאמר", "בפ' השוחט", 'Sanhedrin 18b:4-30b:2'),  # that chapter already
+            ("כדאיתא בפ' השוחט והמעלה דאמר", "בפ' השוחט", 'Mishnah Sanhedrin 2'),
+            ("תוס' פ' השוחט והמעלה תנן", "תוס' פ' השוחט", 'Tosafot on Sanhedrin 18b:1:1-30b:3:2'),
+            ("ירושלמי פ' שני דייני גזירות", "ירושלמי פ' שני", 'Jerusalem Talmud Ketubot 3:1:1-10:8'),
+            ("סוטה פרק יום טוב שחל להיות בשבת", "סוטה פרק יום טוב", 'Sotah 2a:1-10b:3'),  # its tractate is printed
+            ("כדאיתא התם השוחט והמעלה דאמר", "השוחט", 'Chullin 2a:1-26b:3'),  # not said to be a chapter
+        ):
+            with self.subTest(text=text, target=target):
+                self.assertIsNone(self.place(text, anchor, target))
+
+    def links(self, text, *cited):
+        """The records of a line with the model's citations [(anchor, Ref or None when it failed, ambiguous)]."""
+        cits = []
+        for anchor, ref, *ambiguous in cited:
+            cits.append(citation(text, anchor, [('NAMED', anchor)], [ref] if ref is not None else []))
+            cits[-1].is_ambiguous, cits[-1].resolution_failed = bool(ambiguous), ref is None
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=cits)])
+        records = lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'x'), [(5, text, None)],
+                                   lambda *_: None, context_ref_factory=DafRef)[0]
+        units = text.encode('utf-16-le')
+        return sorted((units[2 * r.start:2 * r.end].decode('utf-16-le'), r.target_ref) for r in records)
+
+    def test_through_the_batch(self):
+        chapter = PlacedChapter('Chullin', 3, 52)
+        for text, expected in (
+            ("\U0001F600 בפ' השוחט והמעלה דאמר", [("בפ' השוחט והמעלה", 'Sanhedrin 18b-30b')]),
+            ("\U0001F600 בפ' השוחט והמעלה [כ' ע\"א] דאמר", [("בפ' השוחט והמעלה [כ' ע\"א]", 'Sanhedrin 20a')]),
+            ("\U0001F600 בפ' השוחט [כ' ע\"א] דאמר", [("בפ' השוחט [כ' ע\"א]", 'Chullin 20a')]),
+            ("\U0001F600 בפ' השוחט דאמר", [("בפ' השוחט", 'Chullin 2a-26b')]),
+            ("\U0001F600 בפ' השוחט, ובשבת [כ' ע\"א] דאמר", [("בפ' השוחט", 'Chullin 2a-26b'), ("ובשבת [כ' ע\"א]", 'Shabbat 20a')]),
+            ("\U0001F600 בפ' השוחט [סימן כ'] דאמר", [("בפ' השוחט", 'Chullin 2a-26b')]),
+            ("\U0001F600 בפ' כיצד הרגל דאמר", []),
+        ):
+            anchor = re.match(r".*?(בפ' [א-ת]+)", text)[1]
+            with self.subTest(text=text):
+                self.assertEqual(self.links(text, (anchor, chapter)), expected)
+
+    def test_the_page_was_tagged_by_itself(self):
+        chapter, text = PlacedChapter('Chullin', 3, 52), "כדאמרינן בפ' השוחט [כ' ע\"א] דאמר"
+        anchor, page = "בפ' השוחט", "כ' ע\"א"
+        whole = [("בפ' השוחט [כ' ע\"א]", 'Chullin 20a')]
+        self.assertEqual(self.links(text, (anchor, chapter), (page, None)), whole)
+        self.assertEqual(self.links(text, (anchor, chapter), (page, DafRef('Sotah 20a'), True)), whole)
+        self.assertEqual(self.links(text, (anchor, chapter), (page, DafRef('Chullin 20a'))),
+                         [(anchor, 'Chullin 2a-26b'), (page, 'Chullin 20a')])
+
+
 class WriterTest(Case):
     def setUp(self):
         super().setUp()
