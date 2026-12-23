@@ -103,6 +103,25 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('כתב הרמב"ם (הל\' יו"ט פ"ו הי"ד-ט"ו) אבל היום', "Mishneh Torah, Rest on a Holiday 6:14-15"),
         ])
 
+    def test_the_code_before_the_bracket_governs_the_models_numbers(self):
+        """"בשו"ע או"ח (סי' ז' סעי' ד')", of which the model tagged the numbers and the resolver read them elsewhere."""
+        def governed(text, *old):
+            start, end = text.index("(") + 1, text.index(")")
+            readings = lb.named_before_readings(text, Ref)
+            return [found and found[2].normal() for found in (
+                lb.named_book_ref(text, start, end, Ref(name), readings) for name in old)]
+        orach_chayim, tur = "Shulchan Arukh, Orach Chayim 7:4", "Tur, Orach Chayim 7"
+        for text in ('איתא בשו"ע או"ח (סי\' ז\' סעי\' ד\') דבר', 'איתא בשולחן ערוך אורח חיים (סימן ז\' סעיף ד\') דבר'):
+            with self.subTest(text):
+                self.assertEqual(governed(text, "Sotah 27", tur, "Shulchan Arukh, Yoreh De'ah 7:4", orach_chayim),
+                                 [orach_chayim] * 3 + [None])
+        # No such siman: of the code certainly, of what is not known.
+        self.assertEqual(governed('איתא בשו"ע או"ח (סי\' תש"כ) דבר', "Sotah 27", orach_chayim), [False, None])
+        # The bracket names its own work, or names none and is no siman.
+        for text in ('וכתב החת"ס (שבת כד:) דבר', 'כמש"כ (דה"א ג ה) דבר', 'כתב הש"ך (נדה יח.) דבר'):
+            with self.subTest(text):
+                self.assertEqual(governed(text, "Shabbat 24"), [None])
+
     def test_bare_hilkhot_need_rambam(self):
         self.check([
             ('כמבואר בסוגיא (פי"א ממכירה הט"ו) ע"ש',),

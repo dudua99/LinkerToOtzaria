@@ -354,10 +354,14 @@ class PrintedMishnahAddressTest(unittest.TestCase):
         self.assertEqual(links('תנן בנגעים (פ"ב מ"ה) כל הנגעים', nedarim), [('בנגעים (פ"ב מ"ה)', "Mishnah Negaim 2:5")])
         self.assertEqual(links('בתוספתא דנגעים (פ"ב) דבר', Ref("Mishnah Nedarim 2")),
                          [('דנגעים (פ"ב)', "Tosefta Negaim 2")])
-        # The same tractate, whatever the work: "פירוש המשנה" may be the meaning of the mishnah.
-        for text in ('נראה שזה פירוש המשנה בנדרים (פ"ב מ"ה) דבר', 'בתוספתא דנדרים (פ"ב מ"ה) דבר'):
-            with self.subTest(text=text):
-                self.assertEqual(links(text, nedarim), [('(פ"ב מ"ה)', "Mishnah Nedarim 2:5")])
+        self.assertEqual(links('בירושלמי דנדרים (פ"ב ה"ה) דבר', nedarim),
+                         [('דנדרים (פ"ב ה"ה)', "Jerusalem Talmud Nedarim 2:5")])
+        # The same work: "פירוש המשנה" may be the meaning of the mishnah.
+        self.assertEqual(links('נראה שזה פירוש המשנה בנדרים (פ"ב מ"ה) דבר', nedarim), [('(פ"ב מ"ה)', "Mishnah Nedarim 2:5")])
+        # The rule abstains on a chapter alone, but the tractate still governs: the Mishnah's or the Gemara's is kept.
+        self.assertEqual(links('כדאיתא בזבחים (פ"ה) דבר', Ref("Mishnah Nedarim 5")), [])
+        self.assertEqual(links('כדאיתא בזבחים (פ"ה) דבר', Ref("Zevachim 85b")), [('(פ"ה)', "Zevachim 85b")])
+        self.assertEqual(links('כדאיתא בזבחים (פ"ה) דבר', Ref("Mishnah Zevachim 5")), [('(פ"ה)', "Mishnah Zevachim 5")])
         # The words quoted are at the resolver's place.
         text = 'בנגעים (פ"א מ"ט) בין האולם ולמזבח מקודש ממנה שאין בעלי מומין'
         self.assertEqual(links(text, Ref("Mishnah Kelim 1:9")), [('(פ"א מ"ט)', "Mishnah Kelim 1:9")])

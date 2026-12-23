@@ -557,6 +557,10 @@ class PrintedTractateHistoryTest(unittest.TestCase):
             for read in ([], ['Yevamot 5a'], ['Ketubot 5a']):
                 with self.subTest(address=address, read=read):
                     self.assertEqual(self.book([line], [[self.daf(line, address, read)]] if read else [[]]), [(0, 'Ketubot 5a')])
+        # Which page "(ד' ע"ב)" is stays in doubt, but not whose; "(דף ד עמוד ב)" is 4b.
+        line = 'והכי אמרינן ובכתובות (ד\' ע"ב) הכי'
+        self.assertEqual(self.book([line], [[self.daf(line, 'ד\' ע"ב', ['Yevamot 4b'])]]), [])
+        self.assertEqual(self.book([line], [[self.daf(line, 'ד\' ע"ב', ['Ketubot 4b'])]]), [(0, 'Ketubot 4b')])
         line = 'והכי אמרינן ובכתובות (ד עמוד ב) הכי'
         self.assertEqual(self.book([line], [[]]), [(0, 'Ketubot 4b')])
 
