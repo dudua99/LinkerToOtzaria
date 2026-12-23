@@ -254,6 +254,8 @@ All counts are of the last full run (2,831,110 records).
   Rambam (`_pi_on_the_code`).
 - A `שם` after a Shulchan Arukh siman is left to the resolver: about 260 such brackets in the
   library have no link, and most cite another commentary's note.
+  After a footnote that cites another part of the code the resolver may go on from the note; the library has
+  no such line.
 - A line with no bracket and no citation that names another work puts the place in doubt for
   the lines after it (`names_another_work`).
 - `line_baseline.moves_ibid_context` flags every line with a bracket, and every line that names

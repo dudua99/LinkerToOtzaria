@@ -116,6 +116,7 @@ class CutCommentatorTest(OtherWorkCase):
                 ('הכסף משנה (שבת יב ב)', 'שבת יב ב', 'Mishnah Shabbat 12:2', True), ('המגיד משנה (שבת ב. ב.)', 'שבת ב', 'Shabbat 2a', True),
                 ('(כסף משנה; תרומות ג ו)', 'תרומות ג ו', 'Mishnah Terumot 3:6', False),
                 ('ובכסף משנה (משנה תרומות ג ו)', 'משנה תרומות ג ו', 'Mishnah Terumot 3:6', False),
+                ('וכתב בכסף משנה דבגמרא (שבת קיז ע"ב)', 'דבגמרא (שבת קיז ע"ב)', 'Shabbat 117b', False),
                 ('בדין לחם משנה (שבת קיז ע"ב)', 'שבת קיז', 'Shabbat 117b', False), ('(ראה משנה תרומות ג ו)', 'תרומות ג ו', 'Mishnah Terumot 3:6', False)):
             with self.subTest(text=text):
                 at = text.index(anchor)
