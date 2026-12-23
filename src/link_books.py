@@ -20284,7 +20284,7 @@ def tanakh_name_before_citations(content, taken, ref_factory, *, linker=None, so
         items = _pa_items(bracket, (_pa_tanakh,), ('tanakh', book, None, None, None, spelling))
         for number, (item_start, item_end, resolves) in enumerate(items):
             raw_start = at[item_start] if number else at[start]
-            raw_end = at[close_at] + 1 if len(items) == 1 else at[item_end - 1] + 1
+            raw_end = at[close_at] + 1 if len(items) == 1 else _pa_raw_end(content, text, at, item_end)
             if any(left < raw_end and raw_start < right for left, right in taken):
                 continue
             ref = resolves[0]()

@@ -351,6 +351,10 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         self.assertEqual(self.named("כמבואר ובבר' (א, כ) ויאמר"), [("ובבר' (א, כ)", 'Genesis 1:20')])
         self.assertEqual(self.printed("(ודבר' כב, ב)"), [("ודבר' כב, ב", 'Deuteronomy 22:2')])
 
+    def test_an_address_that_ends_in_an_entity(self):
+        self.assertEqual(self.named('בישעיה (י&#39; ו&#39;; י&#34;ז ה&#39;)'),
+                         [('בישעיה (י&#39; ו&#39;', 'Isaiah 10:6'), ('י&#34;ז ה&#39;', 'Isaiah 17:5')])
+
 
 if __name__ == '__main__':
     unittest.main()
