@@ -67,6 +67,18 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
 - These links never enter the resolver's `שם` history. What a following `שם` goes on from is
   kept apart (`printed_ibid_citations`, below).
 - Linear work per line; no rule raises on odd input (`tests/test_printed_*.py`).
+- A new link and an existing one get one decision: an address whose work is printed right before
+  its bracket (`named_before_readings`) replaces the resolver's reading of the same numbers in
+  the work cited last (`בתהלים (ה ז)` after Job), or removes it where the rule abstains.
+- One item that a rule refuses leaves the other items of its list as they are.
+- Words between two addresses belong to one of them: a quotation of the neighbour's place neither
+  moves a printed number nor refutes it (`_printed_beside`).
+- `tests/test_printed_rules.py` checks these rules, and the ones on `שם` below, on generated books:
+  random addresses in the Talmuds, Mishnah, Tosefta, Tanakh and Shulchan Arukh, with a resolver that finds nothing, fails,
+  reads rightly or reads in the work it saw last. A link is the printed place; a full address is
+  linked; brackets, quotes, tags, niqqud, neighbours, batch cuts and checkpoints change nothing;
+  an incremental relink equals the full one. `LINKER_RULE_BOOKS` and `LINKER_RULE_SEED` search
+  further than the 300 books of the ordinary run.
 - Every test starts with empty engine tables (`tests/engine_cache_isolation.py`).
 
 ## Wrong and missing links of the ordinary path (`tests/test_dashed_verse_and_cut_words.py`, `tests/test_other_work_addresses.py`)
@@ -163,6 +175,11 @@ All counts are of the last full run (2,831,110 records).
   an address after a citation that was not placed (`(שם)` alone there is that citation, and
   stays unlinked). A heading ends the chain. A footnote has a
   chain of its own.
+- An address that names its work but gives no place (`(סוטה פ"ב)`, which may be the Gemara's
+  chapter or the Mishnah's; `בתהלים (פרק ה)`) hides the older one: until the next place, a `שם` is
+  linked only in one of those works, or with a proof (`_PrintedPlace.beyond`).
+- A `שם` after a Shulchan Arukh siman is left to the resolver: about 260 such brackets in the
+  library have no link, and most cite another commentary's note.
 - A line with no bracket and no citation that names another work puts the place in doubt for
   the lines after it (`names_another_work`).
 - `line_baseline.moves_ibid_context` flags every line with a bracket, and every line that names
