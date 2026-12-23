@@ -20364,7 +20364,7 @@ def _pa_tanakh_continued(bracket, pos, prev):
         return
     end, new_chapter, verse, last, new_mark = place
     if text.startswith('פ', at) and re.compile(_PA_TANAKH_CHAPTER_WORD).match(text, at, close):
-        if lead == ';' or verse is not None and lead != ' ':
+        if lead == ';' or verse is not None and (lead != ' ' or ibid):  # "(שם פרק ז' פסוק א')"
             yield from _pa_tanakh_reading(bracket, pos, book, place, spelling)
         else:  # "(ויקרא כג פרק א)": a chapter of the commentary on Leviticus 23
             yield end, ('tanakh', book, new_chapter, verse, '?', spelling), lambda: None
