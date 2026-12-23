@@ -67,7 +67,9 @@ def words(unit):
 def index_of(title):
     top = ('Talmud', 'Bavli', 'Seder Nashim') if title in PAGES else ('Tanakh', 'Prophets') if title in lb._PA_TANAKH_BOOKS else (
         ('Halakhah',) if ', ' in title else (title.split()[0].replace('Pirkei', 'Mishnah'),))
-    return NS(title=title, categories=list(top), dependence=None, base_text_titles=[], alt_structs=None)
+    base = title.partition(' on ')[2]
+    return NS(title=title, categories=list(top), dependence='Commentary' if base else None,
+              base_text_titles=[base] if base else [], alt_structs=None)
 
 
 class Ref:
@@ -441,7 +443,9 @@ class Resolver:
 
     @staticmethod
     def built(text, start, end, first, target):
-        pieces = text[start:end].split()
+        name = max((name for names in NAMES.values() for name in names if text.startswith(name + ' ', start)), key=len, default='')
+        pieces = text[start + len(name):end].split()
+        pieces[:0] = [name] if name else []
         parts = [(first, pieces[0])] + [('NUMBERED', piece) for piece in pieces[1:]]
         made = citation(' ' * start + text[start:], text[start:end], parts, [ref_factory(target)] if target else [],
                         failed=not target)
@@ -537,7 +541,7 @@ class Library(unittest.TestCase):
         books = tuple((title, tuple(sorted({*NAMES[title]})), ()) for title in PAGES)
         for name, value in (
                 ('_bavli_chapter_books', lambda: books), ('_book_chapters', lambda _title: ()),
-                ('_index_he_aliases', lambda _title: frozenset()), ('_pa_tanakh_portions', dict),
+                ('_index_he_aliases', lambda title: frozenset(NAMES.get(title, ()))), ('_pa_tanakh_portions', dict),
                 ('_pa_yalkut_ranges', dict), ('_pa_zohar_dapim', dict), ('_commentaries_named', lambda _title: {}),
                 ('_quote_sibling_titles', lambda title: tuple(PAGES) if title in PAGES else ()),
                 ('_tanakh_quote_books', lambda: ()), ('_tanakh_skeleton_index', skeleton_index), ('clause_names_elsewhere', lambda *_a, **_k: False)):
@@ -714,6 +718,18 @@ class PrintedFormsTest(Library):
         ('הנה (סוטה כט ע"א) ועוד (כתובות פ"ו) ועוד (שם מ"ב) ועוד', ['Sotah 29a']),
         ('הנה (יבמות יז.)<sup class="footnote-marker">1</sup><i class="footnote">עיין (שבת נג.)</i> ועוד (שם יח.) וכן',
          ['Yevamot 17a', 'Shabbat 53a', 'Yevamot 18a']),
+        ('הנה (מיכה ג, ט) ויש להבין (שם פרק ז) וכן', ['Micah 3:9']),  # of the book the extract is from
+        ('הנה (מיכה ג, ט) ויש להבין (שם פרק ז) {Micah 7:4} וכן', ['Micah 3:9', 'Micah 7']),
+        ('הנה (מיכה פרק ג) ויש להבין (שם פרק ז) וכן', ['Micah 3', 'Micah 7']),
+        ('הנה (שמות ג, ח) {Exodus 3:8} (שם פרק ח) ועוד', ['Exodus 3:8']),
+        ('הנה (תהלים פרק מב; מ"ב יד, פסוק ז) ועוד', ['Psalms 42']),
+        ('הנה (דברים כח, ו; מ"ב יא, פסוק ה) ועוד', ['Deuteronomy 28:6']),
+        ('הנה (ישעיה מ"א, ו; מ"ב, ג) ועוד', ['Isaiah 41:6', 'Isaiah 42:3']),
+        ('הנה (ישעיה מ"א, ו; מ"ב יא, פסוק ה) ועוד', ['Isaiah 41:6']),  # or II Kings 11:5
+        ('הנה (סוטה ח ע"א; מ"ב ז, ה) ועוד (שם ט) ועוד', ['Sotah 8a']),
+        ('הנה (תוספתא סוטה פרק ט הלכה ה; ראה ערך הדחה; תוספתא סוטה פרק ט הלכה ד) ועוד',
+         ['Tosefta Sotah 9', 'Tosefta Sotah 9']),  # halakhot are numbered otherwise elsewhere
+        ('הנה (שבת דף ל"ד; מ"ב א, ב) ועוד', ['Shabbat 34']),  # both sides of 42, or II Kings 1:2
         # Words between two addresses are those of one of them.
         ('הנה (כלים פ"ז מ"ד) {Mishnah Kelim 7:4} ועוד (שם מ"ב) ועוד', ['Mishnah Kelim 7:4', 'Mishnah Kelim 7:2']),
         ('הנה (כלים פ"ז מ"ב) ועוד (שם) {Mishnah Kelim 7:4} אמנם נראה (שם מ"ח) ועוד', ['Mishnah Kelim 7:2']),
@@ -726,6 +742,86 @@ class PrintedFormsTest(Library):
             line = re.sub(r'{(.+?)}', lambda text: words(text[1]), line)
             with self.subTest(line=line):
                 self.assertEqual([link[3] for link in self.link(NS(lines=[line]), NOTHING)], targets)
+
+
+class UnreadNameTest(Library):
+    def test_a_note_names_no_work_of_the_text_after_it(self):
+        note = '<sup class="footnote-marker">1</sup><i class="footnote">עיין (ירושלמי כתובות פ"ח ה"ב)</i>'
+        for line, others in ((f'הנה{note} איתא בכתובות (פ"ה) ועוד', False),
+                             ('הנה (ירושלמי כתובות פ"ח ה"ב) איתא בכתובות (פ"ה) ועוד', True)):
+            with self.subTest(line=line):
+                found = lb.named_before_readings(line, Ref)
+                titles = next(works for *_, works in found if works)
+                self.assertEqual('Jerusalem Talmud Ketubot' in titles, others)
+
+
+class OwnedAddressTest(Library):
+    """A link the resolver made on an address with an owner is the link a text pass would make there."""
+
+    def setUp(self):
+        super().setUp()
+        table = {'Genesis': {'רש"י': ('Rashi on Genesis',)}, 'Berakhot': {'מאירי': ('Meiri on Berakhot',)}}
+        mock.patch.object(lb, '_pa_commentaries', lambda: (table, frozenset(), frozenset({'בראשית'}))).start()
+        mock.patch.dict(CHAPTERS, {'Rashi on Genesis': 50}).start()
+        mock.patch.dict(PAGES, {'Meiri on Berakhot': 64}).start()
+
+    def targets(self, *lines):
+        """The links of a book; "{print=>target}" is a citation as the resolver reads it, "{#...}" one of numbers alone."""
+        texts, made = [], {}
+        for line in lines:
+            text, pos = '', 0
+            for cite in re.finditer(r'\{([#@]?)(.*?)=>(.*?)\}', line):
+                text += line[pos:cite.start()] + cite[2]
+                kind = {'#': 'NUMBERED', '@': 'IBID'}.get(cite[1], 'NAMED')
+                made.setdefault(len(texts), []).append((len(text) - len(cite[2]), len(text), kind, cite[3]))
+                pos = cite.end()
+            texts.append(text + line[pos:])
+        read = {texts[at]: cites for at, cites in made.items()}
+        resolver = NS(bulk_link=lambda batch, **_: [
+            NS(resolved_refs=[Resolver.built(text, *cite) for cite in read.get(text, ())]) for text in batch],
+            _ref_resolver=NOTHING._ref_resolver)
+        return [target for *_, target in self.link(NS(lines=texts), resolver)]
+
+    def same(self, *cases):
+        for line, *expected in cases:
+            with self.subTest(line=line):
+                self.assertEqual(self.targets(line), expected)
+                self.assertEqual(self.targets(re.sub(r'\{[#@]?(.*?)=>.*?\}', r'\1', line)), expected)
+
+    def test_the_owners_text_on_that_address(self):
+        self.same(
+            ('וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}) נחמה', 'Rashi on Genesis 6:6'),
+            ('וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}; {שם ז, ח=>Genesis 7:8})', 'Rashi on Genesis 6:6', 'Rashi on Genesis 7:8'),
+            ('והמאירי [{ברכות ל ע"ב=>Berakhot 30b}] כתב', 'Meiri on Berakhot 30b'),
+            ('שנאמר ({בראשית ו, ו=>Genesis 6:6})', 'Genesis 6:6'))
+
+    def test_the_source_quoted_before_the_bracket_keeps_it(self):
+        line = f'שהביא רש"י {words("Genesis 6:6")} ({{בראשית ו, ו=>Genesis 6:6}})'
+        self.same((line, 'Genesis 6:6'))
+
+    def test_a_word_that_is_no_work_moves_nothing(self):
+        for lead in ('אומרם', 'וז"ל', 'בספר', 'כמ"ש', 'רש"י ורמב"ן'):
+            self.assertEqual(self.targets(lead + ' ({בראשית ו, ו=>Genesis 6:6})'), ['Genesis 6:6'], lead)
+
+    def test_an_owner_whose_text_is_not_here(self):
+        self.assertEqual(self.targets('וכתב הספורנו ({בראשית ו, ו=>Genesis 6:6})'), ['Genesis 6:6'])
+        self.assertEqual(self.targets('וכתב החשוקי חמד ({ברכות ל ע"ב=>Berakhot 30b})'), ['Berakhot 30b'])
+
+    def test_numbers_of_the_owner_are_no_mishnah_and_no_page(self):
+        self.same(('וכתב החזו"א ({שבת י ח=>Mishnah Shabbat 10:8}) דמותר',), ('והקוב"ש ({כתובות נד=>Ketubot 54}) ביאר',),
+                  ('וכתב האור שמח ({תרומות ד ב=>Mishnah Terumot 4:2}) דמותר',), ('המשל"מ ({סוטה ב. א.=>Sotah 2a}) כתב',))
+        for line, target in (('והחזון איש ({קידושין טז.=>Sotah 16a}) הסתפק', 'Sotah 16a'),
+                             ('אור שמח ({סוטה דף ד ע"ב=>Sotah 4b})', 'Sotah 4b'),
+                             ('שנאמר לקטו לחם משנה ({שמות טז, ב=>Exodus 16:2})', 'Exodus 16:2')):
+            self.assertEqual(self.targets(line), [target], line)
+
+    def test_what_follows_goes_on_from_the_verse(self):
+        line = 'וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}) בזה, ועוד נאמר ({@שם ז=>Genesis 6:7})'
+        self.assertEqual(self.targets(line), ['Rashi on Genesis 6:6', 'Genesis 6:7'])
+        line = 'וכתב המאירי ({ברכות ל ע"ב=>Berakhot 30b}) בזה, ועוד אמרו (שם לא ע"א)'
+        self.assertEqual(self.targets(line), ['Meiri on Berakhot 30b', 'Berakhot 31a'])
+        line = 'וכתב החזו"א ({שבת י ח=>Mishnah Shabbat 10:8}) בזה, ועוד כתב ({@שם=>Mishnah Shabbat 10:8})'
+        self.assertEqual(self.targets(line), [])
 
 
 if __name__ == '__main__':

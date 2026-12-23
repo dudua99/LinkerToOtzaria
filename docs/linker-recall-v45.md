@@ -10,8 +10,10 @@ the line, where no link stands yet.
 
 ### The shared pass (`printed_address_citations`)
 
-A bracket is linked only when its **whole** content is a list of complete addresses. One word
-that no family understands leaves the bracket unlinked. Each family is a generator over the
+A bracket is linked when its **whole** content is a list of complete addresses. Where it is not, each part between
+semicolons that names its own work is read by itself (`_pa_separate_parts`): `(ראה ערך הדחה; חולין ח ב)`. Nothing
+goes on from one such part to the next, so numbers alone, `ע"ז` that may be 77, and a tractate after a code
+(`(רמב"ם גזרות פ"ב; שבת ל ב)`) stay unlinked. Each family is a generator over the
 normalized text (`_pa_view`: no tags or niqqud, one spelling of quotes and dashes, offsets
 kept); two families that read the same words as different places cancel each other. The target
 must exist and have text.
@@ -32,11 +34,17 @@ Passes of the same kind for a name printed before its bracket: `paren_daf_citati
 ### Whose address it is (`_pa_owner`, `_pa_owned_ref`)
 
 `מאירי (ביצה דף ו.)` is the Meiri, not the Gemara. The writer or the work named in the clause
-before the bracket, or right after it, owns the address. Then the link goes to that writer's own text on
+before the bracket, or right after it, owns the address, whether the link is new or the resolver made it
+(`owned_address_ref`): `רש"י (בראשית ו, ו)` is Rashi on that verse, and a `שם` after it goes on from the verse. Then the link goes to that writer's own text on
 exactly this address, when the library has it, and otherwise there is **no** link. The names
 come from one table (`_WORKS_*`, `_PA_WRITERS`), which also holds the works that our library
 has and Sefaria does not (`חשוקי חמד`, `קרן אורה`). A name that is also an ordinary phrase
 owns only the address right after it.
+
+Some works number their own simanim beside a tractate's name, or follow Mishneh Torah (`_PA_OWN_NUMBERS`): `חזו"א (ב"ק י ח)`,
+`קוב"ש (כתובות נד)`, `אור שמח (תרומות ד ב)` are no page and no mishnah, and an existing link there is dropped, unless a
+page or a mishnah is printed as such (`דף`, `ע"א`, `טז.`, `מ"ג`). An existing link to a page also stays where the library
+lacks another owner's text on it. `חזו"א (יו"ד סי' פ"א)` is not the Shulchan Arukh.
 
 `הרמב"ם (שבת ח. ד.)` is Mishneh Torah, Hilkhot Shabbat 8:4 (`_pa_rambam_halakhah`): the bare name with a chapter
 and a number is the code, whenever a tractate's name is also that of hilkhot and the code holds the place. It is the
@@ -51,6 +59,11 @@ his other pages (`_daf_four_b_custom`): on the same line `ד' כ"ב ע"ב` or `(
 The custom is evidence: over the 601 such links of the library, where the quotation decides, it was 4b 146 times
 against 6 in books that print bare sides (101 against 3 with such a page on the line), and 15 against 34 in books
 whose `ד'` is the word `דף`.
+
+A page printed whole decides in every record of a Talmud page and of its commentaries (`whole_page_ref`): `ביומא נ"ג
+א' שם` was Yoma 79a. The record opens at the first page it prints, in the tractate printed beside it or the one its
+`שם` goes on with; without such evidence it is dropped. `caption_page_citation` looks for a `ד"ה` on the printed page
+(`תוס' גיטין ב: ד"ה עד` was Tosafot on 17b), and leaves the page where several there open so.
 
 `פ"ב דגיטין [י"ט, ע"א]` was Gittin 59b: a Gemara record whose words end in a page and a side opens at that page
 (`printed_page_ref`). A bare `[ד' ס"ז, ע"א]` that Sefaria read as another number is dropped, since its tractate is
@@ -71,8 +84,11 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
   its bracket (`named_before_readings`) replaces the resolver's reading of the same numbers in
   the work cited last (`בתהלים (ה ז)` after Job), or removes it where the rule abstains.
 - One item that a rule refuses leaves the other items of its list as they are.
-- Words between two addresses belong to one of them: a quotation of the neighbour's place neither
-  moves a printed number nor refutes it (`_printed_beside`).
+- A bracket reads the same through niqqud, direction marks and plain tags inside it (`_paren_daf_letters`).
+- Words between two addresses belong to one of them: a quotation of the neighbour's place, in the same bracket or the
+  next one, neither moves a printed number nor refutes it (`_printed_beside`).
+- `בכתובות (פ"ה)` may be the Yerushalmi's or the Tosefta's chapter only where one of them is named right before it; a
+  footnote's Yerushalmi is not.
 - `tests/test_printed_rules.py` checks these rules, and the ones on `שם` below, on generated books:
   random addresses in the Talmuds, Mishnah, Tosefta, Tanakh and Shulchan Arukh, with a resolver that finds nothing, fails,
   reads rightly or reads in the work it saw last. A link is the printed place; a full address is
@@ -100,6 +116,9 @@ All counts are of the last full run (2,831,110 records).
 - `cut_number_citation`: `(דברים ט"ו כ|"א)` was verse 20; the whole printed word
   is the number. Letters that are no number (`ביבמות ד|"משולחן גבוה`) are dropped.
 - `whole_word_end`: an anchor covers the word it ends in (niqqud, `אעפ|"י`).
+- `without_misread_relative`: the NER types words such as `ז"ל`, `ע"פ`, `להדיא` as a relative place, and the resolver
+  fails. They leave the citation; a word that is a place (`לעיל`, `בפרקין`, `התם`) keeps it as it was, and any other
+  is a name (`במועד קטן (ד:)`). The reading needs a title, a number and an address outside the current book.
 - In all records no anchor is empty, beyond the line, inside a tag or in the middle
   of a surrogate pair. Offsets that look beyond the visible text count the
   bodies of `line_note` (lines snapshot, schema 7). 90,651 spans cross an unclosed inline tag
@@ -125,6 +144,8 @@ All counts are of the last full run (2,831,110 records).
   or one cited or named just before.
   Two words that no other verse N of these books has are enough for the resolved verse
   (71 of 72 such records were right; the wrong one leaned on `היום הזה`, now excluded).
+- `printed_scripture_ref`: `ש"א פי"ז` of a book of gates is no Samuel, `וברבה שמות פ"מ` is Shemot Rabbah, `ירמיה י"ז
+  פ"ה` is 17:5, and `(תהלים פ' ב')` is 80:2 or psalm 2 by the words quoted.
 - `midrash_on_book_ref` (`מד' תהלים פ"קו`), `yerushalmi_list_ref`.
 - `page_four_misread`: `(שבת ד' ע"א)` is page 4a or daf 71 (`ד'` for `דף`); 1,384
   records had 71 or 72. The words around it are weighed against both pages: about 820 move
@@ -162,7 +183,14 @@ All counts are of the last full run (2,831,110 records).
   address as if the bracket had no link: the same reading and the same proofs, so it is
   confirmed, corrected or dropped (`(שמואל א כח, יא) ... (שם י"ט)` was Psalms 19). Every link
   of the bracket is read, each from the place the one before it left. After an address the
-  resolver did see, its `שם` links stay as they are.
+  resolver did see, its `שם` links move only where the words quoted prove another reading.
+- `(שם פרק נד)` after `(תהלים מג)`, printed without `פרק`, closes an extract and names the book the extract is from:
+  it is linked only with a proof (43 such links in `אספקלריה` went to that verse's book). `(שם פ' טז)` after
+  `(איוב מא טו)` is a verse.
+- `(שם מו:יא)` and `(שם משנה ה')` are no pages, `(שם דף כה)` is nothing in Scripture or the Mishnah, and `(שם סעיף ד')`
+  nothing in either or in the Talmud (`_pi_printed_otherwise`).
+- `הריטב"א שם` is on the page cited last in the line. Where the resolver, which has no Ritva there, went back to an
+  older tractate, the link is dropped.
 - A bracket that opens with `שם` and has no link is read by the printed-address families as if
   the place stood in the same bracket: `(שם ו ע"ב)`, `(שם שם ב)`, `(שם פסוק ג)`, `(שם פ"ב מ"ג)`,
   `[שם]`. `(שם ה)` after a verse is a chapter or a verse: the one that exists, or that the
@@ -174,10 +202,12 @@ All counts are of the last full run (2,831,110 records).
   bracket closing an extract that quotes a verse of its own, `[שם]` opening a gloss, and
   an address after a citation that was not placed (`(שם)` alone there is that citation, and
   stays unlinked). A heading ends the chain. A footnote has a
-  chain of its own.
+  chain of its own, and the text goes on after it from where it stood before it. An address in running words
+  (`עיין סוטה דף ט ע"א`) that was not linked puts the place in doubt.
 - An address that names its work but gives no place (`(סוטה פ"ב)`, which may be the Gemara's
   chapter or the Mishnah's; `בתהלים (פרק ה)`) hides the older one: until the next place, a `שם` is
-  linked only in one of those works, or with a proof (`_PrintedPlace.beyond`).
+  linked only in one of those works, or with a proof (`_PrintedPlace.beyond`); a `(שם)` alone is that unplaced address,
+  and needs the proof in any work.
 - A `שם` after a Shulchan Arukh siman is left to the resolver: about 260 such brackets in the
   library have no link, and most cite another commentary's note.
 - A line with no bracket and no citation that names another work puts the place in doubt for

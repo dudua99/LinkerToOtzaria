@@ -438,6 +438,21 @@ class OlderCitationTest(Fixture):
             self.assertEqual([ref for _, ref in found], changed)
 
 
+    def test_a_link_that_the_print_denies(self):
+        """Links the resolver made from an older place."""
+        place = lb._PrintedPlace(0, ref_factory('Shabbat 31a'), False, 0, None)
+        unread = place._replace(beyond=('Sotah', 'Mishnah Sotah'))  # "(סוטה פ"ב)" was not linked
+        for ibid, at, stale, changed in (
+                ("(שם משנה ה')", place, 'Shabbat 3a', True), ("(שם פ\"ב משנה ה')", unread, 'Sotah 3a', True),
+                ('(שם דף כה)', place, 'Isaiah 17', True), ('(שם יז ע"א)', place, 'Isaiah 17', True),
+                ('(שם)', unread, 'Sotah 8a', True), ('(שם ח.)', unread, 'Sotah 8a', False)):
+            with self.subTest(ibid=ibid, stale=stale):
+                text = f'ועוד {ibid} דבר'
+                mark = lb._PrintedMark(6, 5 + text[5:].index(')'), ref_factory(stale), False, True, True)
+                found = lb.printed_ibid_citations(text, [mark], at, ref_factory, line_index=1)[0]
+                self.assertEqual(bool(found), changed)
+
+
 class RelativePageTest(Fixture):
     """"לעיל", "לקמן" before a page, at Shabbat 61a of a book on Shabbat."""
 
