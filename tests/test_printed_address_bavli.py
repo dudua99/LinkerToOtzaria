@@ -118,6 +118,9 @@ class PrintedPageTest(unittest.TestCase):
                 self.assertEqual([ref.normal() for *_, ref in lb.printed_address_citations(
                     text, (), exists, source_title='שו"ת אחיעזר')], expected)
 
+    def test_a_quotation_after_a_list_is_of_one_of_its_pages(self):
+        with mock.patch.object(lb, 'paren_daf_misnumbered', side_effect=lambda content, end, ref, *_: ref.normal() == 'Shabbat 21b'):
+            self.assertLinks((('אמרו (שבת כא:, לג:) דבר', 'Shabbat 21b; Shabbat 33b'), ('אמרו (שבת כא:) דבר', '')))
 
     def test_a_space_alone_joins_only_another_tractate(self):
         self.assertLinks((

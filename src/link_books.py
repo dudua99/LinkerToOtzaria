@@ -19458,7 +19458,7 @@ def _pa_bavli_resolve(bracket, start, end, title, readings, caption=False):
     # "בפרק במה מדליקין (שבת כ"ב)": the chapter holds the page, so 22 is no chapter.
     if strength != 'marked' and fits != 'chapter' and not _pa_bavli_is_a_page(bracket, start, title, first, strength, ref, address):
         return None
-    if last is None:
+    if last is None and not bracket.shared:  # in a list, "(שבת כא:, לג:)", the quotation is of one of the pages
         home = next((whole for whole, _ in _book_chapters(title) if whole.overlaps(ref)), None)
         if paren_daf_misnumbered(bracket.content, bracket.raw_close + 1, ref, home, bracket.ref_factory):
             return None  # the quotation is elsewhere in the chapter: a misnumbered page
