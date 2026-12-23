@@ -5115,6 +5115,10 @@ _QUOTE_HTML_TAG_RE = re.compile(_QUOTE_HTML_TAG)
 _QUOTE_CLOSE_RE = re.compile(rf"(?:\s|{_QUOTE_HTML_TAG})*\)")
 
 
+# A word that opens with a vocalized "אֹ": the only words object_pronoun may respell.
+_HOLAM_ALEF_WORD_RE = re.compile("(?<![א-ת\u0591-\u05c7])א[\u0591-\u05c7]*\u05b9[א-ת\u0591-\u05c7]*")
+
+
 def hebrew_quote_words(text: str) -> tuple[str, ...]:
     """Words for exact quotation evidence; never used to change stored offsets."""
     import html
@@ -5125,10 +5129,10 @@ def hebrew_quote_words(text: str) -> tuple[str, ...]:
         bare = _NIQQUD_RE.sub("", word)
         # Quoters spell אֹתָם as אותם. Retain the vowel distinction from אַתֶּם
         # ("you"); deleting arbitrary ו/י would conflate unrelated words.
-        if bare in {"אתם", "אתן", "אתו", "אתה"} and re.match(r"א[\u0591-\u05c7]*\u05b9", word):
+        if bare in {"אתם", "אתן", "אתו", "אתה"}:
             return "או" + bare[1:]
         return word
-    plain = re.sub(r"[א-ת\u0591-\u05c7]+", object_pronoun, plain)
+    plain = _HOLAM_ALEF_WORD_RE.sub(object_pronoun, plain)
     plain = _NIQQUD_RE.sub("", plain)
     return tuple(re.findall(r"[א-ת]+", plain))
 
@@ -9487,6 +9491,7 @@ def _tanakh_ref_words(normal: str) -> tuple[str, ...]:
 
 def _verse_quote_length(target, before, after):
     """Exact words touching the parenthesis, in order in the verse ("ה'" spells the Name)."""
+@functools.lru_cache(maxsize=65_536)
     verse_words = [_divine_word(word) for word in _tanakh_ref_words(target.normal())]
     if not verse_words:
         return 0
@@ -9776,6 +9781,8 @@ class _SkeletonIndex:
         self._with_word[word] = found
         return found
 
+        # Whether a run (" a b ") occurs, for the last runs: each check of a citation asks again.
+        self.holds = functools.lru_cache(maxsize=4096)(self.corpus.__contains__)
     def verses_with(self, run):
         """(normal, text) of each verse that holds the run whole (" a b "), in corpus order."""
         found, at = [], self.corpus.find(run)
@@ -9818,7 +9825,7 @@ def _skeleton_runs(index, verse_text, words, *, from_end):
                 break  # its newest word pair is not in Tanakh: no full scan needed
             text = " " + " ".join(run[::-1] if from_end else run) + " "
             # One word is in the corpus exactly when it has a weight: no scan.
-            if (run[0] not in index.weights) if size == 1 else (text not in index.corpus):
+            if (run[0] not in index.weights) if size == 1 else (not index.holds(text)):
                 break
             if text in verse_text:
                 supported = max(supported, size)
@@ -14086,6 +14093,8 @@ def clause_names_a_work(linker, words, tractate=None) -> bool:
     """
     if not _has_title_trie(linker):
         return False
+    if lo <= first and last <= hi and _qe_holds_run(tokens, ref):
+        return False  # a run on the page is a run in the wider window as well: no need to read that
     from sefaria.model.linker.ref_part import LEAF_TRIE_ENTRY
 
     trie = linker._ref_resolver.get_ref_part_title_trie()
@@ -17201,7 +17210,7 @@ def _qe_merge_numerals(words):
 
     A single number word stays a word: _qe_forms gives it the "#n" form too.
     """
-    if not any(isinstance(word, str) and word in _QE_ANY_NUMBER_P for word in words):
+    if _QE_ANY_NUMBER_P.keys().isdisjoint(words):
         return words
     out, i = [], 0
     while i < len(words):
@@ -17259,22 +17268,18 @@ def _qe_is_negation(token) -> bool:
 class _QuoteTarget:
     """One target's words, their segment, and where each comparison key occurs."""
 
-    __slots__ = ("segments", "seg_of", "positions", "size", "negations")
+    __slots__ = ("segments", "seg_of", "size", "negations", "_keys")
 
     def __init__(self, segments):
         self.segments = tuple(normal for normal, _words in segments)
-        self.seg_of = []
-        self.positions = collections.defaultdict(list)
-        negations = set()
-        at = 0
+        self.seg_of, self._keys, negations, at = [], [], [], 0
         for k, (_normal, words) in enumerate(segments):
-            for word in _qe_merge_numerals(words):
-                for form in _qe_target_forms(word):
-                    self.positions[form].append(at)
-                if word in _QE_NEGATIONS:
-                    negations.add(at)
-                self.seg_of.append(k)
-                at += 1
+            size, places, denied = _qe_segment_keys(tuple(words))
+            if size:
+                self._keys.append((at, places))
+                negations.extend(at + i for i in denied)
+                self.seg_of.extend([k] * size)
+                at += size
         self.size = at
         self.negations = frozenset(negations)
 
@@ -17289,6 +17294,22 @@ def _qe_strings(item):
 
 def _qe_nested(text, path):
     for index in path:
+@functools.lru_cache(maxsize=4096)
+def _qe_segment_keys(words):
+    """(number of words, {comparison key: its places}, places of negations) of one segment's words.
+
+    A page is read alone, with its neighbours and inside its chapter: its segments are keyed once.
+    """
+    places, negations = collections.defaultdict(list), []
+    words = _qe_merge_numerals(words)
+    for at, word in enumerate(words):
+        for form in _qe_target_forms(word):
+            places[form].append(at)
+        if word in _QE_NEGATIONS:
+            negations.append(at)
+    return len(words), {form: tuple(found) for form, found in places.items()}, tuple(negations)
+
+
         if not isinstance(text, list) or not 0 <= index < len(text):
             return ""
         text = text[index]
@@ -17310,6 +17331,10 @@ def _qe_top_text(top):
         _QE_TOP_TEXT_CACHE.popitem(last=False)
     return text
 
+
+    def places(self, forms):
+        """Where a word of any of ``forms`` stands, in order."""
+        return sorted({at + i for at, places in self._keys for form in forms if form in places for i in places[form]})
 
 @functools.lru_cache(maxsize=8192)
 def _qe_segment_words(text):
@@ -17344,10 +17369,12 @@ def quote_target_segments(ref):
         segments = ref.all_segment_refs()
         if not segments or len(segments) > _QE_SEGMENT_LIMIT:
             return None
-        out = []
+        out, held = [], None
         for segment in segments:
-            top = segment.top_section_ref()
-            text = _qe_top_text(top)
+            node = getattr(segment, "index_node", None)
+            if held is None or node is None or held[0] is not node or held[1] != segment.sections[0]:
+                top = segment.top_section_ref()  # one Ref and one text for all the segments of a section
+                held, text = (node, segment.sections[0]), _qe_top_text(top)
             path = [n - 1 for n in segment.sections[len(top.sections):]]
             out.append((segment.normal(), _qe_segment_words(_qe_nested(text, path))))
         return out
@@ -17425,7 +17452,7 @@ def _qe_runs(tokens, target, anchored):
         forms, content = tokens[i][:2]
         long = bool(content) and _qe_long(forms)
         content = int(content)  # a number weighs two (quote_evidence_tokens)
-        positions = sorted({j for form in forms for j in target.positions.get(form, ())})
+        positions = target.places(forms)
         for j in positions:
             run = None
             for di in range(1, _QE_SOURCE_GAP + 2):
