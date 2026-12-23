@@ -109,6 +109,12 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('כתב במחצית השקל (או"ח סי\' תרצ"ד) דבר', 'Machatzit HaShekel on Orach Chayim 694'),
             ('שלא תשתכח תורת מחצית השקל (או"ח סי\' תרצ"ד) דבר',)))
 
+    def test_an_amud_is_no_note(self):
+        """"ב"ש [מ"ה ע"ב]" is a page of the chapter Beit Shammai."""
+        self.check((('כדאמר לעיל ב"ש [מ"ה ע"ב] דבר',), ('כדאמר לעיל ב"ש [מ"ה ע"א] דבר',),
+                    ('כדאמר לעיל ב"ש [מ"ה ע"ג] דבר', "Beit Shmuel 45:73"),
+                    ('כדאמר לעיל ב"ש [סי\' מ"ה ס"ק ע"ב] דבר', "Beit Shmuel 45:72")))
+
     def test_the_code_before_the_bracket_governs_the_models_numbers(self):
         """"בשו"ע או"ח (סי' ז' סעי' ד')", of which the model tagged the numbers and the resolver read them elsewhere."""
         def governed(text, *old):

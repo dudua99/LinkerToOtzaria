@@ -22553,6 +22553,8 @@ def _pa_halacha_code(bracket, pos, prev):
             # "ס"ד" after a siman is its fourth se'if, not number 64.
             bare = _PA_HALACHA_BARE_RE.match(text, gap, close) if gap > found.end() and not seconds else None
             number = bare and _pa_halacha_number(bare['num'])
+            if number and not labelled and bare['num'] in ('ע"א', 'ע"ב'):
+                number = None  # "ב"ש [מ"ה ע"ב]": a page of the chapter Beit Shammai, not Beit Shmuel 45:72
             if number and not (labelled and number == siman + 1) and not (
                     'shaarei teshuvah' in (work, outer) and not labelled and siman < 5):  # R. Yonah's, by gate and paragraph
                 for stop in glossed(bare.end()):
