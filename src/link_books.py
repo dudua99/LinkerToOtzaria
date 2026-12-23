@@ -13614,6 +13614,11 @@ _PAREN_DAF_COMPLETED_RE = re.compile(r"(?<=[א-ת])(['׳]?)\[([א-ת]{1,6}['׳]?
 _PAREN_DAF_CORRECTED_RE = re.compile(r"\([א-ת'׳]{2,}\)(?=[ ]?\[)")
 _PAREN_DAF_ADDED_RE = re.compile(r"(?<![א-ת'׳])\[[א-ת'׳]+(?: [א-ת'׳]+){0,4}\](?![א-ת])")
 
+# An address opens a bracket: "שם", or a label and its number (not "[פרק זה בורר]").
+_PAREN_DAF_ADDRESS_WORDS_RE = re.compile(
+    r"(?:ע(?:יין|'|י')[ ])?(?:[ובדל]{0,2}שם(?![א-ת])"
+    rf"|[ובדל]{{0,2}}(?:פרק|פ'|פסוק|פס'|משנה|הלכה|הל'|סי'|סימן|סעיף|סעי'|אות)[ ]{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}]))")
+
 
 def _paren_daf_view(content):
     """``content`` at the same length and offsets, an editor's square brackets read into the text."""
@@ -13623,8 +13628,9 @@ def _paren_daf_view(content):
     def added(match):
         words = match[0][1:-1].split()
         letters = re.sub(r'[^א-ת]', '', words[0])
-        if words[0] in ('דף', "ד'", 'ד׳') or 'דף' in words or len(words) < 3 and _is_canonical_numeral(letters):
-            return match[0]  # "[ס']", "[דף ס]": a page of its own
+        if (words[0] in ('דף', "ד'", 'ד׳') or 'דף' in words or len(words) < 3 and _is_canonical_numeral(letters)
+                or _PAREN_DAF_ADDRESS_WORDS_RE.match(match[0], 1)):
+            return match[0]  # "[ס']", "[דף ס]", "[סי' ד]", "[שם פרק ה']": an address of its own
         return f' {match[0][1:-1]} '
     text = _PAREN_DAF_COMPLETED_RE.sub(lambda m: m[2] + ' ' * (len(m[0]) - len(m[2])), content)
     text = _PAREN_DAF_CORRECTED_RE.sub(lambda m: ' ' * len(m[0]), text)
@@ -14347,6 +14353,13 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
     an ordinary word, a chapter that does not hold the daf, a Rif-paged source) is
     accepted only when the words quoted beside it are on the printed daf.
     """
+    if ref_factory is not None and _NIQQUD_RE.search(content):  # "בִּיבָמוֹת (דַּף מ״ז)"
+        kept = [at for at, char in enumerate(content) if not _NIQQUD_RE.match(char)]
+        plain = ''.join(content[at] for at in kept)
+        found = paren_daf_citations(
+            plain, [(bisect.bisect_left(kept, left), bisect.bisect_left(kept, right)) for left, right in taken], ref_factory,
+            linker=linker, source_title=source_title, source_ref=source_ref)
+        return [(kept[start], kept[end - 1] + 1, ref) for start, end, ref in found]
     if ref_factory is None or not _PAREN_DAF_WIDE_PREFILTER_RE.search(content):
         return []
     content = _paren_daf_view(content)
