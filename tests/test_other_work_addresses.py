@@ -11,7 +11,7 @@ from unittest import mock
 from test_recovery_evidence import lb, citation, NS
 
 TORAH = {'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy'}
-TANAKH = TORAH | {'Joshua', 'II Kings', 'I Kings', 'Isaiah', 'Esther', 'Psalms'}
+TANAKH = TORAH | {'Joshua', 'I Samuel', 'II Samuel', 'II Kings', 'I Kings', 'Isaiah', 'Jeremiah', 'Esther', 'Psalms'}
 BAVLI = {'Berakhot', 'Yoma', 'Megillah', 'Yevamot', 'Chullin', 'Bava Kamma', 'Shabbat', 'Sanhedrin', 'Kiddushin', 'Niddah'}
 NAMES = {'ברכות': 'Berakhot', 'יבמות': 'Yevamot', 'ב"ק': 'Bava Kamma', 'שבת': 'Shabbat', 'חלה': 'Challah',
          'סנהדרין': 'Sanhedrin', 'קידושין': 'Kiddushin', 'קדושין': 'Kiddushin', 'סוטה': 'Sotah',
@@ -582,3 +582,55 @@ class MarkedPortionTest(OtherWorkCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PrintedScriptureTest(OtherWorkCase):
+    """An address given to a chapter or a verse of Tanakh that its print does not mean."""
+    VERSES = {
+        'I Samuel 17:4': 'ויצא איש הבנים ממחנות פלשתים גלית שמו מגת',
+        'I Samuel 17': 'ויצא איש הבנים ממחנות פלשתים גלית שמו מגת',
+        'II Samuel 10': 'וישלח דוד לנחמו ביד עבדיו אל אביו',
+        'Exodus 40': 'ויקם משה את המשכן ויתן את אדניו',
+        'Genesis 1': 'בראשית ברא אלהים את השמים ואת הארץ',
+        'Leviticus 1': 'ויקרא אל משה וידבר יהוה אליו מאהל מועד',
+        'Leviticus 15': 'וכי יטהר הזב מזובו וספר לו שבעת ימים',
+        'Shemot Rabbah 40': 'ראה קראתי בשם בצלאל', 'Bereshit Rabbah 1': 'אמון פדגוג אמון מכוסה',
+        'Bereshit Rabbah 81': 'קום עלה בית אל', 'Bereshit Rabbah 12': 'אלה תולדות השמים בהבראם',
+        'Genesis 12': 'לך לך מארצך וממולדתך ומבית אביך',
+        'Jeremiah 5:17': 'ואכל קצירך ולחמך יאכלו בניך ובנותיך', 'Jeremiah 17:5': 'ארור הגבר אשר יבטח באדם',
+        'I Kings 5:16': 'וישלח שלמה אל חירם לאמר', 'I Kings 16:5': 'ויתר דברי בעשא ואשר עשה וגבורתו',
+        'Psalms 80:2': 'רעה ישראל האזינה נהג כצאן יוסף', 'Psalms 2': 'למה רגשו גוים ולאמים יהגו ריק',
+        'Psalms 80:14': 'יכרסמנה חזיר מיער וזיז שדי ירענה', 'Psalms 14': 'כי יהוה מחסהו',
+        'Psalms 62': 'אך אל אלהים דומיה נפשי', 'Psalms 9:15': 'למען אספרה כל תהלתיך בשערי בת ציון',
+        'Psalms 89:15': 'צדק ומשפט מכון כסאך חסד ואמת יקדמו פניך',
+        'Genesis 20:8': 'וישכם אבימלך בבקר ויקרא לכל עבדיו', 'Genesis 28': 'ויצא יעקב מבאר שבע וילך חרנה',
+        'I Kings 20:7': 'כי שלח אלי לנשי ולבני ולכספי ולזהבי',
+    }
+
+    def setUp(self):
+        super().setUp()
+        mock.patch.dict(TEXTS, self.VERSES).start()
+
+    def read(self, text, anchor, target):
+        start = text.index(anchor)
+        found = lb.printed_scripture_ref(Ref(target), text, start, start + len(anchor), Ref)
+        return found and found.normal()
+
+    def check(self, *cases):
+        for text, anchor, target, expected in cases:
+            with self.subTest(text=text):
+                self.assertEqual(self.read(text, anchor, target), expected)
+
+    def test_a_chapter_and_a_verse_marked_with_pe(self):
+        self.check(
+            ('כדכתיב ירמיה י"ז פ"ה', 'ירמיה י"ז פ"ה', 'Jeremiah 5:17', 'Jeremiah 17:5'),
+            ('ואכל קצירך ולחמך (ירמיה י"ז פ"ה)', 'ירמיה י"ז פ"ה', 'Jeremiah 5:17', None),
+            ('כדכתיב ירמיה פ"ה י"ז', 'ירמיה פ"ה י"ז', 'Jeremiah 5:17', None),
+            ('כדכתיב מלכים א\' ט"ז פ"ה', 'מלכים א\' ט"ז פ"ה', 'I Kings 5:16', 'I Kings 16:5'),
+            ('כדכתיב מלכים א\' פ"ה ט"ז', 'מלכים א\' פ"ה ט"ז', 'I Kings 5:16', None),
+            ('כמו שפירש רש"י ירמיה י"ז פ"ה', 'רש"י ירמיה י"ז פ"ה', 'Rashi on Jeremiah 5:17', 'Rashi on Jeremiah 17:5'))
+
+    def test_through_the_batch(self):
+        part = [('NAMED', 'ירמיה'), ('NUMBERED', 'י"ז'), ('NUMBERED', 'פ"ה')]
+        self.assertEqual(self.links('כדכתיב ירמיה י"ז פ"ה ע"ש', ('ירמיה י"ז פ"ה', part, 'Jeremiah 5:17')),
+                         [('ירמיה י"ז פ"ה', 'Jeremiah 17:5')])

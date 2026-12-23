@@ -3319,6 +3319,13 @@ def process_batch(
                 on_page = printed_page_ref(ref, content, start, end, context_ref_factory)
                 if on_page:
                     ref, original_ref = on_page, on_page if ref is original_ref else original_ref
+                scripture = printed_scripture_ref(ref, content, start, end, context_ref_factory)
+                if scripture is False:
+                    if dh_retry is None and resolver_reading is not None:
+                        misread_place = resolver_reading, None
+                    continue
+                if scripture is not None:
+                    ref, original_ref = scripture, scripture if ref is original_ref else original_ref
                 four_b = daf_four_b_ref(ref, content, start, end, quote_stop, context_ref_factory,
                                         source_title=bk.canonical_he_title, unknown=False)
                 if four_b is False:
@@ -3973,7 +3980,10 @@ def process_batch(
                     context_ref_factory, linker=linker, source_title=bk.canonical_he_title,
                     source_ref=relative_source, **more):
                 label = heading_labels.get(line_index) if heading_labels else None
-                ref = _pa_tanakh_under_heading(label, ref, content, start, end, context_ref_factory)
+                scripture = printed_scripture_ref(ref, content, start, end, context_ref_factory)
+                if scripture is False:
+                    continue
+                ref = _pa_tanakh_under_heading(label, scripture or ref, content, start, end, context_ref_factory)
                 if ref is None or (
                         heading_work_contradicts(label, ref, context_ref_factory, _bracket_lead(content, start))
                         or cites_own_location(ref, relative_source)):
@@ -22368,6 +22378,60 @@ def zohar_name_citations(content, taken, ref_factory, *, linker=None, source_tit
 
 _PA_ZOHAR_PREFILTER_RE = re.compile(r"ז[\u0591-\u05c7]*ו?[\u0591-\u05c7]*ה|זח")
 # == end PA family: midrash, zohar ==
+
+# == An address read as another place of Tanakh ==
+#
+# Whoever read it, the model or a text pass (printed_scripture_ref).
+_PS_NAME = rf"(?<![א-ת\"']){_PA_TANAKH_PREFIX}{_PA_TANAKH_NOT_GENESIS}{_PA_TANAKH_NAME}"
+_PS_GAP = r"[ ,.:()\[\]]*"
+_PS_NAMED_RE = re.compile(rf"{_PS_NAME}(?P<part>[ ]*-?[ ]*(?:ראשון|שני|[אב])'?(?![א-ת\"']))?{_PS_GAP}")
+# "י"ז פ"ה": the chapter, and a verse marked with the "פ" of "פסוק".
+_PS_MARKED_VERSE_RE = re.compile(rf"(?P<c>{_PA_TANAKH_NUM}){_PS_GAP}(?P<v>פ(?:\"[א-ת]{{1,2}}|[א-ת]{{1,2}}\"[א-ת])(?![א-ת\"']))")
+_PS_SHUT_RE = re.compile(r"(?:[ ]*[)\]])?")
+
+def _ps_quoted(ref, content, start, end):
+    """The longest run of words beside a citation that ``ref`` holds."""
+    start, end = _citation_bounds(content, start, end)
+    end = _PS_SHUT_RE.match(content, end).end()  # "ובתהלים (פ' ו') ותשקמו": cut before the bracket shuts
+    before, after, _ = _adjoining_words(content, start, end)
+    text = [_skeleton_word(_divine_word(word)) for word in _tanakh_ref_words(ref.normal())]
+    return max(len(_common_run([_skeleton_word(_divine_word(word)) for word in words], text))
+               for words in (before, after[:_AFTER_RUN_WORDS]))
+
+
+def printed_scripture_ref(ref, content, start, end, ref_factory):
+    """What an address linked to a chapter or a verse of Tanakh is by its print, or None where that stands.
+
+    - "ירמיה י"ז פ"ה" is 17:5, for the plain number after the book is the chapter;
+    """
+    title = getattr(getattr(ref, 'index', None), 'title', None)
+    sections = list(getattr(ref, 'sections', None) or ())
+    base = (title or '').rpartition(' on ')[2]  # "רש"י בראשית ג' פ"ז": the same address, of a commentary
+    if ref_factory is None or base not in _PA_TANAKH_BOOKS or not sections:
+        return None
+    text, at = _pa_line_view(content)
+    first, last = bisect.bisect_left(at, start), bisect.bisect_left(at, end)
+    anchor = text[first:last]
+    named = _PS_NAMED_RE.search(anchor)
+    if named is None:
+        return None
+    book = _PA_TANAKH_TITLES[' '.join(named['name'].split())]
+    parted = book in _PA_TANAKH_PARTED
+    if not (base.endswith(' ' + book) and named['part'] if parted else base == book):
+        return None
+    pos = named.end() if parted or not named['part'] else re.compile(_PS_GAP).match(anchor, named.start('part')).end()
+
+    def place(chapter, verse):
+        return _pa_ref(f'{title} {chapter}' + (f':{verse}' if verse else ''), ref_factory)
+    marked = _PS_MARKED_VERSE_RE.match(anchor, pos)
+    if marked is None:
+        return None
+    chapter, verse = _pa_tanakh_number(marked['c']), _pa_tanakh_number(marked['v'], pe=True)
+    other = place(chapter, verse) if sections == [verse, chapter] and chapter != verse else None
+    if other is None or _ps_quoted(ref, content, start, end) > max(1, _ps_quoted(other, content, start, end)):
+        return None
+    return other
+# == end of an address read as another place of Tanakh ==
 
 # == PA family: halacha, named commentary ==
 #
