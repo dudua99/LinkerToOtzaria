@@ -9929,10 +9929,12 @@ def _quotes_cited_verse_apart(index, verse_text, words, found):
 def _printed_there(normal, target, numbers):
     """Whether a verse is the one the numbers of a neighbouring bracket print, by chapter and verse or "שם" and verse,
     and they are not this address's too: "(שמ"א טז יב) ... אדמוני עם יפה עיניים (שמ"ב טז יב)"."""
+    if None in numbers:
+        return True
     title, _, place = normal.rpartition(' ')
     chapter, _, verse = place.partition(':')
     return bool(numbers) and verse.isdigit() and int(verse) in numbers and [int(chapter), int(verse)] != target.sections and (
-        int(chapter) in numbers or title == target.index.title and int(chapter) == target.sections[0])
+        '' in numbers or int(chapter) in numbers or title == target.index.title and int(chapter) == target.sections[0])
 
 
 def _quote_contradicts(target, before, after, *, after_ends=False, before_closed=False, quoted_word=None,
@@ -14671,9 +14673,10 @@ def _paren_daf_address(match, *, page_needed=True):
     letters = re.sub(r'[^א-ת]', '', match['num'])
     if not _is_canonical_numeral(letters):
         return None
-    if (letters == 'ד' and not page and amud and 'ע' in amud and 'עמוד' not in amud
+    if (letters == 'ד' and not page and amud and 'ע' in amud and 'עמוד' not in amud and (
+            match['num'] != 'ד' or not amud[:1].isspace())
             or page and page.strip() != 'דף' and letters in ('עא', 'עב')):
-        return None  # "(ד' ע"ב)": daf 4b or daf 72
+        return None  # "(ד' ע"ב)", "(דע"ב)": daf 4b or daf 72; "(ד ע"ב)" is 4b
     side = None
     if amud:
         mark = amud.strip(' \t,')
@@ -20269,6 +20272,8 @@ def _pa_tanakh_listed_numbers(bracket, book):
     name = _pa_tanakh_name(text, lead.end() if lead else bracket.open + 1, close)
     if name is None or name[1] != book:
         return None
+    if re.search(rf"[,;][ ]*ו?[מש]\"[אב][ ]+{_PA_TANAKH_NUM}", text[name[0]:close]):
+        return None  # "(שמות לח, יב; מ"ב כב, ה)": Kings, not 42
     tokens = re.findall(r"[א-ת\"']+", text[name[0]:close])
     numbers = [_pa_tanakh_number(token) or token[:1] == 'ו' and _pa_tanakh_number(token[1:]) for token in tokens]
     return frozenset(numbers) if len(tokens) <= 8 and all(numbers) else None
@@ -20883,7 +20888,7 @@ def _printed_beside(content, start, end, labels='מה'):
     """The numbers printed in the brackets next to a citation at ``content[start:end]``: "(ברכות פ"ב מ"ז) <words>
     ... (שם מ"ב)". Words of 2:7 there are the first bracket's quotation, not a proof against the second.
     ``labels``: the letters that stand for the unit's name before its gershayim. None is among them where the
-    bracket before is a bare "(שם)", whose number is not printed."""
+    bracket before is a bare "(שם)", whose number is not printed, and "" where it is "(שם מ"ב)", whose chapter is not."""
     before, after = content[:start], content[end:]
     opened, shut = max(before.rfind('('), before.rfind('[')), max(before.rfind(')'), before.rfind(']'))
     if shut < opened:  # the citation's own bracket
@@ -20891,7 +20896,7 @@ def _printed_beside(content, start, end, labels='מה'):
         opened, shut = max(before.rfind('('), before.rfind('[')), max(before.rfind(')'), before.rfind(']'))
     around = before[opened + 1:shut] if 0 <= opened < shut else ''
     opening = re.search(r'[(\[]([^()\[\]]*)[)\]]', after)
-    found = {None} if re.fullmatch(r'[ ]*שם[ ]*', around) else set()
+    found = {None} if re.fullmatch(r'[ ]*שם[ ]*', around) else {''} if re.match(r'[ ]*ו?שם(?![א-ת])', around) else set()
     for word in re.findall(r"[א-ת][א-ת\"']*", _pa_view(f"{around} {opening[1] if opening else ''}")[0]):
         for number in (word, re.sub(rf"^[{labels}]\"|^[{labels}](?=[א-ת]+\")", '', word)):
             letters = re.sub(r'[^א-ת]', '', number)
