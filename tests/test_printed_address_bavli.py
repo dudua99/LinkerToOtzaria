@@ -174,8 +174,12 @@ class PrintedPageTest(unittest.TestCase):
                           ('במסכת שבת (ברכות ה.)', '')))
         # The chapter also tells a low page from a chapter; "בגמ'" after its number is no name.
         self.assertLinks((('בפ"ק (ברכות ד) אמרו', 'Berakhot 4'), ('בפ"ב בגמ\' (ברכות יד.) אמרו', 'Berakhot 14a')))
-        self.assertLinks((('ובפרק הרואה (ברכות נד.) אמרו', ''),), tagged=())
-        self.assertLinks((('ובפרק הרואה (ברכות נד.) אמרו', 'Berakhot 54a'),), tagged=((2, 10),))
+        # The chapter right before the bracket and the page confirm each other: no tag of the model is
+        # needed. A chapter that does not hold the page, or words between them, still are in doubt.
+        self.assertLinks((('ובפרק הרואה (ברכות נד.) אמרו', 'Berakhot 54a'), ('כדאמרינן בהרואה [ברכות נד.] אמרו', 'Berakhot 54a'),
+                          ('ובפרק הרואה (ברכות ה.) אמרו', ''), ('ובפרק הרואה (שבת נד.) אמרו', ''),
+                          ('ובפרק הרואה (ברכות נד. ועוד)', ''), ('ובפרק הרואה מקום שנעשו (ברכות נד.) אמרו', '')), tagged=())
+        self.assertLinks((('ובפרק הרואה מקום שנעשו (ברכות נד.) אמרו', 'Berakhot 54a'),), tagged=((2, 10),))
 
     def test_another_work_owns_the_page(self):
         for text in ('כתב רש"י (שבת לא.)', 'ועי\' ערוך לנר (מכות טו.) שיטת', 'א) חשוקי חמד (ברכות דף נט.) - "שאלה',

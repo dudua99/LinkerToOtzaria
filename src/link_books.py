@@ -19946,10 +19946,10 @@ def _pa_bavli_lead_fits(bracket, title, ref):
                 continue
             named = _phrase_name_chapters(tail, ref, prefixed=True)
             if named:
-                return any(whole.overlaps(ref) for whole in named) and _pa_bavli_after_chapter(bracket, ref)
+                return any(whole.overlaps(ref) for whole in named) and _pa_bavli_after_chapter(bracket, True)
         if len(words) > 1 and last.startswith('ד') and any(
                 stem in _PHRASE_GENRES for stem in _phrase_unprefixed(words[-2], _PHRASE_GENRE_PREFIXES)):
-            return _pa_bavli_after_chapter(bracket, ref)  # "מתני' דהאומר (קידושין סו:)": a chapter's first word
+            return _pa_bavli_after_chapter(bracket)  # "מתני' דהאומר (קידושין סו:)": a chapter's first word
         return True
     phrase = words[at:]
     while len(phrase) > 1 and _PA_GENRE_RES[3][1].fullmatch(phrase[-1]):
@@ -19974,20 +19974,22 @@ def _pa_bavli_lead_fits(bracket, title, ref):
         return False
     # Two words or more after a chapter that holds the page are the words quoted from it; one word
     # may be the rest of another chapter's name.
-    if named is not None and len(phrase) - named == 1 or not _pa_bavli_after_chapter(bracket, ref):
+    if named is not None and len(phrase) - named == 1 or not _pa_bavli_after_chapter(
+            bracket, named == len(phrase)):
         return False
     return 'chapter' if named is not None else True
 
 
-def _pa_bavli_after_chapter(bracket, ref):
-    """A chapter before the bracket is one more printed word to misread: the model must have seen
-    a citation there, and the bracket hold nothing but the address, on the chapter's own line."""
+def _pa_bavli_after_chapter(bracket, holds_page=False):
+    """A chapter before the bracket is one more printed word to misread: unless it is right there and
+    ``holds_page``, "ביש נוחלין [ב"ב קל"ז ע"ב]", the model must have seen a citation there. The bracket
+    must hold nothing but the address, on the chapter's own line."""
     if re.search(r"ועוד|וכו'", bracket.text[bracket.open:bracket.close]):
         return False
     if re.search(r'\n\s*$', bracket.content[:bracket.raw_open]):
         return False
     lead = max(0, bracket.raw_open - 40)
-    return bracket.tagged is None or any(
+    return holds_page or bracket.tagged is None or any(
         left <= bracket.raw_close and right > lead for left, right in bracket.tagged)
 # == end PA family: bavli ==
 
