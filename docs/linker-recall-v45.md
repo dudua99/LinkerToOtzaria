@@ -56,6 +56,7 @@ alone is either, and is not linked.
 read it as the whole daf 2. The quoted words decide; then `ריש`, which is the first page; then the way the writer prints
 his other pages (`_daf_four_b_custom`): on the same line `ד' כ"ב ע"ב` or `(דף עב)` make it daf 2 and `(כ"ב ב')` makes it
 4b, and so does a book that prints bare sides throughout (`_DAF_BARE_SIDE_BOOKS`). With none of these it is not linked.
+`(דף ד' ב')` is 4b: there `ד'` cannot be the word `דף`.
 The custom is evidence: over the 601 such links of the library, where the quotation decides, it was 4b 146 times
 against 6 in books that print bare sides (101 against 3 with such a page on the line), and 15 against 34 in books
 whose `ד'` is the word `דף`.
@@ -90,11 +91,12 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
 - `בכתובות (פ"ה)` may be the Yerushalmi's or the Tosefta's chapter only where one of them is named right before it; a
   footnote's Yerushalmi is not.
 - `tests/test_printed_rules.py` checks these rules, and the ones on `שם` below, on generated books:
-  random addresses in the Talmuds, Mishnah, Tosefta, Tanakh and Shulchan Arukh, with a resolver that finds nothing, fails,
-  reads rightly or reads in the work it saw last. A link is the printed place; a full address is
+  random addresses in the Talmuds, Mishnah, Tosefta, Tanakh and Shulchan Arukh, some with the tractate only in the words
+  around them, with a resolver that finds nothing, fails, reads rightly, adds another number to the address or reads in the
+  work it saw last. A link is the printed place; a full address is
   linked; brackets, quotes, tags, niqqud, neighbours, batch cuts and checkpoints change nothing;
   an incremental relink equals the full one. `LINKER_RULE_BOOKS` and `LINKER_RULE_SEED` search
-  further than the 300 books of the ordinary run.
+  further than the 450 books of the ordinary run (a third of them where each book is linked many times).
 - Every test starts with empty engine tables (`tests/engine_cache_isolation.py`).
 
 ## Wrong and missing links of the ordinary path (`tests/test_dashed_verse_and_cut_words.py`, `tests/test_other_work_addresses.py`)
@@ -126,6 +128,8 @@ All counts are of the last full run (2,831,110 records).
 
 ### List marks (`bare_letter_misread`, `listed_number_ref`)
 - `(ברכות כא) (ב) השיב`: the second item of a list, not side b.
+- `(שמות יז י ויג)`: the resolver gave verse 10 again to `ויג`, which is verse 13, whether the model tagged it as a
+  number or as a `שם`. Where the chapter has no such verse, the second record is dropped.
 
 ### An address of another work (`other_work_ref`)
 - `responsa_code_misread`: `חת"ס (יו"ד סי' פ"א)`, `בחלק חו"מ סי' ד'`: a responsum, not
@@ -158,6 +162,7 @@ All counts are of the last full run (2,831,110 records).
   and 97 commentary pages move to the book's tractate, 755 and 198 are dropped. It never
   acts when the resolved tractate is named within 200 letters. `התוס' צ"ב` (needs
   explaining), `תוס' י"ט` (Yom Tov), `רש"י מ"ד`, `מ"ט` are no pages, in any book.
+  `(דף מב עמוד א)` is such a page too, here and in `prose_tractate_ref`; `בעמוד ב` alone is not.
   A third tractate named beside the page counts only when it has a Gemara
   (`בענין כלים [כ"ז ע"א]`).
 - The tractate names these rules read leave out two-letter abbreviations: `לעי' [ח' ע"א]`

@@ -3162,8 +3162,12 @@ def process_batch(
                     verse = dashed_verse_misread(rr, ref, content, start, end, context_ref_factory)
                     if verse is None:
                         verse = listed_number_ref(rr, ref, content, start, end, context_ref_factory)
-                    if verse is not None:
+                    if verse is False:  # "(משלי כה ז וצ"ט)": the chapter has no such verse
+                        ref = original_ref = None
+                        misread_dropped = True
+                    elif verse is not None:
                         ref = original_ref = verse
+                if ref is not None and not settled and not text_rebuilt and not misread_dropped:
                     if foreign_code is not None and (
                             foreign_code[0] != line_index or has_raw_part_type(rr, "NAMED")
                             or not ref.normal().startswith(foreign_code[1])):
@@ -3402,7 +3406,6 @@ def process_batch(
                 four_b = daf_four_b_ref(ref, content, start, end, quote_stop, context_ref_factory,
                                         source_title=bk.canonical_he_title, unknown=False)
                 if four_b is False:
-                    refused_pages.add(id(rr))
                     continue  # "ביצה (ד' ב')": daf 4b or 2, and nothing shows which
                 if four_b is not None and four_b is not ref:
                     ref, original_ref = four_b, four_b if ref is original_ref else original_ref
@@ -12033,10 +12036,15 @@ def _bare_letter_anchor(rr, content: str, start: int, end: int):
     parts = getattr(rr.raw_entity, "raw_ref_parts", None) or ()
     if not parts or any(part.type.name != "NUMBERED" for part in parts):
         return None
+    word = _bare_word(content, start, end)
+    return None if word is None else (word, _fp_plain(content[max(0, start - 400):start]))
+
+
+def _bare_word(content: str, start: int, end: int):
     word = re.fullmatch(r"[\s()\[\]{},;]*([א-ת]{1,3})'?[\s()\[\]{},;]*", _fp_plain(content[start:end]))
     if word is None or re.match(r"['.:\u05c3]", _fp_plain(content[end:end + 40])) and _is_canonical_numeral(word[1]):
         return None  # "(כב.)", "(ע':)": a printed daf
-    return word[1], _fp_plain(content[max(0, start - 400):start])
+    return word[1]
 
 
 # The number before a listed one: "(ברכות כז א וב)", "(דברים כד טו וטז)". A closed parenthesis,
@@ -12073,23 +12081,34 @@ def bare_letter_misread(rr, ref, content: str, start: int, end: int) -> bool:
 
 
 def listed_number_ref(rr, ref, content: str, start: int, end: int, ref_factory):
-    """"(דברים כד טו וטז)": the second number of the list is verse 16, not verse 15 again."""
-    bare = _bare_letter_anchor(rr, content, start, end) if ref_factory is not None else None
-    if bare is None or len(bare[0]) < 2 or bare[0][0] != "ו" or not _is_canonical_numeral(bare[0][1:]):
+    """"(דברים כד טו וטז)": the second number of the list is verse 16, not verse 15 again.
+
+    The model tags such a word as a "שם" too. False: the chapter has no such number, and nothing is there.
+    """
+    parts = getattr(rr.raw_entity, "raw_ref_parts", None) or ()
+    if ref_factory is None or not parts or any(part.type.name not in ("NUMBERED", "IBID") for part in parts):
         return None
-    listed = _LISTED_AFTER_RE.search(bare[1])
+    word = _bare_word(content, start, end)
+    lead = _fp_plain(content[max(0, start - 400):start])
+    if word is None or not re.fullmatch(r"ו(?!שם|כו)[א-ת]{1,2}", word) or not _is_canonical_numeral(word[1:]):
+        return None
+    listed = _LISTED_AFTER_RE.search(lead)
     tail = re.search(r"(?<=[ :])(\d+)$", ref.normal())
     if listed is None or tail is None or _bavli_tractate_itself(getattr(ref, "index", None)):
         return None
-    before = re.sub(r"[\"']", "", listed[1])
-    number = _numeral(bare[0][1:])
-    if not _is_canonical_numeral(before) or _numeral(before) != int(tail[1]) or number <= int(tail[1]):
+    before, number, last = re.sub(r"[\"']", "", listed[1]), _numeral(word[1:]), int(tail[1])
+    if not _is_canonical_numeral(before) or _numeral(before) != last or number <= last:
         return None
+    chapter = _LISTED_AFTER_RE.search(lead[:listed.start()]) if len(ref.sections) == 1 else None
+    if chapter is not None and re.sub(r"[\"']", "", chapter[1]) == before:
+        return None  # "(דמאי ב ב וג)" read as chapter 2: the list is of its halakhot
     try:
         listed_ref = ref_factory(f"{ref.normal()[:tail.start()]}{number}")
-    except Exception:
-        return None
-    return listed_ref if listed_ref is not None and target_has_text(listed_ref) else None
+    except Exception as error:
+        if not _is_catalog_miss(error):
+            raise
+        return False
+    return listed_ref if listed_ref is not None and target_has_text(listed_ref) else False
 
 
 # ---- an address of a work that is not the resolved one ----
@@ -12675,7 +12694,7 @@ def page_four_misread(ref, content: str, start: int, end: int, ref_factory, page
 
 _BARE_PAGE_RE = re.compile(
     r"[\s(\[]*(?!שם(?![א-ת])|[ובכדלמ]{0,2}(?:ב\"[קמב]|ר\"ה|מ\"ק)(?![א-ת]))"  # "ב"ק עב" names its tractate
-    r"(?:דף\s*|ד'\s*|ד)?[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?[\s,]*(?:ע\"?[אב]|[.:]|[אב]'?)?[\s\])]*")
+    r"(?:דף\s*|ד'\s*|ד)?[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?(?:[\s,]*(?:ע\"?[אב]|[.:]|[אב]'?)|[\s,]+עמוד [אב]'?)?[\s\])]*")
 # Between the tractate and the bracket: nothing, or the chapter ("בחולין פרק גיד הנשה [").
 _PAGE_LEAD_RE = re.compile(
     r"\s*(?:,\s*)?(?:[בדמו]{0,2}(?:פרק|פ'|פ\"[א-ת]|ר\"פ|ס\"פ|ריש|סוף|שלהי|גמרא|גמ')(?:\s+\S+){0,5}\s*)?")
@@ -14549,6 +14568,8 @@ def daf_four_b_ref(ref, content, start, end, stop, ref_factory, *, first=False, 
     lead = _plain_quotes(_QUOTE_HTML_TAG_RE.sub(' ', content[max(0, start - 40):start])) + ' ' + text[:printed.start()]
     if first or _DAF_TWO_EDGE_RE.search(lead):
         return ref
+    if re.search(r"(?<![א-ת])[ובד]?דף *$", text[:printed.start()]):
+        return four  # "(דף ד' ב')": the word "דף" is printed, and "ד'" is the number
     return {2: ref, 4: four, None: unknown}[_daf_four_b_custom(content, source_title)]
 
 
@@ -19925,6 +19946,8 @@ def _pa_bavli(bracket, pos, prev):
                 continue  # "(ברכות ה ע"א, ו)": a page, or a note's number
             if name is None and prev[2] is not None and first[0] < prev[2] and (first[0] == 2 or not prev[3]):
                 continue  # "(ב"מ קיג, א. ב.)", "(סנהדרין ק', ד.)": still the page before
+            if (last or first)[0] > 176:
+                continue  # "(ברכות פ"ד מ"ג, ש"א א ה)" is I Samuel: Bava Batra, the longest, ends at 176
             readings[end].append((first, last, strength, chapter))
     for end, found in readings.items():
         first, last, strength, chapter = found[0]
@@ -20438,7 +20461,7 @@ def _pa_tanakh(bracket, pos, prev):
     place = _pa_tanakh_place(bracket, at, book)
     if place is None:
         return
-    yield from _pa_tanakh_reading(bracket, pos, book, place, spelling, doubtful=doubtful)
+    yield from _pa_tanakh_reading(bracket, pos, book, place, spelling, doubtful=doubtful, named=True)
 
 
 def _pa_tanakh_after_name(bracket, pos, prev):
@@ -20509,8 +20532,9 @@ def _pa_tanakh_portion_reading(bracket, pos):
     return reading if reading is not None and reading[2]() is not None else None
 
 
-def _pa_tanakh_reading(bracket, pos, book, place, spelling, *, doubtful=False, cited=None):
-    """``cited``: the chapter of the verse that the address goes on from, if it does."""
+def _pa_tanakh_reading(bracket, pos, book, place, spelling, *, doubtful=False, cited=None, named=False):
+    """``named``: the book is printed in this very item; ``cited``: the chapter of the verse that the address goes on
+    from, if it does."""
     end, chapter, verse, last, mark = place
     text, close = bracket.text, bracket.close
     # "(ויקרא כג פרק א)": the first chapter of a commentary on Leviticus 23.
@@ -20528,8 +20552,8 @@ def _pa_tanakh_reading(bracket, pos, book, place, spelling, *, doubtful=False, c
         following = after and _pa_tanakh_number(after['v'])
         if last <= verse or following and following <= last or following and mark in (':', '.'):
             unproven = '?'  # "(ישעיה נב, יג - נג, יב)": from one chapter to the next
-    elif book.partition(' ')[0] in ('I', 'II') and chapter < 3 and mark != 'word' and text[:pos].rstrip(' ').endswith(';') and (
-            _PA_TANAKH_NEXT_MARK_RE.match(text, end, close)):
+    elif not named and book.partition(' ')[0] in ('I', 'II') and chapter < 3 and mark != 'word' and (
+            text[:pos].rstrip(' ').endswith(';') and _PA_TANAKH_NEXT_MARK_RE.match(text, end, close)):
         unproven = '?'  # "[דה"א, י"א, כ"ג; א', כ', ו']": the book's part again
     elif last is None and mark in (',', ' ') and chapter == {'I': 1, 'II': 2}.get(book.partition(' ')[0]):
         after = _PA_TANAKH_NEXT_MARK_RE.match(text, end, close)
@@ -22672,7 +22696,8 @@ def midrash_named_citations(content, taken, ref_factory, *, linker=None, source_
                 continue
         result += links
         if unread is not None and not links and all(
-                _PA_MIDRASH_COUNT_RE.fullmatch(word) or _is_canonical_numeral(re.sub(r"[\"']", '', word))
+                _PA_MIDRASH_COUNT_RE.fullmatch(word)
+                or re.fullmatch(r"[א-ת\"']*", word) and _is_canonical_numeral(re.sub(r"[\"']", '', word))
                 for word in re.findall(r"[^ ,.:;()\[\]-]+", text[open_at + 1:close_at])):
             unread.append((*span, _PA_MIDRASH_TITLES))
     return result

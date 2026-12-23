@@ -537,6 +537,49 @@ class BareLetterTest(OtherWorkCase):
                                     ('ב', [('NUMBERED', 'ב')], 'Berakhot 21')), [('ברכות כא', 'Berakhot 21')])
 
 
+class ListedNumberTest(OtherWorkCase):
+    """The second number of a list: the listed place, False where there is none, None where it is no such number."""
+
+    def read(self, text, anchor, target, kind='IBID', ref_factory=Ref):
+        start = text.index(anchor)
+        ref = Ref(target)
+        found = lb.listed_number_ref(citation(text, anchor, [(kind, anchor)], [ref]), ref, text, start,
+                                     start + len(anchor), ref_factory)
+        return found and found.normal()
+
+    def test_the_listed_number(self):
+        for kind in ('NUMBERED', 'IBID'):  # the model tags "ויח" as a "שם" too
+            self.assertEqual(self.read('(ויקרא כג יד ויח)', 'ויח', 'Leviticus 23:14', kind), 'Leviticus 23:18')
+        self.assertEqual(self.read('(אסתר א וה)', 'וה', 'Esther 1'), 'Esther 5')
+
+    def test_a_number_the_chapter_does_not_have(self):
+        self.assertIs(self.read('(ויקרא כג יד וצט)', 'וצט', 'Leviticus 23:14'), False)
+
+    def test_other_words_stay(self):
+        for text, anchor, target in (
+            ('(ויקרא כג יד ושם)', 'ושם', 'Leviticus 23:14'), ('(אסתר ה וכו)', 'וכו', 'Esther 5'),
+            ('(ויקרא כג יח ויד)', 'ויד', 'Leviticus 23:18'),  # goes back
+            ('(ויקרא כג יד ויח)', 'ויח', 'Leviticus 23:32'),  # read from another place than the number before it
+            ('(דמאי ב ב וג)', 'וג', 'Mishnah Demai 2'),  # halakhot 2 and 3 of chapter 2
+            ('(ברכות כא וכב)', 'וכב', 'Berakhot 21'),
+        ):
+            with self.subTest(text=text, target=target):
+                self.assertIsNone(self.read(text, anchor, target))
+
+    def test_a_failure_that_is_no_missing_place_is_raised(self):
+        def broken(_text):
+            raise ConnectionError
+        with self.assertRaises(ConnectionError):
+            self.read('(ויקרא כג יד ויח)', 'ויח', 'Leviticus 23:14', ref_factory=broken)
+
+    def test_the_records_of_a_list(self):
+        first = 'ויקרא כג יד', [('NAMED', 'ויקרא'), ('NUMBERED', 'כג'), ('NUMBERED', 'יד')], 'Leviticus 23:14'
+        for text, second, expected in (('(ויקרא כג יד ויח)', 'ויח', [('ויח', 'Leviticus 23:18')]), ('(ויקרא כג יד וצט)', 'וצט', [])):
+            with self.subTest(text=text):
+                self.assertEqual(self.links(text, first, (second, [('IBID', second)], 'Leviticus 23:14')),
+                                 [('ויקרא כג יד', 'Leviticus 23:14'), *expected])
+
+
 class MarkedPortionTest(OtherWorkCase):
     NAMES = {'כי תצא': 'Deuteronomy 21', 'אחרי מות': 'Leviticus 16', 'ויצא': 'Genesis 28'}
     PORTIONS = {'Deuteronomy 21': 'לא תחבול בגד אלמנה וזכרת כי עבד היית', 'Leviticus 16': 'כתנת בד קדש ילבש ומכנסי בד',
