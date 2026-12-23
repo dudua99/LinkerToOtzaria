@@ -2873,6 +2873,8 @@ def process_batch(
         misread_sides = set()  # id of a "(שם ע"ב)" read as page 72: the bracket is read again below
         printed_sites = None  # printed_bracket_sites, read once per line when first needed
         site_spans = []  # (index in records, its own span) of a record shown over a printed site
+        named_readings = None  # what the books printed before the line's brackets make of them, when first needed
+        named_books = set()  # id of a citation read in such a book: the resolver has not seen that address
         citations = list(recoverable_citations(linker, doc.resolved_refs, content, relative_source,
                                                context_ref_factory))
         citation_starts = sorted(rr.raw_entity.span.range[0] for rr in citations)
@@ -3014,7 +3016,24 @@ def process_batch(
                     last_ref = None
                 start, end = rr.raw_entity.span.range
                 misread_dropped = work_replaced = False
-                if ref is not None and alias_ref is None and not text_rebuilt:
+                # "דנחמיה (ט יא)" read as Exodus 9:11 from Sefaria's history: the book printed before the
+                # bracket governs its numbers (named_book_ref), and every check below judges that reading.
+                named_book = refuted_book = None
+                if (dh_retry is None and alias_ref is None and not failed and not text_rebuilt
+                        and context_ref_factory is not None and re.search(r'[(\[][^()\[\]]*$', content[:start + 1])):
+                    if named_readings is None:
+                        named_readings = [found for read in (tanakh_name_before_citations, mishnah_named_citations)
+                                          for found in read(content, (), context_ref_factory, linker=linker,
+                                                            source_title=bk.canonical_he_title,
+                                                            source_ref=relative_source)]
+                    named_book = named_book_ref(content, start, end, ref, named_readings)
+                if named_book is not None:
+                    refuted_book = getattr(getattr(ref, "index", None), "title", None)
+                    ref = original_ref = named_book[2]
+                    named_books.add(id(rr))
+                    work_replaced = True
+                settled = alias_ref is not None or named_book is not None  # by what is printed
+                if ref is not None and not settled and not text_rebuilt:
                     # "סק"ט" read as ק"ט: note 109 instead of 9 (otzaria#7642 QA).
                     misread = hundred_note_misread(ref, content[start:end], context_ref_factory, relative_source,
                                                    _QUOTE_HTML_TAG_RE.sub(" ", content[max(0, start - 40):start]),
@@ -3025,7 +3044,7 @@ def process_batch(
                         misread_dropped = True
                     elif misread is not None:
                         ref = original_ref = misread
-                if ref is not None and alias_ref is None and not text_rebuilt and not misread_dropped:
+                if ref is not None and not settled and not text_rebuilt and not misread_dropped:
                     verse = dashed_verse_misread(rr, ref, content, start, end, context_ref_factory)
                     if verse is None:
                         verse = listed_number_ref(rr, ref, content, start, end, context_ref_factory)
@@ -3059,7 +3078,7 @@ def process_batch(
                         misread_dropped = True
                     elif other is not None:
                         ref = original_ref = other
-                if ref is not None and alias_ref is None and not text_rebuilt and not misread_dropped:
+                if ref is not None and not settled and not text_rebuilt and not misread_dropped:
                     # "(ב"ק ד' מ"א)" read as Mishnah 4:1 is daf 41; "זבחים (י"א א', י"ג ב')"
                     # folded into Zevachim 17b prints no such amud (its members are split
                     # in recoverable_citations when they can be).
@@ -3299,6 +3318,14 @@ def process_batch(
                         or base_commentary_quote_ref(
                             ref, content, open_at, close_end, relative_source, context_ref_factory)
                         if alias_ref is not None and relative_source is not None else None)
+                if named_book is not None:
+                    # As for a new link of these rules (below).
+                    display_ref = _pa_tanakh_under_heading(
+                        heading_labels.get(line_index) if heading_labels else None, ref, content, *named_book[:2],
+                        context_ref_factory)
+                    if display_ref is None or cites_own_location(display_ref, relative_source):
+                        continue
+                    label_owned = display_ref is not ref
                 # A parenthesized Hebrew number opening a line is its structural
                 # marker, not a citation (for example "(נח)" as Parashat Noach).
                 if end <= marker_end:
@@ -3374,7 +3401,7 @@ def process_batch(
                     # "בפ"ק דפסחים": the Bavli chapter, narrowed to the segment its quotation
                     # proves. Display only, like the daf narrowing: Sefaria's Mishnah
                     # chapter stays the citation and the "שם" antecedent.
-                    if getattr(getattr(ref, "index", None), "title", "").startswith("Mishnah "):
+                    if named_book is None and getattr(getattr(ref, "index", None), "title", "").startswith("Mishnah "):
                         # "בירושלמי (פ"ק דפאה ופ"ק דחגיגה)": the list goes on in the Yerushalmi.
                         listed_after = records[-1] if records and records[-1].line_index == line_index else None
                         bavli_display = mishnah_chapter_as_bavli(
@@ -3561,6 +3588,8 @@ def process_batch(
                                antecedent if own_ibid else None if ownership_base_repaired else ref)
                 if tanakh_relative is not None:
                     history_ref = tanakh_relative[2]  # the verse, also under a self display
+                if named_book is not None and getattr(ref.index, "base_text_titles", None):
+                    history_ref = None  # "ברש"י ישעיה (י, ו)": no address a "שם" goes on from
                 if commentary_relative is not None:
                     # Like a text-rebuilt citation: Sefaria's own "שם" history never saw it,
                     # so it must not exempt a following ibid from its proof.
@@ -3651,7 +3680,8 @@ def process_batch(
                     last_ref = recovered_citation = history_ref
                 if bavli_display is not None and target_ref == ref.normal():
                     target_ref = bavli_display.normal()
-                if target_ref == ref.normal() and relative_direction is None and local_target_ref is None:
+                if (named_book is None and target_ref == ref.normal() and relative_direction is None
+                        and local_target_ref is None):
                     # "בתוספתא דב"ק (פ"ט ה"ה)": the edition and the halakhah the writer cites.
                     edition = tosefta_edition_ref(
                         ref, content, start, end, context_ref_factory, stop=quote_stop,
@@ -3718,6 +3748,10 @@ def process_batch(
                         target_ref, relative_direction = decision.normal(), None
                         edition = None  # a refused Tosefta edition is no longer what is linked
                         site_span = (site[0], site[1])
+                if named_book is not None:
+                    site_span = named_book[:2]
+                    if refuted_book is not None and history_ref is not None:
+                        correction = (refuted_book, history_ref)
                 if (correction is None and rebased_from is not None and history_ref is not None
                         and correction_before is not None
                         and history_ref.index.title == correction_before[1].index.title):
@@ -3895,7 +3929,7 @@ def process_batch(
             if known is not None:
                 rr, base, owned = known
                 marks.append((record, _PrintedMark(
-                    *span, base, owned, not getattr(rr, "text_rebuilt", False),
+                    *span, base, owned, not getattr(rr, "text_rebuilt", False) and id(rr) not in named_books,
                     has_raw_part_type(rr, "IBID") and not has_raw_part_type(rr, "NAMED"))))
             elif context_ref_factory is not None:
                 try:
@@ -20258,6 +20292,36 @@ def tanakh_name_before_citations(content, taken, ref_factory, *, linker=None, so
                 continue  # "בתהלים (קיט)" may hold a note's number
             result.append((raw_start, raw_end, ref))
     return result
+
+
+def named_book_ref(content, start, end, ref, readings):
+    """(start, end, Ref) of a citation that is only the numbers of a bracket, in the book printed right before it.
+
+    "דנחמיה (ט יא)", "תנן בנגעים (פ"ב מ"ה)": the model tags the numbers alone, and the resolver reads them in the
+    work cited last, here Exodus or Nedarim. ``readings``: what the rules for a book named before its bracket read
+    on the line (tanakh_name_before_citations, mishnah_named_citations); where they abstain, or read the same book
+    or tractate as ``ref`` (None: the resolver could not choose), the citation stays as it is: None.
+    """
+    def opened(until):
+        return max(content.rfind('(', 0, until), content.rfind('[', 0, until))
+    found = next((reading for reading in readings if reading[0] < end and start < reading[1]
+                  and start >= max(opened(reading[1]), 0)), None)
+    if found is None:
+        return None
+    if ref is None:
+        return found
+    if _named_books(ref) & _named_books(found[2]):
+        return None
+    tokens = quote_after_citation(content, found[1])
+    if _qe_holds_run(tokens, ref) and not _qe_holds_run(tokens, found[2]):
+        return None  # the words quoted are at the resolver's place
+    return found
+
+
+def _named_books(ref):
+    """The books and tractates a Ref is in or comments on, whatever the work ("Tosefta Negaim" is Negaim)."""
+    titles = {ref.index.title, *(getattr(ref.index, 'base_text_titles', None) or ())}
+    return {_pi_mishnah_titles().get(title, (None, title))[1] for title in titles}
 
 
 def _pa_tanakh_quoted(bracket, ref):

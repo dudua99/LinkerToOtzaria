@@ -4,6 +4,7 @@
 wrong link is worse than none: every form that has a second reading, or that the words
 beside it speak against, must stay unlinked.
 """
+import re
 import types
 import unittest
 from unittest import mock
@@ -315,6 +316,33 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         self.assertEqual(self.batch('כדכתיב בישעיה (יז, ה)', [
             ('בישעיה (יז, ה)', [('NAMED', 'ישעיה'), ('NUMBERED', 'יז'), ('NUMBERED', 'ה')], ['Isaiah 17:5'])]),
             [('בישעיה (יז, ה)', 'Isaiah 17:5')])
+
+    def test_the_book_before_the_bracket_governs_the_models_numbers(self):
+        """"בישעיה (י, ו)", of which the model tagged "(י, ו)" and the resolver read it in the book cited last."""
+        mock.patch.object(lb, '_qe_target', lambda ref: lb._QuoteTarget(
+            [(key, lb.hebrew_quote_words(VERSES[key])) for key in ref.keys()])).start()
+
+        def cited(anchor, *refs, sham=()):
+            numbers = [('NUMBERED', number) for number in re.findall('[א-ת]+', anchor) if number not in sham]
+            return anchor, [*(('IBID', word) for word in sham), *numbers], list(refs)
+        here = [('בישעיה (י, ו)', 'Isaiah 10:6')]
+        for text, refs, expected in (
+                ('כמבואר בישעיה (י, ו) ועיין', ['I Kings 8:12'], here),
+                ('כמבואר בישעיה (י, ו) בגוי חנף אשלחנו', ['Proverbs 25:10'], here),
+                ('כמבואר בישעיה (י, ו) ועיין', ['Genesis 1:20', 'I Kings 8:12'], here),  # the resolver could not choose
+                ('כמבואר בישעיה (י, ו) ועיין', ['Isaiah 17:6'], [('(י, ו)', 'Isaiah 17:6')]),  # the same book
+                ('כמבואר בישעיה (י, ו) מזמור שיר ליום השבת', ['Psalms 92:1'], [('(י, ו)', 'Psalms 92:1')]),
+                ('כמבואר בסימן (י, ו) ועיין', ['I Kings 8:12'], [('(י, ו)', 'I Kings 8:12')])):
+            with self.subTest(text=text, refs=refs):
+                self.assertEqual(self.batch(text, [cited('(י, ו)', *refs)]), expected)
+        self.assertEqual(self.batch('כמבואר בישעיה (יז, ה; י, ו) דבר', [
+            cited('(יז, ה', 'Judges 17:8'), cited('י, ו)', 'I Kings 8:12')]),
+            [('בישעיה (יז, ה', 'Isaiah 17:5'), ('י, ו', 'Isaiah 10:6')])
+        # The next "שם" goes on from the printed book, whether the resolver left it or read it in the refuted one.
+        text, first = 'כמבואר בישעיה (יז, ה) דבר, ועוד (שם ז) דבר', cited('(יז, ה)', 'Judges 17:8')
+        self.assertEqual(self.batch(text, [first]), [('בישעיה (יז, ה)', 'Isaiah 17:5'), ('שם ז', 'Isaiah 17:7')])
+        self.assertEqual(self.batch(text, [first, cited('(שם ז)', 'Judges 17:7', sham=['שם'])]),
+                         [('בישעיה (יז, ה)', 'Isaiah 17:5'), ('(שם ז)', 'Isaiah 17:7')])
 
 
 if __name__ == '__main__':

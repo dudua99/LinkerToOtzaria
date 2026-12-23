@@ -334,6 +334,27 @@ class PrintedMishnahAddressTest(unittest.TestCase):
         self.assertEqual(links(), [('ערלה פ"ב מי"א', "Mishnah Orlah 2:11"),
                                    ('ובמסכת בכורים (פ"א מ"ד)', "Mishnah Bikkurim 1:4")])
 
+    def test_the_tractate_before_the_bracket_governs_the_models_numbers(self):
+        """"בנגעים (פ"ב מ"ה)", of which the model tagged "(פ"ב מ"ה)" and the resolver read it in the tractate cited last."""
+        def links(text, *refs):
+            anchor = text[text.index("("):text.index(")") + 1]
+            cited = citation(text, anchor, [("NUMBERED", part) for part in anchor.strip("()").split()], refs)
+            linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=[cited])])
+            return [(text[r.start:r.end], r.target_ref) for r in lb.process_batch(
+                linker, lb.BookKey("DictaToOtzaria", "x"), [(5, text, None)], lambda *_: None,
+                context_ref_factory=Ref)[0]]
+        nedarim = Ref("Mishnah Nedarim 2:5")
+        self.assertEqual(links('תנן בנגעים (פ"ב מ"ה) כל הנגעים', nedarim), [('בנגעים (פ"ב מ"ה)', "Mishnah Negaim 2:5")])
+        self.assertEqual(links('בתוספתא דנגעים (פ"ב) דבר', Ref("Mishnah Nedarim 2")),
+                         [('דנגעים (פ"ב)', "Tosefta Negaim 2")])
+        # The same tractate, whatever the work: "פירוש המשנה" may be the meaning of the mishnah.
+        for text in ('נראה שזה פירוש המשנה בנדרים (פ"ב מ"ה) דבר', 'בתוספתא דנדרים (פ"ב מ"ה) דבר'):
+            with self.subTest(text=text):
+                self.assertEqual(links(text, nedarim), [('(פ"ב מ"ה)', "Mishnah Nedarim 2:5")])
+        # The words quoted are at the resolver's place.
+        text = 'בנגעים (פ"א מ"ט) בין האולם ולמזבח מקודש ממנה שאין בעלי מומין'
+        self.assertEqual(links(text, Ref("Mishnah Kelim 1:9")), [('(פ"א מ"ט)', "Mishnah Kelim 1:9")])
+
     def test_a_place_that_does_not_exist_rejects_nothing(self):
         text = "והקנאה (אבות ד, כב) יפה שעה אחת בתשובה ומעשים טובים"
         guess = Ref("Pirkei Avot 4:22")
