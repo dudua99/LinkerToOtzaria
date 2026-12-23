@@ -24582,14 +24582,6 @@ def _pi_family(place, key):
     return family
 
 
-_PI_SAME_SUGYA = 5  # pages: "(שבת קכא.) ... [יבמות ק"כ ע"א] ... [שם קכ"א ע"א]" is Yevamot
-
-
-def _pi_page_of(ref):
-    """The daf of a link to the Gemara or to a commentary on it, by its number alone."""
-    return (ref.sections[0] + 1) // 2
-
-
 def _pi_links(bracket, place, doubt):
     """[(start, end, Ref or None, Ref or None)] of a bracket that opens with "שם" after ``place``, in the view's
     offsets: what each address goes to, and what it says before the doubt is weighed; [] when it does not parse."""
@@ -24836,7 +24828,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         if his and found and found[0][2] is None:
             # "(סוטה ז.) ... וכתב רש"י (שם ח.)" names no other place: it is Rashi there, or nothing.
             of_him = _pi_links(bracket, walk.place, walk.place.doubt)
-            if of_him[0][2] is not None and _pi_key(of_him[0][2]) is None:
+            if of_him[0][2] is not None and _pi_key(of_him[0][2]) is None and not page_of_another(bracket):
                 found = of_him
         if walk.verse is not None and _pi_key(walk.place.ref)[0] != 'tanakh' and not _pi_alone(bracket) and not (
                 found and found[0][2] is not None and _pi_proved(bracket, found[0][2])):
@@ -24849,13 +24841,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             # "בפ' כל הנשבעין (שבועות דף מז.) ... בפרק השואל (ב"מ דף צז:) ... ור"א פליג עליה (שם מח.) וקאמר יורשין נשבעין":
             # the tractate discussed, past one cited on the way.
             page = _pi_links(bracket, elder, 3)
-            if page and page[0][2] is not None:
-                found = page
-            elif (page and page[0][3] is not None and elder.ref is walk.elder_named and _pi_page_of(page[0][3]) == _pi_page_of(elder.ref)
-                  and (_pi_key(walk.place.ref)[0] != 'bavli' or abs(_pi_page_of(elder.ref) - _pi_page_of(walk.place.ref)) > _PI_SAME_SUGYA)):
-                # "(ב"מ צז:) ... (כתובות יב:) ... (שם צז.)": the very page printed, and not one near the last.
-                page = _pi_links(bracket, elder, elder.doubt)
-                found = page if page and page[0][2] is not None else found
+            found = page if page and page[0][2] is not None else found
         return found, [found[0][3]] if found and found[0][3] is not None else []
 
     def own_name_alone(bracket, stop):
@@ -24865,6 +24851,15 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             return False
         between = _pa_view(_PA_FOOTNOTE_RE.sub(' ', content[walk.read_to:stop]))[0].rstrip(' ([')
         return between.endswith(owner.word) and not names_another_work(between[:-len(owner.word)])
+
+    def page_of_another(bracket):
+        """Whether the line prints the page of "(שם צז.)" with another tractate before: "תוס' (ב"מ צז:) ... (כתובות יב:)
+        ... תוס' (שם צז.)" may be either."""
+        words = re.findall(r'[א-ת]+', re.sub(r'["\']', '', bracket.text[_pi_opening(bracket).end():bracket.close]))
+        page = next((word for word in words if word != 'דף'), None)
+        return any(page in re.findall(r'[א-ת]+', re.sub(r'["\']', '', one)) and any(
+                       title != walk.place.ref.index.title for title, _ in _printed_tractates(one, _tractate_names()))
+                   for one in re.findall(r'[(\[]([^()\[\]]*)[)\]]', _pa_view(content[:walk.read_to])[0]))
 
     def passed_over(ref, stop):
         return _pi_passed_over(ref, content[walk.read_to:stop])
@@ -24955,8 +24950,6 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         if now.ref is not None and _pi_key(now.ref) is not None:
             spot = _PrintedPlace(line_index, now.ref, now is not mark or not mark.seen, 2 if mark.owned else 0, label)
         walk.move(spot or walk.lost(now.ref, mark.seen), max(mark.end, walk.read_to))
-        if spot is not None and not mark.ibid:
-            walk.named = spot.ref
         page = now.ref and _pi_commented_page(now.ref, ref_factory)
         walk.page = page and (*page, mark.end)
         return now
@@ -25098,14 +25091,12 @@ class _PrintedWalk:
         self.note = self.outside = self.inside = None  # ``inside``: the place where the note began
         self.verse = None  # the last place of Tanakh cited in the line
         self.elder = None  # the last page of the Gemara cited in the line before the tractate cited last
-        self.named = self.elder_named = None  # the last Ref printed with its book's name; and what it was for ``elder``
         self.page = None  # the last page cited in the line, of the Gemara or a commentary: (*_pi_commented_page, its end)
 
     def move(self, place, read_to):
         if (place is not None and self.place is not None and not self.place.unplaced
                 and (_pi_key(self.place.ref) or ('',))[0] == 'bavli' and place.ref.index.title != self.place.ref.index.title):
             self.elder = self.place
-            self.elder_named = self.named
         self.place, self.read_to = place, read_to
         if place is not None and not place.unplaced and (_pi_key(place.ref) or ('',))[0] == 'tanakh':
             self.verse = place
@@ -25142,13 +25133,13 @@ class _PrintedWalk:
             if self.place is not None:
                 self.place = self.place._replace(doubt=self.doubt(content, note[0]))
             self.outside = self.place
-            self.earlier = self.verse, self.elder, self.named, self.elder_named
+            self.earlier = self.verse, self.elder
         elif self.place is not self.inside and self.place is not None:
             # The note cited something, and the resolver's "שם" in the text would go on from there.
             self.outside = (self.outside._replace(unseen=True) if self.outside is not None else
                             _PrintedPlace(self.line, self.place.ref, True, 3, self.label))
         self.place, self.page = self.outside, None
-        self.verse, self.elder, self.named, self.elder_named = self.earlier  # what a note cites stays in it
+        self.verse, self.elder = self.earlier  # what a note cites stays in it
         self.read_to = self.note[1] if note is None else note[0]
         if note is not None and self.place is not None:
             self.place = self.place._replace(doubt=max(self.place.doubt, 2))

@@ -418,8 +418,6 @@ class Writer:
     def ibid(self, text):
         place, rng = self.place, self.rng
         address = random_address(rng, place.title)
-        while place.title in PAGES and re.search(rf'(?<![א-ת])(?:{numeral(address.first)}|{numeral(address.first, bare=True)})(?![א-ת])', text):
-            address = random_address(rng, place.title)  # a page printed before with another tractate would be that one
         if rng.random() < .2:
             return self.printed(text, [('שם', place, 'ibid')])
         if address.title not in PAGES and address.second and rng.random() < .4:
@@ -949,6 +947,17 @@ class OwnedAddressTest(Library):
             ('וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}; {שם ז, ח=>Genesis 7:8})', 'Rashi on Genesis 6:6', 'Rashi on Genesis 7:8'),
             ('והמאירי [{ברכות ל ע"ב=>Berakhot 30b}] כתב', 'Meiri on Berakhot 30b'),
             ('שנאמר ({בראשית ו, ו=>Genesis 6:6})', 'Genesis 6:6'))
+
+    def test_a_writer_right_before_the_sham_is_no_other_place(self):
+        table = {title: {'רש"י': (f'Rashi on {title}',)} for title in ('Sotah', 'Shabbat')}
+        mock.patch.object(lb, '_pa_commentaries', lambda: (table, frozenset(), frozenset())).start()
+        mock.patch.dict(PAGES, {f'Rashi on {title}': PAGES[title] for title in table}).start()
+        for text, expected in (('(סוטה ז.) דבר ועוד. וכתב רש"י (שם ח.) דבר', 'Rashi on Sotah 8a'),
+                               ('(סוטה ח.) ועיין (סוטה ז.) ועוד. וכתב רש"י (שם ח.) דבר', 'Rashi on Sotah 8a'),
+                               ("תוס' (שבת ח.) דבר ועיין (סוטה ז.) ועוד. וכתב רש\"י (שם ח.) דבר", 'Sotah 7a'),  # of which tractate?
+                               ('(סוטה ז.) דבר ובשבת אמרו. וכתב רש"י (שם ח.) דבר', 'Sotah 7a')):
+            with self.subTest(text=text):
+                self.assertEqual(self.targets(text)[-1], expected)
 
     def test_the_source_quoted_before_the_bracket_keeps_it(self):
         line = f'שהביא רש"י {words("Genesis 6:6")} ({{בראשית ו, ו=>Genesis 6:6}})'

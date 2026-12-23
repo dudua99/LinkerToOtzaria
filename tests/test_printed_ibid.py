@@ -524,15 +524,6 @@ class OlderCitationTest(Fixture):
             with self.subTest(ibid=ibid, quoted=quoted):
                 self.assertEqual(self.targets(text.format(ibid)), ['Shabbat 31a', 'Sotah 7a', expected])
 
-    def test_the_very_page_printed_before_another_tractate(self):
-        for text, expected in (('אמרו (שבת לא ע"א) ועיין (סוטה ז.) ועוד (שם לא:) דבר', 'Shabbat 31b'),
-                               ('אמרו (שבת לא ע"א) ועיין (סוטה כט.) ועוד (שם לא:) דבר', 'Sotah 31b'),  # near the last page
-                               ('אמרו (שבת לא ע"א) ועיין (סוטה ז.) ועוד (שם לב:) דבר', 'Sotah 32b'),
-                               ('אמרו (שבת י:) ועוד (שם לא ע"א) ועיין (סוטה ז.) ועוד (שם לא:) דבר', 'Sotah 31b'),  # itself a "שם"
-                               ('אמרו (סוטה ז.) דבר<i class="footnote">ועיין (שבת לא ע"א) ועוד (כתובות ח.)</i> ועוד (שם לא:) דבר', 'Sotah 31b')):
-            with self.subTest(text=text):
-                self.assertEqual(self.targets(text)[-1], expected)
-
     def test_a_lone_ibid_goes_on_from_a_siman_the_resolver_read(self):
         """The unplaced address before the siman does not matter after it."""
         siman = NS(index=NS(title='Shulchan Arukh, Orach Chayim', categories=['Halakhah'], base_text_titles=[]),

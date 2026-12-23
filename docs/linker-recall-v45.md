@@ -242,10 +242,8 @@ All counts are of the last full run (2,831,110 records).
 - `(במדבר ה, ג) ... (מכות יג.) ... (שם ב)` is the verse cited before the page only where its own words, three or more, stand
   beside the bracket. So too the page of the tractate discussed, past another one cited on the way (`(שבועות מז.) ... (ב"מ צז:)
   ... (שם מח.)`), when the words quoted are not on the page of the last one; `(שם ע"ב)` is always the other side of the last page.
-  The very page printed with that tractate's name needs no quotation (`(ב"מ צז:) ... (כתובות יב:) ... (שם צז.)`), unless it is within
-  five pages of the last one.
 - `(סוטה ז.) ... וכתב רש"י (שם ח.)`: a writer named right before the bracket is no other place on the way. The link is to his own text
-  there, or there is none.
+  there, or there is none. None too where the line prints the same page with another tractate before it.
 - `(שם; רמ"א יו"ד רמב, טז)`, `(שם ט., סוטה ח.)`: each item between semicolons is read as if it stood in a bracket of its own,
   for a new link and for the resolver's; after a comma, only a `שם` with an address of its own (`(שם, סוטה ח.)` is there, in Sotah).
 - `(שם לג ע"ב)` that the resolver took from an older book, because it failed on the address before it or never saw it, and that
