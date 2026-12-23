@@ -313,6 +313,16 @@ class TextReadingCacheTest(unittest.TestCase):
                 if 'א' <= mark <= 'ת' or mark in '()😀':
                     self.assertEqual(content[offset], mark)
 
+    def test_a_long_run_of_spaces_is_read_once(self):
+        # Neighbouring optional spaces must not share a run between them: that is cubic in its length.
+        spaces = ' ' * 20_000
+        self.assertIsNone(lb._PA_CAPTION_AFTER_RE.match(spaces + '!'))
+        self.assertIsNone(lb._PAGE_LEAD_RE.fullmatch(spaces + '!'))
+        for text in (' ד"ה וכי', ' , ( ד"ה וכי', '[סוף תוד"ה וכי', ', בד"ה וכי'):
+            self.assertIsNotNone(lb._PA_CAPTION_AFTER_RE.match(text), text)
+        for text in ('', ' , ', ' בפרק קמא ', ", גמ'"):
+            self.assertIsNotNone(lb._PAGE_LEAD_RE.fullmatch(text), text)
+
     def test_a_caller_cannot_change_what_the_next_one_reads(self):
         content = 'כמו שכתבו התוספות בברכות (ד ע"א) ד"ה וכי'
         start = content.index('בברכות')

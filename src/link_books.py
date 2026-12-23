@@ -12449,7 +12449,7 @@ _BARE_PAGE_RE = re.compile(
     r"(?:דף\s*|ד'\s*|ד)?[א-ת]{1,2}(?:\"[א-ת]|'|[א-ת])?[\s,]*(?:ע\"?[אב]|[.:]|[אב]'?)?[\s\])]*")
 # Between the tractate and the bracket: nothing, or the chapter ("בחולין פרק גיד הנשה [").
 _PAGE_LEAD_RE = re.compile(
-    r"\s*,?\s*(?:[בדמו]{0,2}(?:פרק|פ'|פ\"[א-ת]|ר\"פ|ס\"פ|ריש|סוף|שלהי|גמרא|גמ')(?:\s+\S+){0,5})?\s*")
+    r"\s*(?:,\s*)?(?:[בדמו]{0,2}(?:פרק|פ'|פ\"[א-ת]|ר\"פ|ס\"פ|ריש|סוף|שלהי|גמרא|גמ')(?:\s+\S+){0,5}\s*)?")
 
 
 _SOME_DAY_RE = re.compile(r"(?:כל|כולי|האי|ההוא|חד|תריסר)\s+$")  # "זוזי בפשיטא כל יומא (ס"ט:)"
@@ -19133,7 +19133,7 @@ def _pa_commentary_ref(title, base, bracket):
     return None
 
 
-_PA_CAPTION_AFTER_RE = re.compile(r'\s*,?\s*[(\[]?\s*(?:ב?(?:סוף|ריש)\s+)?ו?[בס]{0,2}(?:תו?|ר)?ד"ה\s+')
+_PA_CAPTION_AFTER_RE = re.compile(r'\s*(?:,\s*)?(?:[(\[]\s*)?(?:ב?(?:סוף|ריש)\s+)?ו?[בס]{0,2}(?:תו?|ר)?ד"ה\s+')
 
 
 def _pa_caption(bracket, owner):
