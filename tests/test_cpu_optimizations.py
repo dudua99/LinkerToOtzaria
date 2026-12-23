@@ -271,5 +271,93 @@ class CitationOnlyBuilderTest(unittest.TestCase):
                     lb.process_book_checkpointed(*args, ibid_context=lb.IbidContext(), **kwargs)
 
 
+class TextReadingCacheTest(unittest.TestCase):
+    """What the mapping stage keeps between questions is a pure reading of text: it equals a plain computation."""
+
+    WORDS = ('לא', 'אין', 'שנים', 'עשר', 'עשרים', 'וארבעה', 'נימא', 'משתבחין', 'הסכין', 'והמזוזה', 'א', 'דתנן', 'מבואה')
+
+    def test_quote_target_keys_match_a_word_by_word_index(self):
+        rng = random.Random(5)
+        for _ in range(300):
+            segments = [(f'Page:{k}', tuple(rng.choices(self.WORDS, k=rng.randint(0, 9)))) for k in range(rng.randint(1, 6))]
+            target = lb._QuoteTarget(segments)
+            places, seg_of, negations = {}, [], set()
+            for k, (_, words) in enumerate(segments):
+                for word in lb._qe_merge_numerals(words):
+                    for form in lb._qe_target_forms(word):
+                        places.setdefault(form, set()).add(len(seg_of))
+                    if word in lb._QE_NEGATIONS:
+                        negations.add(len(seg_of))
+                    seg_of.append(k)
+            self.assertEqual((target.seg_of, target.size, target.negations), (seg_of, len(seg_of), negations))
+            forms = [*places, 'missing']
+            for asked in ([form] for form in forms):
+                self.assertEqual(target.places(asked), sorted(places.get(asked[0], ())))
+            self.assertEqual(target.places(forms), list(range(len(seg_of))))
+
+    def test_a_run_of_tanakh_is_found_where_a_scan_finds_it(self):
+        rng = random.Random(8)
+        index = lb._skeleton_index_from({
+            title: [(f'{title} 1:{verse}', ' '.join(rng.choices('אב גד אבג ד הו'.split(), k=rng.randint(1, 6))))
+                    for verse in range(1, 40)] for title in ('Genesis', 'Exodus')})
+        words = index.corpus.split()
+        runs = ['', '  ', 'אב', ' אב', ' אב  גד ', ' | ', ' זר ', ' אב זר ']
+        for _ in range(500):
+            at = rng.randrange(len(words))
+            runs.append(f" {' '.join(words[at:at + rng.randint(1, 4)])} ")
+            runs.append(f" {' '.join(rng.choices(words, k=rng.randint(1, 3)))} ")
+        for run in runs:
+            starts = [at for at in range(len(index.corpus)) if index.corpus.startswith(run, at)] if run else []
+            with self.subTest(run=run):
+                self.assertEqual(index.holds(run), run in index.corpus)
+                if run:
+                    self.assertEqual(list(index._places(run)), starts)
+                    self.assertEqual([index.occurrences(run, limit) for limit in (0, 3)],
+                                     [min(len(starts), limit + 1) for limit in (0, 3)])
+
+    def test_only_a_vocalized_object_pronoun_is_respelled(self):
+        for text, words in (('אֹתָם', ('אותם',)), ('אַתֶּם', ('אתם',)), ('וְאֹתוֹ אֹתוֹ', ('ואתו', 'אותו')), ('אֹתוֹתֵיכֶם', ('אתותיכם',)),
+                            ('<b>א</b>ֹתָהּ', ('א', 'תה')), ('אֹ֖תָהּ־אֹתָן', ('אותה', 'אותן')), ('אהל אֹהֶל', ('אהל', 'אהל'))):
+            with self.subTest(text=text):
+                self.assertEqual(lb.hebrew_quote_words(text), words)
+
+    def test_line_view_keeps_every_offset(self):
+        rng = random.Random(6)
+        pieces = ('א', 'ב ', '<b>', '</b>', '<br>', '&nbsp;', '&quot;', "''", '\u05b8', '\u200f', '\u05be', '😀', '(', ')', '<', '&')
+        for _ in range(300):
+            content = ''.join(rng.choices(pieces, k=rng.randint(0, 25)))
+            text, at = lb._pa_view(content)
+            self.assertEqual(len(text), len(at))
+            self.assertEqual(at, sorted(at))
+            for mark, offset in zip(text, at):
+                if 'א' <= mark <= 'ת' or mark in '()😀':
+                    self.assertEqual(content[offset], mark)
+
+    def test_a_long_run_of_spaces_is_read_once(self):
+        # Neighbouring optional spaces must not share a run between them: that is cubic in its length.
+        spaces = ' ' * 20_000
+        self.assertIsNone(lb._PA_CAPTION_AFTER_RE.match(spaces + '!'))
+        self.assertIsNone(lb._PAGE_LEAD_RE.fullmatch(spaces + '!'))
+        for text in (' ד"ה וכי', ' , ( ד"ה וכי', '[סוף תוד"ה וכי', ', בד"ה וכי'):
+            self.assertIsNotNone(lb._PA_CAPTION_AFTER_RE.match(text), text)
+        for text in ('', ' , ', ' בפרק קמא ', ", גמ'"):
+            self.assertIsNotNone(lb._PAGE_LEAD_RE.fullmatch(text), text)
+
+    def test_a_caller_cannot_change_what_the_next_one_reads(self):
+        content = 'כמו שכתבו התוספות בברכות (ד ע"א) ד"ה וכי'
+        start = content.index('בברכות')
+        for read in (lambda: lb.clause_before(content, start), lambda: lb._attribution_tokens(content),
+                     lambda: lb._attribution_scope(content[:start])):
+            first = read()
+            kept = list(first)
+            first.clear()
+            self.assertEqual(read(), kept)
+        after, native_after = lb.citation_postfix_words(content, start, start + 6)
+        kept = list(after), list(native_after)
+        after.clear()
+        native_after.clear()
+        self.assertEqual(lb.citation_postfix_words(content, start, start + 6), kept)
+
+
 if __name__ == '__main__':
     unittest.main()
