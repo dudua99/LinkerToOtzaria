@@ -89,7 +89,7 @@ PY
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"; rm -f "$source_meta" "$source_meta.release"; [ -z "${source_json:-}" ] || rm -f "$source_json" "$parent_json"' EXIT
 mkdir "$tmp/files"
-gh release download "$release_tag" -p raw_ner_checkpoint.tar.zst -p raw_ner_checkpoint.tar.zst.sha256 -D "$tmp/files"
+bash ci/gh_retry.sh gh release download "$release_tag" -p raw_ner_checkpoint.tar.zst -p raw_ner_checkpoint.tar.zst.sha256 -D "$tmp/files" --clobber
 python3 ci/unpack_ner_checkpoint.py \
   "$tmp/files/raw_ner_checkpoint.tar.zst" \
   "$tmp/files/raw_ner_checkpoint.tar.zst.sha256" \

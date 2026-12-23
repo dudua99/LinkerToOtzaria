@@ -173,6 +173,69 @@ class LocalCheckpointCacheTest(unittest.TestCase):
         (self.run / relative).write_text("new data")
         self.assertEqual(cached.read_text(), '{"record":"exact"}\n')
 
+    def _finish_book_during_copy(self, *, marker, failed=False):
+        """The worker removes a book's shards while a save is copying the second one."""
+        shards = self.run / "checkpoints" / self.claim
+        (shards / "000000000001.jsonl").write_text('{"record":"two"}\n', encoding="utf-8")
+        done = self.run / "done" / self.claim
+        done.unlink()
+        copied = []
+        real = cache._copy_immutable
+
+        def copy(source, destination, previous=None):
+            if source.parent == shards:
+                copied.append(source)
+                if len(copied) == 2:
+                    if marker:
+                        done.write_text("", encoding="utf-8")
+                    if failed:
+                        (self.run / "failed").mkdir()
+                        (self.run / "failed" / self.claim).write_text("", encoding="utf-8")
+                    shutil.rmtree(shards)
+            return real(source, destination, previous)
+
+        return mock.patch.object(cache, "_copy_immutable", side_effect=copy)
+
+    def test_book_finished_while_its_shards_are_copied_is_saved_as_completed(self):
+        # Run 36072909683: one finished book failed the whole periodic save.
+        error = None
+        with self._finish_book_during_copy(marker=True):
+            try:
+                cache.save(self.args)
+            except OSError as caught:
+                error = caught
+        self.assertIsNone(error)
+        saved = cache.cache_path(self.args)
+        completed = json.loads((saved / "completed_books.json").read_text(encoding="utf-8"))
+        self.assertEqual([book["claim_id"] for book in completed], [self.claim])
+        self.assertTrue((saved / "completed_artifacts" / f"{self.claim}.jsonl").is_file())
+        # Never a partial shard set: it would read as a gap in the book.
+        self.assertFalse((saved / "checkpoints" / self.claim).exists())
+        cache.restore(self.args)
+
+    def test_shard_that_vanishes_from_an_unfinished_book_still_fails_the_save(self):
+        with self._finish_book_during_copy(marker=False), self.assertRaises(FileNotFoundError):
+            cache.save(self.args)
+        self.assertFalse(cache.cache_path(self.args).exists())
+
+    def test_shard_that_vanishes_from_a_failed_book_still_fails_the_save(self):
+        with self._finish_book_during_copy(marker=True, failed=True), self.assertRaises(FileNotFoundError):
+            cache.save(self.args)
+
+    def test_vanished_shard_before_type_check_requires_a_completed_book(self):
+        shard = self.run / "checkpoints" / self.claim / "000000000000.jsonl"
+        (self.run / "done" / self.claim).unlink()
+        original = Path.is_file
+
+        def is_file(path):
+            if path == shard and path.exists():
+                path.unlink()
+            return original(path)
+
+        with mock.patch.object(Path, "is_file", is_file), self.assertRaises(FileNotFoundError):
+            cache.save(self.args)
+        self.assertFalse(cache.cache_path(self.args).exists())
+
     def test_new_committed_shards_are_added_on_the_next_save(self):
         cache.save(self.args)
         newer = self.run / "checkpoints" / self.claim / "000000000100.jsonl"

@@ -289,18 +289,66 @@ if [ "$STACK_ROLE" != ner ]; then
     for _ in $(seq 1 30); do pgrep -x mongod >/dev/null || break; sleep 1; done
     pgrep -x mongod >/dev/null && echo "::warning::mongod did not stop within 30s; continuing with the uncapped instance"
   fi
-  # --fork daemonizes mongod into its own session, so the runner only ever sees it at
+  # mongod outlives this script, so the runner only ever sees it at
   # "Complete job", which printed `Terminate orphan process: pid (1413) (mongod)` on
   # run 34015274945. That generic reaper runs only on a CLEAN exit; a runner death or a
   # hard cancel leaves the daemon behind with nothing recording that it is ours. Bind it
   # to an identity scope (pid + start time + uid + cmdline, because PIDs are reused) and
   # to the owning run, so ci/stop_mongod.sh can stop exactly this daemon on every exit
   # path and leave any other run's mongod strictly alone.
+  # Not --fork: it forks again after setsid, so the daemon leads no process group and
+  # process_scope.py rightly refuses it. setsid execs in place here; $! is the daemon.
   if ! pgrep -x mongod >/dev/null; then
     mkdir -p "$CACHE/mongo-data"
     rm -f "$MONGO_PIDFILE"
-    mongod --dbpath "$CACHE/mongo-data" --fork --logpath "$CACHE/mongod.log" \
-      --pidfilepath "$MONGO_PIDFILE" --wiredTigerCacheSizeGB "$MONGO_CACHE_GB"
+    setsid mongod --dbpath "$CACHE/mongo-data" --logpath "$CACHE/mongod.log" \
+      --pidfilepath "$MONGO_PIDFILE" --wiredTigerCacheSizeGB "$MONGO_CACHE_GB" \
+      </dev/null >"$CACHE/mongod.out" 2>&1 &
+    MONGO_LAUNCH_PID=$!
+    MONGO_DEADLINE=$((SECONDS + ${LINKER_MONGO_START_SECONDS:-300}))
+    # Bind ownership before waiting for readiness: cancellation during startup must
+    # leave the workflow's independent cleanup enough proof to stop this daemon.
+    # The daemon's own pidfile also proves setsid has already exec'd mongod; never
+    # record the short-lived launcher's command line as the daemon's identity.
+    until [ "$(cat "$MONGO_PIDFILE" 2>/dev/null || true)" = "$MONGO_LAUNCH_PID" ] &&
+        python3 "$PROCESS_SCOPE" record --state "$MONGO_SCOPE" --pid "$MONGO_LAUNCH_PID" \
+        --kind mongod --expect "--dbpath $CACHE/mongo-data" --mode 0600 2>/dev/null; do
+      if ! kill -0 "$MONGO_LAUNCH_PID" 2>/dev/null || [ "$SECONDS" -ge "$MONGO_DEADLINE" ]; then
+        echo "::error::mongod exited while starting or could not be bound to an ownership scope"
+        tail -n 20 "$CACHE/mongod.out" "$CACHE/mongod.log" || true
+        exit 1
+      fi
+      sleep 0.05
+    done
+    stop_starting_mongod() {
+      local rc=$?
+      trap - EXIT
+      if python3 "$PROCESS_SCOPE" terminate --state "$MONGO_SCOPE" \
+          --expect "--dbpath $CACHE/mongo-data" --grace 5 >/dev/null; then
+        wait "$MONGO_LAUNCH_PID" 2>/dev/null || true
+      fi
+      exit "$rc"
+    }
+    trap stop_starting_mongod EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    printf '%s' "$MONGO_OWNER" > "$MONGO_OWNER_FILE"
+    # What --fork's parent did: return only once connections are served, fail if it died.
+    until timeout 30 mongosh --quiet --eval 'db.runCommand({ping:1}).ok' >/dev/null 2>&1; do
+      MONGO_FAILURE=
+      if ! python3 "$PROCESS_SCOPE" check --state "$MONGO_SCOPE" --expect "--dbpath $CACHE/mongo-data"; then
+        MONGO_FAILURE="mongod exited while starting"
+      elif [ "$SECONDS" -ge "$MONGO_DEADLINE" ]; then
+        MONGO_FAILURE="mongod did not answer in time"
+      fi
+      if [ -n "$MONGO_FAILURE" ]; then
+        echo "::error::$MONGO_FAILURE"
+        tail -n 20 "$CACHE/mongod.out" "$CACHE/mongod.log" || true
+        exit 1
+      fi
+      sleep 0.2
+    done
+    trap - EXIT INT TERM
   fi
   MONGO_PID="$(cat "$MONGO_PIDFILE" 2>/dev/null || true)"
   if [[ "$MONGO_PID" =~ ^[1-9][0-9]*$ ]] && kill -0 "$MONGO_PID" 2>/dev/null &&

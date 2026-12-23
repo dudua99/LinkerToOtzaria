@@ -2,16 +2,16 @@
   "schema_version": 3,
   "description": "Lineage of the last linker run (see stage 3). Source-change clock = snapshot.",
   "snapshot": {
-    "sha256": "caada8a38c39392b97e1a32bd6bd1d3d6ef2140ca17fd9536726de19f3b28577",
-    "book_count": 8372
+    "sha256": "7272a44a6e026f6ad33ffe6394de95c963af14eb17511bfb26242b0d8e02b7df",
+    "book_count": 8375
   },
   "sefaria": {
-    "export_tag": "2026-12-17_17-12-50085246524-1"
+    "export_tag": "2026-12-20_15-17-50630136242-1"
   },
   "engine": {
     "ambiguity_policy": "drop",
     "bavli_convention": false,
     "fingerprint": "dump=44e55916743983b8;engine_src=20e38687fefd629a;gpu-server=d9da16119e9c0de64224d7b187cd999b2ead4bad;he_ref_ner=37ff5191562e8655;he_subref_ner=4480a8acec08bae0;python_runtime=d4dc6ca766526322;sefaria=59291d9f8754de0062711bc1cd49214b0e618fc5;sefaria_patch=5eeed603b3102c66;policy=drop;bavli=0"
   },
-  "generated_at": "2026-12-18T14:31:38Z"
+  "generated_at": "2026-12-20T22:02:07Z"
 }
