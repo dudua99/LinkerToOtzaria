@@ -61,7 +61,7 @@ class PlaceTest(Case):
             line = f'איתא {text} דאמר'
             with self.subTest(text=text):
                 self.assertEqual([target for _, target in self.cites(line)], ['Shabbat 46a'])
-                [(start, end, open_at, tractate, _)] = lb.printed_bracket_sites(line, DafRef)
+                [(start, end, open_at, tractate, _, _)] = lb.printed_bracket_sites(line, DafRef)
                 self.assertEqual((line[open_at], line[end - 1], tractate), ('(', ')', 'Shabbat'))
         self.each((('איתא בשבת <sup class="footnote-marker">(מו)</sup> דאמר', []),  # a note's mark
                    ('איתא בשבת (דף מ’) דאמר', ['Shabbat 40'])))

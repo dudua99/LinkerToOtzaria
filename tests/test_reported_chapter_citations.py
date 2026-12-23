@@ -42,6 +42,8 @@ class ReportedChapterCitationsTest(unittest.TestCase):
         lb._chapter_alias_works.cache_clear()
         self.addCleanup(lb._chapter_alias_works.cache_clear)
         self.addCleanup(mock.patch.stopall)
+        # A printed '(דף עה:)' beside a chapter is linked by its own rule (test_paren_daf_zparen.py).
+        mock.patch.object(lb, 'paren_daf_citations', return_value=[]).start()
         module = types.ModuleType('sefaria.model.linker.ref_part')
         module.RawRef, module.LEAF_TRIE_ENTRY = Raw, 'leaf'
         mock.patch.dict(sys.modules, {'sefaria.model.linker.ref_part': module}).start()

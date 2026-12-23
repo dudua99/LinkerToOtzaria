@@ -70,6 +70,10 @@ class DafRef:
     def is_range(self):
         return False
 
+    def contains(self, other):
+        return (self.index.title == other.index.title and self.sections <= other.sections
+                and other.toSections <= self.toSections)
+
 
 class FusedDafTest(unittest.TestCase):
     def setUp(self):
@@ -113,6 +117,8 @@ class FusedDafTest(unittest.TestCase):
         self.assertEqual(self.sites('ועיין ביבמות דל"ג סע"א שהקשו'), [('ביבמות דל"ג סע"א', 'Yevamot 33a')])
         # A line-final ":" ends the paragraph; "." may end the sentence: the whole daf.
         self.assertEqual(self.sites('ועיין ביבמות דל"ג:'), [('ביבמות דל"ג', 'Yevamot 33')])
+        self.assertEqual(self.sites('ועיין ביבמות דל"ג:<sup class="footnote-marker">1</sup>'
+                                    '<i class="footnote">הערה כלשהי</i>'), [('ביבמות דל"ג', 'Yevamot 33')])
         self.assertEqual(self.sites('ועיין ביבמות דל"ג. שהקשו'), [('ביבמות דל"ג', 'Yevamot 33')])
 
     def test_lead_words_brackets_chapters_and_lists(self):

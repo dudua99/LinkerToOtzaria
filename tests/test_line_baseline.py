@@ -1,4 +1,5 @@
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -44,6 +45,16 @@ def snapshot(path, rows):
     connection.close()
 
 
+# Every book is contextual (requires_book_context): its lines are reused only by a
+# context probe, which needs the prior pass's NER-entity flags and transport seams.
+def no_entities(_book, rows):
+    return [False] * len(rows), []
+
+
+def no_seams(_rows):
+    return []
+
+
 class LineBaselineTest(unittest.TestCase):
     BOOK = BookKey("Source", "ספר")
 
@@ -54,7 +65,11 @@ class LineBaselineTest(unittest.TestCase):
             (2, line_fingerprint("ג", "ספר")),
         ]
         current = [(0, "א", "ספר"), (1, "חדש", "ספר"), (2, "ג", "ספר"), (3, "ב", "ספר")]
-        delta = compute_line_delta(old, current)
+        # Without the prior pass's flags nothing is reused; with them (no entity line),
+        # a context probe reuses the stable and the moved lines.
+        self.assertEqual(compute_line_delta(old, current).reuse, ())
+        delta = compute_line_delta(old, current, old_entities={0: False, 1: False, 2: False},
+                                   old_book_context=True, old_ibid_seams=[], batch_seams=no_seams)
         self.assertEqual(delta.reuse, ((0, 0), (2, 2), (1, 3)))
         self.assertEqual(indices_from_ranges(delta.ner_ranges), {1})
         self.assertEqual(delta.reused_line_count + delta.ner_line_count, len(current))
@@ -102,6 +117,7 @@ class LineBaselineTest(unittest.TestCase):
                 snapshot_sha256="2" * 64,
                 engine_fingerprint="engine-v1",
                 artifacts_root=str(repo / "artifacts"),
+                book_state=no_entities,
             )
             self.assertTrue(validate_baseline_identity(
                 str(repo / "line-baseline"),
@@ -121,6 +137,7 @@ class LineBaselineTest(unittest.TestCase):
                 baseline_root=str(repo / "line-baseline"),
                 baseline_hashes=baseline_hashes,
                 baseline_identity_valid=True,
+                batch_seams=no_seams,
             )
             delta = plans[("Source", "ספר")]
             self.assertEqual((reused, ner), (2, 1))
@@ -134,6 +151,7 @@ class LineBaselineTest(unittest.TestCase):
                 baseline_root=str(repo / "line-baseline"),
                 baseline_hashes={("Source", "ספר"): "f" * 16},
                 baseline_identity_valid=True,
+                batch_seams=no_seams,
             )
             self.assertEqual((reused, ner), (0, 3))
 
@@ -169,14 +187,17 @@ class LineBaselineTest(unittest.TestCase):
                             batch_seams=lambda rows: [],
                         )
                         delta = plans[("Source", "ספר")]
-                        # Without "שם" the other lines are still reused; with it, a re-resolved
+                        # With or without "שם" (every book is contextual), a re-resolved
                         # entity line sends the whole book back, as the context probe requires.
-                        self.assertEqual(bool(delta.reuse), not ibid)
+                        self.assertEqual(delta.reuse, ())
                         self.assertNotIn(1, {new for _old, new in delta.reuse})
                         self.assertIn(1, indices_from_ranges(delta.ner_ranges))
         # A line whose label stays the same keeps its reuse.
         old = list(zip(range(8), three, [""] * 8))
-        delta = compute_line_delta(line_fingerprints(old), [(i, text, "") for i, text in enumerate(three[:5] + ["ד"] + three[6:])])
+        delta = compute_line_delta(
+            line_fingerprints(old), [(i, text, "") for i, text in enumerate(three[:5] + ["ד"] + three[6:])],
+            old_entities={i: i == 1 for i in range(8)}, old_book_context=True, old_ibid_seams=[],
+            batch_seams=no_seams)
         self.assertIn((1, 1), delta.reuse)
 
     def test_a_pointed_ibid_makes_the_book_contextual(self):
@@ -185,17 +206,18 @@ class LineBaselineTest(unittest.TestCase):
         gate wrote (a context probe) or one an older gate wrote (the whole book)."""
         import line_baseline
 
-        for text in ("שָׁם", "וְשָׁם", "מִשָּׁם־הָלַךְ", "וּמִשָּׁ֣ם", "(שָׁם ב)"):
+        # Every book is contextual now; the "שם"-token gate before it read no pointing.
+        for text in ("שָׁם", "וְשָׁם", "מִשָּׁם־הָלַךְ", "וּמִשָּׁ֣ם", "(שָׁם ב)", "שְׁמָם", "(דף ו' ע\"א)"):
             with self.subTest(text=text):
                 self.assertTrue(requires_book_context([(0, text, "")]))
-        self.assertFalse(requires_book_context([(0, "שְׁמָם", "")]))
+        self.assertFalse(requires_book_context([]))
         old_lines = ["(בראשית א א)", "א", "וְשָׁם (שָׁם ב)"]
         # Without a bracket only the NER can tell that it cites; with one it is never probed
         # (moves_ibid_context, test_batch_boundary_state).
         new_lines = [old_lines[0], "שמות ג ד", *old_lines[1:]]
 
         def old_gate(rows):  # the gate before pointing was read
-            return any(line_baseline._IBID_TOKEN_RE.search(content or "") for _i, content, _c in rows)
+            return any(re.search(r"(?<![א-ת])ו?[בכלמש]?שם(?![א-ת])", content or "") for _i, content, _c in rows)
 
         for stored_by_old_gate in (False, True):
             with self.subTest(stored_by_old_gate=stored_by_old_gate), tempfile.TemporaryDirectory() as temporary:
@@ -280,12 +302,14 @@ class LineBaselineTest(unittest.TestCase):
                     str(old_snapshot), str(repo / "line-baseline"),
                     current_hashes=baseline_hashes, snapshot_sha256="2" * 64,
                     engine_fingerprint="engine-v1", artifacts_root=str(repo / "artifacts"),
+                    book_state=no_entities,
                 )
                 new_snapshot = repo / "new.db"
                 snapshot(new_snapshot, [(*key, 0, "א"), (*key, 1, "חדש"), (*key, 2, "ג")])
                 plans, reused, ner = plan_changed_books(
                     str(new_snapshot), [book], baseline_root=str(repo / "line-baseline"),
                     baseline_hashes=baseline_hashes, baseline_identity_valid=True,
+                    batch_seams=no_seams,
                 )
                 self.assertEqual((reused, ner), (2, 1))
                 self.assertEqual(plans[key].reuse, ((0, 0), (2, 2)))

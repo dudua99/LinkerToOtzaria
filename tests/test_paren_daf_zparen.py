@@ -14,6 +14,7 @@ from unittest import mock
 
 from test_recovery_evidence import lb, citation, NS
 from test_fused_daf_7720 import BOOKS, Chapter, DafRef
+import line_baseline as baseline
 
 # Shabbat's "מפנין" (126b-129a) is unique in the whole Bavli; "המביא" is not.
 SHABBAT = ((Chapter('Shabbat', 3, 40), frozenset({'פ"ק', 'יציאות השבת'})),
@@ -69,6 +70,11 @@ class ParenDafTest(unittest.TestCase):
             ('כדאיתא בב"ק (דף ע"ט). ובזה', [('בב"ק (דף ע"ט)', 'Bava Kamma 79')]),
             ('ובש"ס בחולין (ד\' ק"א) איתא', [('בחולין (ד\' ק"א)', 'Chullin 101')]),
             ('דאמר רבא בשבת (ל"א ע"א) הכי', [('בשבת (ל"א ע"א)', 'Shabbat 31a')]),
+            # The Rambam's הלכות בית הבחירה, not the Meiri; and the Gemara's passage a writer asks on.
+            ('ואי"ה בהלכות בית הבחירה יתבאר דכך מוכח ג"כ בגמ\' דידן בפסחים (דף ס"ו ע"ב) וה"נ',
+             [('בפסחים (דף ס"ו ע"ב)', 'Pesachim 66b')]),
+            ('וכן יש להקשות כעין קושית החתם סופר הנ"ל בהא דחולין (דף ק\' ע"ב) דשקל וטרי',
+             [('דחולין (דף ק\' ע"ב)', 'Chullin 100b')]),
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text), expected)
@@ -92,6 +98,11 @@ class ParenDafTest(unittest.TestCase):
             'הרשב"א בחי\' לברכות (דף י"א ע"ב) כתב',
             'וכמו שבארנו בחידושינו למסכת שבת <small>(נג.)</small> בהא',
             'ועיין פני יהושע כתובות (דף ז.) ע"ש',
+            'וכן מצאתי בפני יהושע בכתובות (דף ז.) שכתב',
+            'ואחר כותבי מצאתי להפני יהושע במס\' כתובות (דף ז.) דכתב',
+            'ובהפלאה בכתובות (דף ז.) הקשה',
+            'וכן משמע מבית הבחירה בכתובות (דף ז.) ע"ש',
+            'כעין קושית החתם סופר הנ"ל בחולין (דף ק\' ע"ב) דשקל',
             'וכתב החת"ס בשבת (דף ז.) ע"ש',
             'מתני\' פ"ק דקדושין (כ"ט א\'):',
             'בירושלמי בכתובות (דף ז:) ע"ש',
@@ -219,9 +230,24 @@ class ParenDafTest(unittest.TestCase):
         # A commentary on the printed tractate is its own reading.
         rashi = 'Rashi on Ketubot 5a'
         self.assertEqual(lb.printed_tractate_decision(
-            'x', (0, 1, 0, 'Ketubot', None), rashi,
+            'x', (0, 1, 0, 'Ketubot', None, True), rashi,
             lambda text: NS(index=NS(title=rashi, categories=['Talmud'], dependence='Commentary',
                                      base_text_titles=['Ketubot']))), 'keep')
+
+    def test_a_name_that_can_only_be_the_tractates_needs_no_quotation(self):
+        # "בשבת" may be the day; "במס' שבת" and a chapter of Shabbat may not.
+        parts = [('NUMBERED', 'דף ה\' ע"א')]
+        for text, expected in (
+            ('ואסור לעשות כן בשבת (דף ה\' ע"א) הכי', []),
+            ('ואסור לעשות כן במס\' שבת (דף ה\' ע"א) הכי', 'Shabbat 5a'),
+            ('ואסור לעשות כן במסכת שבת (דף ה\' ע"א) הכי', 'Shabbat 5a'),
+        ):
+            with self.subTest(text=text):
+                links = self.links(text, ner=[('דף ה\' ע"א', parts, ['Yevamot 5a'])])
+                self.assertEqual([target for _, target in links], [expected] if expected else [])
+        text = 'ואמרינן בפרק מפנין (דף קכ"ח) הכי'
+        links = self.links(text, ner=[('דף קכ"ח', [('NUMBERED', 'דף קכ"ח')], ['Yevamot 120'])])
+        self.assertEqual([target for _, target in links], ['Shabbat 128'])
 
     def test_a_section_heading_of_another_work_owns_the_bracket(self):
         # Under a recurring "תלמוד ירושלמי" heading the daf bracket is not the Bavli,
@@ -578,12 +604,12 @@ class PrintedTractateHistoryTest(unittest.TestCase):
         line = self.FIRST + ' ועוד שם (שם ו\' ע"א)'
         docs = [[self.daf(line, 'דף ה\' ע"א', ['Yevamot 5a']), self.daf(line, 'שם ו\' ע"א', ['Yevamot 6a'], True)]]
         self.assertEqual(self.book([line], docs), [(0, 'Ketubot 5a'), (0, 'Ketubot 6a')])
-        # A bare "(דף ו' ע"א)" continues the same history as a "שם" (in a book whose "שם"
-        # keeps Sefaria's history across batches, requires_book_context).
-        lines = [self.FIRST, 'ועוד אמרו שם בזה (דף ו\' ע"א)']
-        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
-                [self.daf(lines[1], 'דף ו\' ע"א', ['Yevamot 6a'])]]
-        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
+        # A bare "(דף ו' ע"א)" right after "התם"/"שם" points back to it as a "שם" does.
+        for lead in ('והתם', 'ללמדו שם'):
+            lines = [self.FIRST, f'ועוד אמרו בזה {lead} (דף ו\' ע"א)']
+            docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
+                    [self.daf(lines[1], 'דף ו\' ע"א', ['Yevamot 6a'])]]
+            self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
         # A chain of them, each read in the printed tractate.
         self.assert_book(*self.chain(('ו\' ע"א', '6a'), ('ז\' ע"ב', '7b')),
                          [(0, 'Ketubot 5a'), (1, 'Ketubot 6a'), (2, 'Ketubot 7b')])
@@ -674,6 +700,168 @@ class PrintedTractateHistoryTest(unittest.TestCase):
         docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
                 [self.daf(lines[1], 'קכ"ב ע"א', ['Yevamot 122a'])]]
         self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Yevamot 122a')])
+
+    def test_a_bare_daf_without_a_back_reference_keeps_sefarias_reading(self):
+        # PR #31 review 4: "שם קיום הדף אינו ראיה". The corrected tractate having daf 6a
+        # proves nothing: "דהתנן [ל"ט ע"ב] לא ילעוס חטין" inside a Menachot correction is
+        # Pesachim 39b, as Sefaria read it. Every batch cut and checkpoint agrees, and in
+        # a book with no "שם" at all as well (requires_book_context).
+        for text in ('ועוד אמרו בזה (דף ו\' ע"א)', 'ועוד אמרו שם בזה (דף ו\' ע"א)',
+                     'וליתא דהתנן [ו\' ע"א] לא ילעוס חטין', 'ואמר בשם (דף ו\' ע"א)'):
+            lines = [self.FIRST, text]
+            anchor = 'ו\' ע"א' if '[' in text else 'דף ו\' ע"א'
+            docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])], [self.daf(text, anchor, ['Yevamot 6a'])]]
+            with self.subTest(text=text):
+                self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (1, 'Yevamot 6a')])
+
+    def test_the_quotation_still_judges_a_back_referenced_daf(self):
+        # "והתם" makes the corrected tractate the reading; its own quotation (quote_sibling_ref)
+        # may still prove another one, as for any untitled address.
+        proven = []
+
+        def sibling(tokens, rr, ref, factory):
+            if ref.normal() == 'Ketubot 6a' and any(t and 'חלצה' in t[0] for t in tokens):
+                proven.append(ref.normal())
+                return factory('Yevamot 6a')
+            return None
+        mock.patch.object(lb, 'quote_sibling_ref', sibling).start()
+        lines = [self.FIRST, 'ועוד והתם (דף ו\' ע"א) מצות חליצה']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])], [self.daf(lines[1], 'דף ו\' ע"א', ['Yevamot 6a'])]]
+        self.assertEqual(self.book(lines, docs), [(0, 'Ketubot 5a'), (1, 'Yevamot 6a')])
+        self.assertEqual(proven, ['Ketubot 6a'])
+
+    def test_a_refuted_reading_is_not_continued_even_without_a_correction(self):
+        # "שם קכ"ב ע"א" is not in Ketubot and stays unlinked; the "שם" after it is not the
+        # refuted Yevamot either.
+        self.assert_book(*self.chain(('קכ"ב ע"א', '122a'), ('ו\' ע"א', '6a')), [(0, 'Ketubot 5a')])
+        # "בשבת (דף ה' ע"א)" may be the day and is dropped: nothing continues Sefaria's Yevamot,
+        # below a heading as well, until another citation.
+        first = 'ואסור לעשות כן בשבת (דף ה\' ע"א) הכי'
+        shem = 'ועוד שם (שם ו\' ע"א)'
+        dropped, ibid = self.daf(first, 'דף ה\' ע"א', ['Yevamot 5a']), self.daf(shem, 'שם ו\' ע"א', ['Yevamot 6a'], True)
+        self.assert_book([first, shem], [[dropped], [ibid]], [])
+        self.assert_book([first, '<h4>מחבר אחר</h4>', shem], [[dropped], [], [ibid]], [])
+        other = 'ועיין ביבמות (דף ח\' ע"א) הכי'
+        self.assert_book([first, other, shem], [[dropped], [self.daf(other, 'דף ח\' ע"א', ['Yevamot 8a'])], [ibid]],
+                         [(1, 'Yevamot 8a'), (2, 'Yevamot 6a')])
+
+    def test_a_shems_own_quotation_proves_its_tractate_after_a_refuted_reading(self):
+        # תשובות מהר"ם 974: "(ט"ו ע"ב)" read as Shabbat was dropped, and "(שם ט"ז ע"א) בהדי זה
+        # חומר בשבועות מבנדרים" is Nedarim by its own words, not
+        # a "שם" of the refuted tractate (Ketubot stands for it here).
+        def sibling(tokens, rr, ref, factory):
+            quoted = any(t and 'חומר' in t[0] for t in tokens)
+            return factory(ref.normal().replace('Yevamot', 'Ketubot')) if quoted and 'Yevamot' in ref.normal() else None
+        mock.patch.object(lb, 'quote_sibling_ref', sibling).start()
+        lines = ['ואסור לעשות כן בשבת (דף ה\' ע"א) הכי', 'מדלא תני (שם ו\' ע"א) בהדי זה חומר בשבועות מבנדרים',
+                 'ועוד שם (שם ז\' ע"א)']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])], [self.daf(lines[1], 'שם ו\' ע"א', ['Yevamot 6a'], True)],
+                [self.daf(lines[2], 'שם ז\' ע"א', ['Yevamot 7a'], True)]]
+        self.assert_book(lines, docs, [(1, 'Ketubot 6a'), (2, 'Ketubot 7a')])
+        # Control: words that prove nothing leave both unlinked.
+        lines[1] = 'מדלא תני (שם ו\' ע"א) בהדי זה דבר אחר לגמרי'
+        docs[1] = [self.daf(lines[1], 'שם ו\' ע"א', ['Yevamot 6a'], True)]
+        self.assert_book(lines, docs, [])
+
+    def test_a_shem_after_a_corrected_commentator_never_returns_to_the_refuted_tractate(self):
+        aliases = {'Yevamot': frozenset({'יבמות', 'מסכת יבמות'})}
+        mock.patch.object(lb, '_index_he_aliases', lambda title: aliases.get(title, frozenset())).start()
+        mock.patch.object(lb, '_prefix_stripped_names', lambda name: [name[i:] for i in (1, 2) if len(name) > i]).start()
+        lb._TARGET_TEXT_CACHE.clear()
+        rashi, shem = 'ועיין רש"י שם (דף ו\' ע"א)', 'ועוד שם (שם ז\' ע"א)'
+        docs = [[self.daf(self.FIRST, 'דף ה\' ע"א', ['Yevamot 5a'])],
+                [citation(rashi, 'רש"י שם (דף ו\' ע"א', [('NAMED', 'רש"י'), ('IBID', 'שם'), ('NUMBERED', 'דף ו\' ע"א')],
+                          [CommentaryRef('Rashi on Yevamot 6a')])],
+                [self.daf(shem, 'שם ז\' ע"א', ['Yevamot 7a'], True)]]
+        links = self.book([self.FIRST, rashi, shem], docs)
+        self.assertEqual(links[:2], [(0, 'Ketubot 5a'), (1, 'Rashi on Ketubot 6a')])
+        self.assertNotIn('Yevamot 7a', [target for _, target in links])
+
+    def test_a_heading_ends_the_correction(self):
+        # PR #31 review 4: another source's "שם" is not the corrected record's, whether the
+        # heading is tagged or a plain "<work>:" line the book's headings make one.
+        tagged = [self.FIRST, '<h4>מחבר אחר</h4>', 'ועוד שם (שם ו\' ע"א)']
+        prefix = ['<h4>משנה תורה</h4>', 'דברים', '<h4>משנה תורה</h4>', 'דברים אחרים',
+                  '<h4>משנה תורה</h4>', '<h4>ילקוט ראובני</h4>']
+        plain = prefix + [self.FIRST, 'משנה תורה:', 'ועוד שם (שם ו\' ע"א)']
+        self.assertIn(len(prefix) + 1, lb.heading_line_indices([(i, t, None) for i, t in enumerate(plain)]))
+        for lines in (tagged, plain):
+            first = lines.index(self.FIRST)
+            docs = [[] for _ in lines]
+            docs[first] = [self.daf(self.FIRST, 'דף ה\' ע"א', ['Yevamot 5a'])]
+            docs[-1] = [self.daf(lines[-1], 'שם ו\' ע"א', ['Yevamot 6a'], True)]
+            with self.subTest(heading=lines[first + 1]):
+                # Sefaria's Yevamot "שם" is no longer read in Ketubot, nor kept (its work is not
+                # the antecedent's): nothing is linked.
+                self.assert_book(lines, docs, [(first, 'Ketubot 5a')])
+        # Control: the same lines with no heading between them.
+        self.assert_book(*self.chain(('ו\' ע"א', '6a')), [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
+        # After the heading, an explicit tractate opens a history of its own.
+        lines = [self.FIRST, '<h4>מחבר אחר</h4>', 'ועיין ביבמות (דף ח\' ע"א)', 'ועוד שם (שם ט\' ע"א)']
+        docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])], [],
+                [self.daf(lines[2], 'דף ח\' ע"א', ['Yevamot 8a'])],
+                [self.daf(lines[3], 'שם ט\' ע"א', ['Yevamot 9a'], True)]]
+        self.assert_book(lines, docs, [(0, 'Ketubot 5a'), (2, 'Yevamot 8a'), (3, 'Yevamot 9a')])
+
+    def test_the_shem_reads_what_it_prints_and_the_corrected_antecedent(self):
+        # PR #31 review 4: Sefaria read the printed "דף ה' ע"א" as Yevamot 50a, wrong in
+        # tractate AND daf. The "שם" after it never inherits the 50 Sefaria completed:
+        # "שם" alone is the corrected Ketubot 5a, "שם ע"ב" its amud b, "שם ו' ע"א" daf 6a.
+        aliases = {'Yevamot': frozenset({'יבמות'})}
+        mock.patch.object(lb, '_index_he_aliases', lambda title: aliases.get(title, frozenset())).start()
+        mock.patch.object(lb, '_prefix_stripped_names', lambda name: [name[1:]]).start()
+        cases = (
+            ('ועיין שם', [('IBID', 'שם')], 'Yevamot 50a', 'Ketubot 5a'),
+            ('ועיין שם ע"ב', [('IBID', 'שם'), ('NUMBERED', 'ע"ב')], 'Yevamot 50b', 'Ketubot 5b'),
+            ('ועיין שם ו\' ע"א', [('IBID', 'שם'), ('NUMBERED', 'ו\' ע"א')], 'Yevamot 60a', 'Ketubot 6a'),
+            ('ועיין שם בד\' ו\' ע"א', [('IBID', 'שם'), ('NUMBERED', 'בד\' ו\' ע"א')], 'Yevamot 6a', 'Ketubot 6a'),
+            ('ועיין שם בדף ו\' ע"א', [('IBID', 'שם'), ('NUMBERED', 'בדף ו\' ע"א')], 'Yevamot 6a', 'Ketubot 6a'),
+            ('ועיין שם דף ע"ב', [('IBID', 'שם'), ('NUMBERED', 'דף ע"ב')], 'Yevamot 72', 'Ketubot 72'),
+            # "ד' ע"ב" is daf 4b or daf 72: no reading.
+            ('ועיין שם ד\' ע"ב', [('IBID', 'שם'), ('NUMBERED', 'ד\' ע"ב')], 'Yevamot 4b', None),
+            ('ועיין רש"י שם', [('NAMED', 'רש"י'), ('IBID', 'שם')], 'Rashi on Yevamot 50a', 'Rashi on Ketubot 5a'),
+            ('ועיין רש"י שם ע"ב', [('NAMED', 'רש"י'), ('IBID', 'שם'), ('NUMBERED', 'ע"ב')],
+             'Rashi on Yevamot 50b', 'Rashi on Ketubot 5b'),
+            # Typographic geresh and gershayim are the same address.
+            ('ועיין שם ו’ ע”א', [('IBID', 'שם'), ('NUMBERED', 'ו’ ע”א')], 'Yevamot 60a', 'Ketubot 6a'),
+            # "פ"ב" is a chapter, never daf 82: no reading.
+            ('ועיין שם פ"ב', [('IBID', 'שם'), ('NUMBERED', 'פ"ב')], 'Yevamot 13', None),
+            # A word that names no work or chapter ("בגמרא שם") leaves the "שם" to its antecedent;
+            # a chapter of the refuted tractate ("שם בפרק החולץ") decides Sefaria's reading itself.
+            ('ועיין בגמרא שם ו\' ע"א', [('NAMED', 'בגמרא'), ('IBID', 'שם'), ('NUMBERED', 'ו\' ע"א')],
+             'Yevamot 60a', 'Ketubot 6a'),
+            ('ועיין שם בפרק החולץ', [('IBID', 'שם'), ('NAMED', 'בפרק החולץ')], 'Yevamot 35b', 'Yevamot 35b'),
+        )
+        chapters = {'Yevamot': ((DafRef('Yevamot 35b'), {'החולץ', 'פרק החולץ'}),)}
+        mock.patch.object(lb, '_book_chapters', lambda title: chapters.get(title, ())).start()
+        for text, parts, upstream, expected in cases:
+            lines = [self.FIRST, text]
+            anchor = text[len('ועיין '):]
+            docs = [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 50a'])],
+                    [citation(text, anchor, parts, [sefaria_daf(upstream)])]]
+            with self.subTest(text=text):
+                self.assert_book(lines, docs, [(0, 'Ketubot 5a')] + ([(1, expected)] if expected else []))
+
+    def test_an_incremental_plan_never_reuses_a_line_the_correction_reaches(self):
+        # PR #31 review 4: the first line's printed tractate changes the second line's
+        # target, so a line plan may not reuse the second line, from any prior baseline.
+        old = ['והכי אמרינן וביבמות (דף ה\' ע"א) הכי', 'ועוד אמרו בזה והתם (דף ו\' ע"א)']
+        new = [self.FIRST, old[1]]
+
+        def docs(lines):
+            return [[self.daf(lines[0], 'דף ה\' ע"א', ['Yevamot 5a'])],
+                    [self.daf(lines[1], 'דף ו\' ע"א', ['Yevamot 6a'])]]
+        self.assertEqual(self.book(old, docs(old)), [(0, 'Yevamot 5a'), (1, 'Yevamot 6a')])
+        self.assertEqual(self.book(new, docs(new)), [(0, 'Ketubot 5a'), (1, 'Ketubot 6a')])
+        rows = [(i, text, None) for i, text in enumerate(new)]
+        prior = baseline.line_fingerprints([(i, text, None) for i, text in enumerate(old)])
+        for flags in (None, {0: True, 1: True}):
+            delta = baseline.compute_line_delta(
+                prior, rows, prior_artifact_sha256='a' * 64, old_entities=flags,
+                old_book_context=flags is not None, old_ibid_seams=[] if flags else None,
+                batch_seams=lambda _rows: [])
+            with self.subTest(flags=flags):
+                self.assertEqual(delta.reuse, ())
 
     def test_a_refuted_record_is_no_antecedent(self):
         # "בשבת" may be the day: the record is dropped, and no "שם" continues it.

@@ -27,7 +27,7 @@ from line_baseline import (  # noqa: E402
     next_book_state,
     plan_changed_books,
 )
-from linker_artifact import BookKey, read_artifact  # noqa: E402
+from linker_artifact import BookKey, LinkRecord, book_key_to_relpath, read_artifact, write_artifact  # noqa: E402
 from ner_handoff import NerBundle, validate_plan  # noqa: E402
 
 BOOK = BookKey("Sefaria", "ספר בדיקה")
@@ -200,7 +200,8 @@ class ContextProbePlanTest(unittest.TestCase):
                 str(repo / "new.db"), [BOOK], baseline_root=str(repo / "line-baseline"),
                 baseline_hashes=hashes, baseline_identity_valid=True,
             )
-            self.assertEqual((reused, ner), (1, 1))
+            # Read, but with no recorded context or flags it cannot be probed: the whole book.
+            self.assertEqual((reused, ner), (0, 2))
 
 
 class _Bundle:
@@ -677,6 +678,15 @@ class IncrementalContextProbeTest(unittest.TestCase):
                          [OLD_ENTITIES[i] for i in range(7)])
         self.assertEqual(second["ibid_seams"], _seams(OLD, OLD_ENTITIES))
         self.assertEqual(first["ibid_seams"], second["ibid_seams"])
+
+    def test_line_reuse_refuses_unexpected_prior_artifact(self):
+        self.run_cycle(OLD, "first")
+        # The stub engine emitted no artifact, so the accepted line baseline records that
+        # absence. Injecting a file afterwards must not be treated as a valid store.
+        write_artifact(self.tmp / "repo" / book_key_to_relpath(BOOK), [
+            LinkRecord(BOOK, 0, 0, 1, "Genesis 1:1", source_hash="0" * 16)])
+        with self.assertRaisesRegex(RuntimeError, "expected no prior artifact"):
+            self.run_cycle(_with_line(OLD, 1, "מחבר חדש"), "second")
 
 
 if __name__ == "__main__":
