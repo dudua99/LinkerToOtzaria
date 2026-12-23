@@ -19665,11 +19665,12 @@ _PA_TANAKH_TITLES = {spelling.replace('_', ' '): title for title, (_, spellings)
 _PA_TANAKH_PARTED = frozenset({'Samuel', 'Kings', 'Chronicles'})
 _PA_TANAKH_NAME = '(?P<name>' + '|'.join(re.escape(n).replace(r'\ ', '[ ]+') for n in sorted(
     _PA_TANAKH_TITLES, key=len, reverse=True)) + r""")(?![א-ת"'])"""
+_PA_TANAKH_NOT_GENESIS = r"(?!(?<=ד)בר')"  # "ודבר' (י, ז)" is Deuteronomy, not "וד" before "בר'"
 _PA_TANAKH_PREFIX = r"(?:(?:ו?ב?(?:ספר|ס')|ב?תרי[ ]עשר|ב?תנ\"ך)[ ]+)?(?:ו?[דש]?[בלמ]|ו?[דשכ]|ו)?"
 # The bare name first: "בראשית" and "במדבר" open with a letter that is no prefix. "משפטים" is
 # the portion, not "from שפטים".
 _PA_TANAKH_NAME_RES = (re.compile(_PA_TANAKH_NAME),
-                       re.compile(r"(?!ו?[דש]?משפטים)" + _PA_TANAKH_PREFIX + _PA_TANAKH_NAME))
+                       re.compile(r"(?!ו?[דש]?משפטים)" + _PA_TANAKH_PREFIX + _PA_TANAKH_NOT_GENESIS + _PA_TANAKH_NAME))
 # "שמואל א", "מלכים - ב'": the book's part.
 _PA_TANAKH_PART_RE = re.compile(
     r"[ ]*(?P<dash>-?)[ ]*(?P<part>ראשון|שני|[אב])'?(?![א-ת\"'])(?P<mark>[ ]*[,.:])?")
@@ -20213,7 +20214,7 @@ def _pa_tanakh_dashed_ref(bracket, pos, end, book, chapter, second, spelling, wh
 
 # -- A book of Tanakh named right before the bracket ("בישעיה (א, ב)", "במשלי [כה, יד]") --
 _PA_TANAKH_BEFORE_RES = tuple(re.compile(
-    rf"(?<![א-ת\"'])(?P<prefix>{prefix}){_PA_TANAKH_NAME}(?:[ ]*-?[ ]*(?P<part>[אב])'?)?[ ,:]*$")
+    rf"(?<![א-ת\"'])(?P<prefix>{prefix}){_PA_TANAKH_NOT_GENESIS}{_PA_TANAKH_NAME}(?:[ ]*-?[ ]*(?P<part>[אב])'?)?[ ,:]*$")
     for prefix in ('', r"(?!ו?[דש]?משפטים)(?:ו?[בדמש]{0,2}(?:ספר|ס')[ ]+|ו?[שדכ]?[בדמ]|ו?ש)"))
 # "דבראשית (מ"ב ב') ד"ה ההוא נהורא": a page of the Zohar or a place in the writer's own book; but
 # "מלכים (ב' י"ח ל"ב), ד"ה (ב' ל"א ה')" is Chronicles.

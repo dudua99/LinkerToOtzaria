@@ -344,6 +344,13 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         self.assertEqual(self.batch(text, [first, cited('(שם ז)', 'Judges 17:7', sham=['שם'])]),
                          [('בישעיה (יז, ה)', 'Isaiah 17:5'), ('(שם ז)', 'Isaiah 17:7')])
 
+    def test_an_abbreviated_deuteronomy_is_not_genesis(self):
+        """"ודבר' (י, ז)" is no "וד" before "בר'"."""
+        self.assertEqual(self.named("כמבואר ודבר' (א, כ) ויאמר"), [])
+        self.assertEqual(self.printed("(ודבר' א, כ)"), [])
+        self.assertEqual(self.named("כמבואר ובבר' (א, כ) ויאמר"), [("ובבר' (א, כ)", 'Genesis 1:20')])
+        self.assertEqual(self.printed("(ודבר' כב, ב)"), [("ודבר' כב, ב", 'Deuteronomy 22:2')])
+
 
 if __name__ == '__main__':
     unittest.main()
