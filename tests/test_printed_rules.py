@@ -418,6 +418,8 @@ class Writer:
     def ibid(self, text):
         place, rng = self.place, self.rng
         address = random_address(rng, place.title)
+        while place.title in PAGES and re.search(rf'(?<![א-ת])(?:{numeral(address.first)}|{numeral(address.first, bare=True)})(?![א-ת])', text):
+            address = random_address(rng, place.title)  # a page printed before with another tractate would be that one
         if rng.random() < .2:
             return self.printed(text, [('שם', place, 'ibid')])
         if address.title not in PAGES and address.second and rng.random() < .4:

@@ -528,7 +528,8 @@ class OlderCitationTest(Fixture):
         for text, expected in (('אמרו (שבת לא ע"א) ועיין (סוטה ז.) ועוד (שם לא:) דבר', 'Shabbat 31b'),
                                ('אמרו (שבת לא ע"א) ועיין (סוטה כט.) ועוד (שם לא:) דבר', 'Sotah 31b'),  # near the last page
                                ('אמרו (שבת לא ע"א) ועיין (סוטה ז.) ועוד (שם לב:) דבר', 'Sotah 32b'),
-                               ('אמרו (שבת י:) ועוד (שם לא ע"א) ועיין (סוטה ז.) ועוד (שם לא:) דבר', 'Sotah 31b')):  # itself a "שם"
+                               ('אמרו (שבת י:) ועוד (שם לא ע"א) ועיין (סוטה ז.) ועוד (שם לא:) דבר', 'Sotah 31b'),  # itself a "שם"
+                               ('אמרו (סוטה ז.) דבר<i class="footnote">ועיין (שבת לא ע"א) ועוד (כתובות ח.)</i> ועוד (שם לא:) דבר', 'Sotah 31b')):
             with self.subTest(text=text):
                 self.assertEqual(self.targets(text)[-1], expected)
 

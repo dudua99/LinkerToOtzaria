@@ -25142,11 +25142,13 @@ class _PrintedWalk:
             if self.place is not None:
                 self.place = self.place._replace(doubt=self.doubt(content, note[0]))
             self.outside = self.place
+            self.earlier = self.verse, self.elder, self.named, self.elder_named
         elif self.place is not self.inside and self.place is not None:
             # The note cited something, and the resolver's "שם" in the text would go on from there.
             self.outside = (self.outside._replace(unseen=True) if self.outside is not None else
                             _PrintedPlace(self.line, self.place.ref, True, 3, self.label))
         self.place, self.page = self.outside, None
+        self.verse, self.elder, self.named, self.elder_named = self.earlier  # what a note cites stays in it
         self.read_to = self.note[1] if note is None else note[0]
         if note is not None and self.place is not None:
             self.place = self.place._replace(doubt=max(self.place.doubt, 2))
