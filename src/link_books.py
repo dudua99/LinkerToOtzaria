@@ -7010,6 +7010,10 @@ def _cr_after_tractate(before) -> bool:
         full.startswith(name[:-1]) for full in _PA_MISHNAH_LOOKUP) for name in names)
 
 
+def _cr_after_scripture(before) -> bool:
+    return re.search(rf"{_PA_TANAKH_NAME}$", before) is not None
+
+
 def _cr_adds(old, new, before, sided) -> bool:
     """Whether ``new`` is an address inside ``old``: a se'if of the siman, a mishnah or a verse of the chapter.
 
@@ -7023,6 +7027,7 @@ def _cr_adds(old, new, before, sided) -> bool:
     if len(old) > 1 and [unit[0] for unit in old] == [unit[0] for unit in new]:
         return False  # "או"ח (ש"א ה') [ס"ב ה']"
     code = _CR_CODE_RE.search(before) is not None
+    scripture = _cr_after_scripture(before)
     if kind == 'chapter' and word.startswith('ס"') and _pa_mz_number(printed) is not None:
         kind = 'number'  # "או"ח (רפ"ט) [ס"ב]"
     if kind in ('siman', 'number') and re.fullmatch('[ובדמלכה]?ס"[א-ט]', word) and old[1:2] and re.search(
@@ -7031,7 +7036,8 @@ def _cr_adds(old, new, before, sided) -> bool:
     if kind == 'siman':
         return re.fullmatch('ס"[א-ט]', word) is not None  # "(סימן קפ"ב) [ס"ה]"
     if kind == 'chapter':
-        return re.fullmatch('מ"[א-ת]', word) is not None  # "(פ"ב) [מ"ג]"
+        # "(פ"ב) [מ"ג]", but "בתהלים (פ"ו) [מ"ו]", "(פ"ו א') [מ"ו ד']".
+        return re.fullmatch('מ"[א-ת]', word) is not None and 1 in (len(old), len(new)) and not scripture
     if kind != 'number':
         return False
     was, now = (_pa_mz_number(re.sub("^.* ", '', text)) or 0 for text in (printed, new[0][1]))
@@ -7050,7 +7056,7 @@ def _cr_adds(old, new, before, sided) -> bool:
     if not re.fullmatch('ס"[א-ט]', word) or re.fullmatch('ס"[א-ט]', printed):
         return False  # "(ס"ו) [ס"ה]" is one kind twice
     # "בחולין (ל"ח) [ס"ו]" is a page, "בתהלים (פ"ב) [ס"ב]" a psalm: they have no se'ifim.
-    return not (_cr_after_tractate(before) or re.search(rf"(?:{_PA_TANAKH_NAME}|(?<![א-ת])רבה)$", before))
+    return not (scripture or _cr_after_tractate(before) or re.search("(?<![א-ת])רבה$", before))
 
 
 def _cr_corrects(old, title, new, numbered=False, sided=False, before='') -> bool:
@@ -7071,7 +7077,8 @@ def _cr_corrects(old, title, new, numbered=False, sided=False, before='') -> boo
                 _pa_mz_number(word) or 0) > 180 and was < 150:
             return False
         if word in ('נ"א', 'ס"א') and right[1:2] == ['number'] and len(right) > len(kinds) and not (
-                len(kinds) == 1 and re.fullmatch("[אב]'?", new[1][1])):
+                len(kinds) == 1 and re.fullmatch("[אב]'?", new[1][1])) and not (  # "בישעיהו (ד' ט') [ס"א י']"
+                kinds == ['page'] and re.match("ד' ?", old[0][1]) and _cr_after_scripture(before or '')):
             return False  # "(דף ח) [נ"א ט]": other books read 9, but "(ס"ח) [ס"א ב']" is page 61b, "(נ"ה ז') [נ"א ח']" 51:8
     if right == ['number']:
         if len(kinds) > 1 and '"' not in word:
@@ -7123,6 +7130,10 @@ def _cr_corrections(content: str) -> tuple:
         before = re.sub('<[^<>]*>', '', content[max(0, start - 200):start])
         numbered = _CR_NUMBERED_RE.search(before[-60:]) is not None
         before = ' '.join(_pa_view(before[-60:])[0].split()).rstrip(' ([,')
+        if re.search('תהי?לים$', before):  # "תהלים (פ' ט') [ל"ז ט']" is psalm 80, and "פ' ט'" alone chapter 9
+            pairs = [re.fullmatch("(פ') ?([א-ת\"']+)", units[0][1]) if len(units) == 1 else None for _, units in (old, new)]
+            old, new = (((one[0], [('number', pair[1]), ('number', pair[2])]) if pair and len(other[1]) == 2 else one)
+                        for one, other, pair in zip((old, new), (new, old), pairs))
         if numbered:  # "סימן (ע"ב) [ס"ט]" is siman 72, no side of a page
             old, new = ((at_number, [('number', units[0][1])] if [kind for kind, _ in units] == ['side'] and _pa_mz_number(
                 units[0][1]) else units) for at_number, units in (old, new))
@@ -23668,6 +23679,8 @@ def printed_scripture_ref(ref, content, start, end, ref_factory):
         eighty = place(80, verse) if verse else None
         if eighty is None or sections[0] not in (80, verse):
             return None
+        if sections[0] == 80 and rejected_reading(content, start, end) is not None:
+            return None  # "(פ' ט') [ל"ז ט']": the bracket has two numbers, and so has this
         psalm = place(verse, None)
         scores = [_ps_quoted(found, content, start, end, across=True) for found in (eighty, psalm)]
         if max(scores) < (1 if sections[0] == 80 else 2) or scores[0] == scores[1]:

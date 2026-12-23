@@ -1193,6 +1193,8 @@ class OwnedAddressTest(Library):
                 (['{בבראשית (ד\' ב\'=>Genesis 4:2}) [י"ז ז\'] ועוד ({@שם=>Genesis 4:2})', '({@שם ט=>Genesis 4:9})'],
                  ['Genesis 17:7', 'Genesis 17:7', 'Genesis 17:9']),
                 (['{בתהלים (פ"ו ט\'=>Psalms 86:9}) [פ"ט ז\'] ועוד'], ['Psalms 89:7']),
+                (['{בתהלים (פ\' ט\'=>Psalms 80:9}) [ל"ז ט\'] ועוד'], ['Psalms 37:9']),
+                (['{בתהלים (פ"ו א\'=>Psalms 86:1}) [מ"ו ד\'] ועוד'], ['Psalms 46:4']),
                 # The numbers of the link are not those corrected: which place it is is not known.
                 (['{בבראשית (ד\' ב\'=>Genesis 5:2}) [י"ז ז\'] ועוד'], []),
                 (['{בסוטה (ל ע"ב=>Sotah 30b}) [ע"א] ועוד'], ['Sotah 30a']),
