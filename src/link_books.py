@@ -23897,7 +23897,9 @@ def _pi_other_work_re():
     def either(words):
         return '|'.join(re.escape(word).replace(r'\ ', '[ ]+') for word in sorted(words, key=len, reverse=True))
     return re.compile(rf"(?<![א-ת\"'])(?:ו?(?:כש|כד|[שדכ])?[בכלמד]?ה?(?:{either(names)})"
-                      rf"|(?:ו?[שדכ]?[בדמל]|[א-ת]{{0,2}}(?:מסכת|מס'|ספר)[ ]+[בד]?)(?:{either(places)}))(?![א-ת\"'])")
+                      rf"|(?:ו?[שדכ]?[בדמל]|[א-ת]{{0,2}}(?:מסכת|מס'|ספר)[ ]+[בד]?)(?:{either(places)})"
+                      # A bare name only with its address, "עיין סוטה דף ט ע"א": "שבת" is a day too.
+                      rf"|(?:{either(places)})(?=,?[ ]+(?:דף[ ]|פרק[ ]|[רס]?פ\"|[א-ת][א-ת\"']{{0,3}}[ ,]+ע\"[אב])))(?![א-ת\"'])")
 
 
 def _pi_portions():
@@ -24164,7 +24166,7 @@ class _PrintedWalk:
     def __init__(self, place, line, label):
         self.place, self.read_to = place, 0
         self.line, self.label = line, label
-        self.note = self.outside = None
+        self.note = self.outside = self.inside = None  # ``inside``: the place where the note began
 
     def move(self, place, read_to):
         self.place, self.read_to = place, read_to
@@ -24200,12 +24202,15 @@ class _PrintedWalk:
             if self.place is not None:
                 self.place = self.place._replace(doubt=self.doubt(content, note[0]))
             self.outside = self.place
-        else:
-            self.place = self.outside
+        elif self.place is not self.inside and self.place is not None:
+            # The note cited something, and the resolver's "שם" in the text would go on from there.
+            self.outside = (self.outside._replace(unseen=True) if self.outside is not None else
+                            _PrintedPlace(self.line, self.place.ref, True, 3, self.label))
+        self.place = self.outside
         self.read_to = self.note[1] if note is None else note[0]
         if note is not None and self.place is not None:
             self.place = self.place._replace(doubt=max(self.place.doubt, 2))
-        self.note = note
+        self.note, self.inside = note, self.place
 
 
 def _pi_notes(content):
