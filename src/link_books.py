@@ -21325,13 +21325,15 @@ def _printed_beside(content, start, end, labels='מה'):
     bracket before is a bare "(שם)", whose number is not printed, and "" where it is "(שם מ"ב)", whose chapter is not."""
     before, after = content[:start], content[end:]
     opened, shut = max(before.rfind('('), before.rfind('[')), max(before.rfind(')'), before.rfind(']'))
-    if shut < opened:  # the citation's own bracket
+    own = ''
+    if shut < opened:  # the citation's own bracket, and the other addresses in it
+        own = f"{before[opened + 1:]} {re.match(r'[^()[\]]*', after)[0]}"
         before = before[:opened]
         opened, shut = max(before.rfind('('), before.rfind('[')), max(before.rfind(')'), before.rfind(']'))
     around = _pa_view(before[opened + 1:shut])[0] if 0 <= opened < shut else ''
     opening = re.search(r'[(\[]([^()\[\]]*)[)\]]', after)
     found = {None} if re.fullmatch(r'[ ]*שם[ ]*', around) else {''} if re.match(r'[ ]*ו?שם(?![א-ת])', around) else set()
-    for word in re.findall(r"[א-ת][א-ת\"']*", _pa_view(f"{around} {opening[1] if opening else ''}")[0]):
+    for word in re.findall(r"[א-ת][א-ת\"']*", _pa_view(f"{around} {own} {opening[1] if opening else ''}")[0]):
         for number in (word, re.sub(rf"^[{labels}]\"|^[{labels}](?=[א-ת]+\")", '', word)):
             letters = re.sub(r'[^א-ת]', '', number)
             if letters and _is_canonical_numeral(letters):
@@ -21646,9 +21648,10 @@ def mishnah_named_citations(content, taken, ref_factory, *, linker=None, source_
             result.append((raw_start, raw_end, ref))
         elif ref is None and unread is not None and not doubtful and (
                 letter == 'מ' or _pa_mishnah_governor(bracket) in ((None, None), ('gemara', None))):
+            lead = _pa_view(_PA_FOOTNOTE_RE.sub(' ', content[:raw_start]))[0]  # a note's Yerushalmi is not the text's
+            lead = lead[max(lead.rfind('('), lead.rfind('['), 0):]
             unread.append((raw_start, raw_end, _pi_tractate_titles(
-                name['name'], source_title + text[max(text.rfind('(', 0, open_at), text.rfind('[', 0, open_at), 0):close_at],
-                letter == 'ה')))
+                name['name'], f'{source_title} {lead} {text[start:close_at]}', letter == 'ה')))
     return result
 
 
@@ -21722,18 +21725,22 @@ def _pa_tosefta_cited(vilna, chapter, unit, last, quotes, around, ref_factory, b
             editions.append((whole, _pa_ref(f'{title} {address}', ref_factory)))
     if not editions:
         return None, False
-    found = []
+    found, sides, neighbours = [], ((quotes[0], ()), ((), quotes[1])), set()
     for whole, cited in editions:
         chosen = []
-        for side in ((quotes[0], ()), ((), quotes[1])):
+        for at, side in enumerate(sides):
             # Asked of the chapter alone: a stronger run in another halakhah beats the printed one.
             held, proved = _pa_mishnah_checked(ref_factory, side, None, whole)
-            other = held if unit and proved and len(held.sections) > 1 and held.sections[1] not in beside() and not (
-                side[1] and None in beside()) else None
+            other = held if unit and proved and len(held.sections) > 1 else None
+            if other is not None and (other.sections[1] in beside() or side[1] and None in beside()):
+                neighbours.add(at)  # the words of the address next to this one, in either edition
+                other = None
             if _pa_mishnah_proved(side, cited) and (other is None or cited.contains(other)):
                 return cited, True
             chosen.append(other)
-        found.append(chosen[0] or chosen[1])
+        found.append(chosen)
+    found = [next((other for at, other in enumerate(chosen) if other is not None and at not in neighbours), None)
+             for chosen in found]
     printed = editions[0][1]
     for at, chosen in enumerate(found):
         if chosen is None:

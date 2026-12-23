@@ -113,6 +113,12 @@ class ToseftaEditionTest(unittest.TestCase):
             ('⟦תוספתא ב"מ פ"א ה"ז⟧ ' + ADMISSION, f"{BM} 1:7", f"{BM} 1:6"),
         ))
 
+    def test_the_quotation_of_another_address_of_the_bracket(self):
+        self.check((
+            ('(⟦תוספתא ב"מ פ"א ה"ח⟧, תוספתא ב"מ פ"א ה"ו) ' + ADMISSION, f"{BM} 1:8", f"{BM} 1"),
+            ('(תוספתא ב"מ פ"א ה"ח, ⟦תוספתא ב"מ פ"א ה"ו⟧) ' + ADMISSION, f"{BM} 1:6", f"{BM} 1:6"),
+        ))
+
     def test_taanit_is_spelled_in_two_ways(self):
         fast, vilna, his = "הנשבע להתענות בערב שבת מתענה", "Tosefta Ta'anit", "Tosefta Taanit (Lieberman)"
         self.check((

@@ -744,6 +744,17 @@ class PrintedFormsTest(Library):
                 self.assertEqual([link[3] for link in self.link(NS(lines=[line]), NOTHING)], targets)
 
 
+class UnreadNameTest(Library):
+    def test_a_note_names_no_work_of_the_text_after_it(self):
+        note = '<sup class="footnote-marker">1</sup><i class="footnote">עיין (ירושלמי כתובות פ"ח ה"ב)</i>'
+        for line, others in ((f'הנה{note} איתא בכתובות (פ"ה) ועוד', False),
+                             ('הנה (ירושלמי כתובות פ"ח ה"ב) איתא בכתובות (פ"ה) ועוד', True)):
+            with self.subTest(line=line):
+                found = lb.named_before_readings(line, Ref)
+                titles = next(works for *_, works in found if works)
+                self.assertEqual('Jerusalem Talmud Ketubot' in titles, others)
+
+
 class OwnedAddressTest(Library):
     """A link the resolver made on an address with an owner is the link a text pass would make there."""
 
