@@ -24157,10 +24157,19 @@ _PI_SEIF_RE = re.compile(r"[ ]*שם,? (?:(?:סימן|סי')[ ]*[א-ת\"']+[ ,]+�
                          r"|(?:(?:סימן|סי')[ ]*[א-ת\"']+[ ,]*)?(?:סעיף|סעי')[ ]*[א-ת\"']+)[ ]*")
 
 
+_PI_PAGE_RE = re.compile(r"[ ]*שם,? (?:דף [^;]*|[א-ת\"']+,? (?:עמוד |ע['\"][ ]?)[אב])[ ]*")
+
+
+_PI_UNIT_RE = re.compile(r"[ ]*שם,? (?:(?:פרק |פ['\"])[ ]*[א-ת\"']+[ ,]+)?(?:משנה|הלכה)[ ]+[א-ת]{1,2}(?:'|\"[א-ת])[ ]*")
+
+
 def _pi_printed_otherwise(bracket, ref):
-    """Whether ``ref`` cannot be the "(שם מו:יא)" or "(שם סעיף ד')" printed: no page is a verse, and none has a seif."""
+    """Whether ``ref`` cannot be the "(שם מו:יא)", "(שם סעיף ד')", "(שם משנה ה')" or "(שם דף כה)" printed: no page is
+    a verse, none has a seif or a mishnah's number, and Scripture and the Mishnah have no pages."""
     key = _pi_key(ref)
-    forms = () if key is None else (_PI_SEIF_RE, _PI_VERSE_RE) if key[0] == 'bavli' else (_PI_SEIF_RE,)
+    forms = () if key is None else (_PI_SEIF_RE, _PI_VERSE_RE, _PI_UNIT_RE) if key[0] == 'bavli' else (
+        _PI_SEIF_RE, _PI_PAGE_RE) if key[0] == 'tanakh' or key[:2] in (('mishnah', 'mishnah'), ('mishnah', 'tosefta')) else (
+        _PI_SEIF_RE,)
     return any(form.fullmatch(bracket.text, bracket.open + 1, bracket.close) for form in forms)
 
 
@@ -24521,8 +24530,12 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         of the new reading, and none of its own, moves it: it reads "(שמואל ב יא, ג) ... (שם כג) אליעם בן
         אחיתפל" as 11:23, and never looks for the verse of a "(שם)" alone."""
         key = _pi_key(walk.place.ref)
+        otherwise = bracket is not None and _pi_printed_otherwise(bracket, mark.ref)
         if walk.place.beyond or key is None:
-            if mark.ref.index.title in (walk.place.beyond or (walk.place.ref.index.title,)) or bracket is not None and _pi_proved(bracket, mark.ref):
+            # "(סוטה פ"ב) ... (שם)", the first not linked: a "(שם)" alone is that address, not one the resolver recalls.
+            alone = bool(walk.place.beyond) and bracket is not None and _pi_alone(bracket)
+            if not otherwise and (not alone and mark.ref.index.title in (walk.place.beyond or (walk.place.ref.index.title,))
+                                  or bracket is not None and _pi_proved(bracket, mark.ref)):
                 return mark
             changed.append((mark, None))
             return mark._replace(ref=None)
@@ -24534,7 +24547,7 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
                 said = []
             else:
                 ref = found[0][2]
-        if bracket is not None and _pi_printed_otherwise(bracket, mark.ref):
+        if otherwise:
             stands = False
         elif other == 'book' or other == 'verse' and not (_pi_key(mark.ref) or (None,) * 4)[3]:
             stands = _pi_proved(bracket, mark.ref)
