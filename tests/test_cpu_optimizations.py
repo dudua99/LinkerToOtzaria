@@ -1,3 +1,5 @@
+import ast
+import collections
 import json
 from pathlib import Path
 import re
@@ -12,6 +14,19 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 import link_books as lb
 from linker_artifact import LinkRecord, read_artifact, write_artifact
+
+
+class ModuleNamesTest(unittest.TestCase):
+    def test_no_module_level_name_is_defined_twice(self):
+        # A second function of the same name silently replaces the first for every caller.
+        for module in ('link_books.py', 'line_baseline.py'):
+            tree = ast.parse((ROOT / 'src' / module).read_text(encoding='utf-8'))
+            names = collections.Counter(
+                name for node in tree.body
+                for name in ([node.name] if isinstance(node, (ast.FunctionDef, ast.ClassDef)) else
+                             [target.id for target in node.targets if isinstance(target, ast.Name)]
+                             if isinstance(node, ast.Assign) else ()))
+            self.assertEqual([name for name, count in names.items() if count > 1], [], module)
 
 
 class MappingMetadataCacheTest(unittest.TestCase):

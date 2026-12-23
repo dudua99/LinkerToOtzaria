@@ -3193,7 +3193,7 @@ def process_batch(
                     tanakh_relative = tanakh_relative_ref(
                         rr, content, *inner, relative_source, context_ref_factory)
                     if (tanakh_relative is not None and inner[0] != start
-                            and names_another_work(content[start:inner[0]], context_ref_factory)):
+                            and entity_names_another_work(content[start:inner[0]], context_ref_factory)):
                         tanakh_relative = None  # the address locates that work's words
                     if tanakh_relative is not None:
                         start, end = inner
@@ -11235,7 +11235,7 @@ _NON_SCRIPTURE_WORKS = frozenset({
     "הזוהר", "תרגום", "התרגום", "רבה", "תנחומא", "ילקוט", "פסיקתא", "הפסיקתא", "אגדה", "האגדה"})
 
 
-def names_another_work(text, ref_factory):
+def entity_names_another_work(text, ref_factory):
     """Whether the words a recognized citation holds before its parenthesis name a work besides Scripture.
 
     Ramban's "אבל בתורת כהנים (להלן פסוק לז) שנינו" cites the Sifra on that verse: its
@@ -11270,7 +11270,7 @@ def relative_parenthesis_span(content, start, end):
 
     The recognizer takes Ibn Ezra's "ועוד אפרשנו בפ' לא תבערו אש (למטה לה ג)" as one
     citation from "בפ'": the address is "למטה לה ג", and so is the link, unless the
-    words before it name another work (names_another_work).
+    words before it name another work (entity_names_another_work).
     """
     opening = max(content.rfind("(", start, end), content.rfind("[", start, end))
     if (opening <= start or content.count("(", start, end) + content.count("[", start, end) != 1
