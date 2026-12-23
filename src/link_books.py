@@ -19918,9 +19918,21 @@ def _pa_bavli_pages(bracket, pos):
             yield last.end(), (daf, side), (end_daf, end_side), strength
 
 
-# "(משנה יומא ב א, שם ח ב)" there is the mishnah printed on daf 2a: of its 2,700 such addresses not one is a chapter.
+# "(משנה יומא ב א, שם ח ב)" there is the mishnah printed on daf 2a. Of its 2,600 such addresses four are a chapter and
+# its mishnah, "(משנה כריתות ד ב)": those with no mishnah on the page.
 _PA_MISHNAH_BY_PAGE_BOOKS = frozenset({'מיקרופדיה תלמודית'})
 _PA_MISHNAH_ON_PAGE_RE = re.compile(r"ו?[בדהלמ]{0,2}משנה[ ]+")
+
+
+@functools.lru_cache(maxsize=4096)
+def _pa_mishnah_on_page(title, daf, side, ref_factory):
+    """Whether "משנה כריתות ד ב" is the mishnah of that page: one stands there, or there is no such chapter."""
+    if daf == 2 or not side or _pa_ref(f"Mishnah {title} {daf}:{' אב'.index(side)}", ref_factory) is None:
+        return True  # the first mishnah has no heading
+    pages = [_fused_daf_ref(title, daf, side, ref_factory),
+             _fused_daf_ref(title, *((daf, 'א') if side == 'ב' else (daf - 1, 'ב')), ref_factory)]
+    here, before = (_NIQQUD_RE.sub('', page.text('he').as_string()) if page is not None else '' for page in pages)
+    return 'מתני' in here or before.rfind('מתני') > max(before.rfind("גמ'"), before.rfind('גמ׳'))  # it runs on
 
 
 def _pa_bavli(bracket, pos, prev):
@@ -19955,7 +19967,7 @@ def _pa_bavli(bracket, pos, prev):
                 continue  # "(ברכות ה ע"א, ו)": a page, or a note's number
             if name is None and prev[2] is not None and first[0] < prev[2] and (first[0] == 2 or not prev[3]):
                 continue  # "(ב"מ קיג, א. ב.)", "(סנהדרין ק', ד.)": still the page before
-            if pos > item and strength == 'bare':
+            if pos > item and (strength == 'bare' or not _pa_mishnah_on_page(title, *first, bracket.ref_factory)):
                 continue  # "(משנה שבת ז)"
             readings[end].append((first, last, strength, chapter))
     pos = item
@@ -19985,7 +19997,9 @@ def mishnah_page_ref(ref, content, start, source_title, ref_factory):
     page = name and _PA_BAVLI_FROM_RE.match(text, name.end())
     daf = _pa_bavli_number(page['num']) if page and _pa_bavli_side(page) else None
     title = name and lookup.get(re.sub(r'[ -]+', ' ', name['name']))
-    return _fused_daf_ref(title, daf, _pa_bavli_side(page), ref_factory) if daf and ref.index.title == f'Mishnah {title}' else None
+    if not daf or ref.index.title != f'Mishnah {title}' or not _pa_mishnah_on_page(title, daf, _pa_bavli_side(page), ref_factory):
+        return None
+    return _fused_daf_ref(title, daf, _pa_bavli_side(page), ref_factory)
 
 
 def _pa_bavli_ref(bracket, title, first, last):
@@ -21634,6 +21648,7 @@ def _pa_mishnah(bracket, pos, prev):
                    and tractate not in _PA_MISHNAH_ALONE and tractate not in _PA_MISHNAH_ZERAIM)
         for *address, inner in _pa_mishnah_address(text, name.end(), close):
             if by_page and not address[2] and not address[4] and address[3] in (1, 2) and _fused_daf_ref(
+                    tractate, address[1], ' אב'[address[3]], bracket.ref_factory) and _pa_mishnah_on_page(
                     tractate, address[1], ' אב'[address[3]], bracket.ref_factory):
                 continue  # _pa_bavli's; "תמיד ד ב" is no page
             if inner is not None or not printed and two_pages(name.end(), tractate, address):

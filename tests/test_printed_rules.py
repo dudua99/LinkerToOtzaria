@@ -845,10 +845,17 @@ class OwnedAddressTest(Library):
 
     def test_a_mishnah_cited_by_its_page(self):
         book = lb.BookKey('MoreBooks', 'מיקרופדיה תלמודית')
+        printed = Ref.text
+        heads = {'Shabbat 9b': 'גְּמָ׳ דבר מַתְנִי׳ '}  # and it runs on to 10a
+        mock.patch.object(Ref, 'text', lambda ref, lang='he': NS(
+            text=printed(ref, lang).text, as_string=lambda: heads.get(ref.normal(), '') + printed(ref, lang).as_string())).start()
         for line, *expected in (
                 ('הנה ({משנה שבת ב א=>Mishnah Shabbat 2:1}, {@שם ח ב=>Mishnah Shabbat 8:2}) ועוד', 'Shabbat 2a', 'Shabbat 8b'),
                 ('הנה (כן משמע ממשנה {שבת ב א=>Shabbat 2a}) ועוד', 'Shabbat 2a'),
                 ('הנה (כן כתב {משנה שבת ב א=>Mishnah Shabbat 2:1}) ועוד', 'Shabbat 2a'),
+                ('הנה ({משנה שבת ז א=>Mishnah Shabbat 7:1}, {@שם א ו=>Mishnah Shabbat 1:6}) ועוד', 'Mishnah Shabbat 7:1', 'Mishnah Shabbat 1:6'),
+                ('הנה ({משנה שבת ט ב=>Mishnah Shabbat 9:2}) ועוד', 'Shabbat 9b'),
+                ('הנה ({משנה שבת י א=>Mishnah Shabbat 10:1}) ועוד', 'Shabbat 10a'),
                 ('הנה ({משנה שבת פ"ב מ"א=>Mishnah Shabbat 2:1}) ועוד', 'Mishnah Shabbat 2:1'),
                 ('הנה ({משנה שבת ב ג=>Mishnah Shabbat 2:3}) ועוד', 'Mishnah Shabbat 2:3'),
                 ('הנה ({משנה תמיד ד ב=>Mishnah Tamid 4:2}) ועוד', 'Mishnah Tamid 4:2'),

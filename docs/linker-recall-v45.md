@@ -63,7 +63,8 @@ Whose numbers they are, further:
 
 - `(ירושלמי שבת ב ב, ובבלי שם ג א)`: a Gemara named inside the list goes on with the tractate and not with the work.
 - `מיקרופדיה תלמודית` cites a mishnah by its page: `(משנה יומא ב א, שם ח ב)` is Yoma 2a and 8b, for a new link and for
-  the resolver's Mishnah Yoma 2:1 (`mishnah_page_ref`). `פ"ב מ"א`, and a number that is no page of the Gemara (`תמיד ד ב`), are read as elsewhere.
+  the resolver's Mishnah Yoma 2:1 (`mishnah_page_ref`). Where the page has no mishnah and there is such a chapter
+  (`משנה כריתות ד ב`, 4 in 2,600; `_pa_mishnah_on_page`) it is the chapter. `פ"ב מ"א`, and a number that is no page of the Gemara (`תמיד ד ב`), are read as elsewhere.
 - `(שערי תשובה ש"ב אות יז)` is R. Yonah's second gate; `סי' ש"ב` or `ש"ב ס"ק יז` is the commentary on siman 302.
 - `(חו"מ סי' שס"ג סק"ג, הובא בסימן ב' אות ו')`: the last is a place in the citing book, and ends the list.
 - `בפ"ח (מה' עבדים ה' י"ג)` is chapter 8, halakhah 13: a chapter printed right before the bracket is the bracket's.
