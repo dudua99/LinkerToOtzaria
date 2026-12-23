@@ -599,14 +599,22 @@ class OwnTractateTest(OtherWorkCase):
                     self.assertIs(lb.quoted_on_daf_alone(text, start, start + 4, Ref(target)), expected)
 
     def test_the_one_daf_of_two_that_is_quoted(self):
-        dapim = [Ref('Niddah 21b'), Ref('Shabbat 21b')]
-        rr = NS(ref=None, is_ambiguous=True, resolved_raw_refs=[NS(ref=ref) for ref in dapim])
-        for proven, expected in (({'Niddah 21b'}, 'Niddah 21b'), (set(), None), ({'Niddah 21b', 'Shabbat 21b'}, None)):
-            with self.subTest(proven=proven), mock.patch.object(
-                    lb, 'candidate_refs', return_value=dapim), mock.patch.object(
-                    lb, 'quoted_on_daf_alone', lambda _c, _s, _e, ref: ref.normal() in proven):
-                found = lb.quoted_daf_candidate(rr, '', 0, 0)
-                self.assertEqual(found and found.normal(), expected)
+        def found(anchor, parts, candidates, quoted):
+            rr = citation(anchor, anchor, parts, [Ref(one) for one in candidates])
+            with mock.patch.object(lb, 'quoted_on_daf_alone', lambda _c, _s, _e, ref: ref.normal() in quoted):
+                ref = lb.quoted_daf_candidate(rr, anchor, 0, len(anchor))
+            return ref and ref.normal()
+
+        page = 'דף כא ע"ב', [('NUMBERED', 'דף כא ע"ב')]
+        both = ['Niddah 21b', 'Shabbat 21b']
+        self.assertEqual(found(*page, both, {'Niddah 21b'}), 'Niddah 21b')
+        self.assertIsNone(found(*page, both, set()))
+        self.assertIsNone(found(*page, both, set(both)))
+        self.assertEqual(found('שם (כא ב', [('IBID', 'שם'), ('NUMBERED', 'כא ב')], ['Niddah 21b', 'Shabbat 2b'], {'Niddah 21b'}),
+                         'Niddah 21b')
+        # The quotation is of the citation before it.
+        self.assertIsNone(found('ובפירושו שם', [('IBID', 'שם')], ['Shabbat 94a', 'Shabbat 139a'], {'Shabbat 139a'}))
+        self.assertIsNone(found('ש"ס לא', [('NAMED', 'ש"ס'), ('NUMBERED', 'לא')], ['Niddah 25b', 'Shabbat 31a'], {'Niddah 25b'}))
 
     def test_an_abbreviated_bava_is_no_bare_page(self):
         for anchor in ('ב"ק עב', 'וב"ק עב', '(ב"מ ע"ב', 'ר"ה יז.', 'מ"ק ח:'):

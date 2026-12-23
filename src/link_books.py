@@ -13232,11 +13232,17 @@ def quoted_on_daf_alone(content: str, start: int, end: int, ref) -> bool:
 
 
 def quoted_daf_candidate(rr, content: str, start: int, end: int):
-    """Of the dapim an undecided citation may be ("בבבלי דף כא ע"ב"), the one whose words are beside it, or None."""
+    """Of the tractates whose page an undecided citation may be ("בבבלי דף כא ע"ב"), the one that has the words beside
+    it, or None. The page is the one printed: not in a "שם" of two citations, nor 25b in "האי ש"ס לא ס"ל"."""
     if not getattr(rr, "is_ambiguous", False):
         return None
     dapim = {ref.normal(): ref for ref in candidate_refs(rr) if _bavli_tractate_itself(getattr(ref, "index", None))}
-    proven = [ref for ref in dapim.values() if quoted_on_daf_alone(content, start, end, ref)] if len(dapim) > 1 else ()
+    if len(dapim) < 2:
+        return None
+    printed = {number for part in rr.raw_entity.raw_ref_parts if part.type.name == "NUMBERED"
+               for word in re.findall(r"[א-ת\"'״׳]+", part.text) for number in _hebrew_number(word)}
+    proven = [ref for name, ref in dapim.items() if (daf := re.match(r"\d+", name.rpartition(" ")[2]))
+              and int(daf[0]) in printed and quoted_on_daf_alone(content, start, end, ref)]
     return proven[0] if len(proven) == 1 else None
 
 
