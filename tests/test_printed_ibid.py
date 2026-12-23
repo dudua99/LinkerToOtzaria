@@ -206,6 +206,17 @@ class VerseChainTest(Fixture):
                     self.assertEqual([target for _, _, target in self.book(lines, ner, size)], ['Isaiah 17:5', 'Isaiah 17:7'])
 
 
+    def test_after_a_page_that_the_resolver_read_in_a_book_of_tanakh(self):
+        lines = ['אמרו בכתובות (דף ה עמוד א) דבר', 'ועוד (שם ז) דבר']
+        mock.patch.object(lb, '_qe_holds_run', return_value=False).start()
+        mock.patch.object(lb, '_is_input_error', side_effect=lambda error: isinstance(error, ValueError)).start()
+        first = (0, 'דף ה עמוד א', [('NUMBERED', 'ה')], ['Judges 17:8'])
+        for ner in ([first], [first, (1, '(שם ז)', [('IBID', 'שם'), ('NUMBERED', 'ז')], ['Judges 17:7'])]):
+            for size in (100, 1):
+                with self.subTest(ner=len(ner), size=size):
+                    self.assertEqual([target for _, _, target in self.book(lines, ner, size)], ['Ketubot 5a', 'Ketubot 7'])
+
+
 class UnitChainTest(unittest.TestCase):
     """After the Mishnah, the Yerushalmi and the Tosefta."""
 

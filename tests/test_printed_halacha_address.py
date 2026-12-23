@@ -103,6 +103,12 @@ class PrintedHalachaAddressTest(unittest.TestCase):
             ('כתב הרמב"ם (הל\' יו"ט פ"ו הי"ד-ט"ו) אבל היום', "Mishneh Torah, Rest on a Holiday 6:14-15"),
         ])
 
+    def test_an_inquiry_and_the_half_shekel_are_no_writers(self):
+        self.check((
+            ('כתב הדרישה (יו"ד סי\' קי"ט) דבר', "Drisha, Yoreh De'ah 119"), ('וצריכין חקירה ודרישה (יו"ד סימן קי"ט) דבר',),
+            ('כתב במחצית השקל (או"ח סי\' תרצ"ד) דבר', 'Machatzit HaShekel on Orach Chayim 694'),
+            ('שלא תשתכח תורת מחצית השקל (או"ח סי\' תרצ"ד) דבר',)))
+
     def test_the_code_before_the_bracket_governs_the_models_numbers(self):
         """"בשו"ע או"ח (סי' ז' סעי' ד')", of which the model tagged the numbers and the resolver read them elsewhere."""
         def governed(text, *old):
@@ -117,6 +123,16 @@ class PrintedHalachaAddressTest(unittest.TestCase):
                                  [orach_chayim] * 3 + [None])
         # No such siman: of the code certainly, of what is not known.
         self.assertEqual(governed('איתא בשו"ע או"ח (סי\' תש"כ) דבר', "Sotah 27", orach_chayim), [False, None])
+        # "בח"מ" is Choshen Mishpat as well as the Chelkat Mechokek; "הח"מ" is only he.
+        choshen = "Shulchan Arukh, Choshen Mishpat 28"
+        self.assertEqual(governed('ועיין בח"מ (סי\' כ"ח) דבר', choshen), [None])
+        self.assertEqual(governed('וכתב הח"מ (סי\' כ"ח) דבר', choshen), ["Chelkat Mechokek 28"])
+        # The code is another than the resolver's: the Tur, not the Shulchan Arukh.
+        self.assertEqual(governed('וכתב הטור (חו"מ סי\' כ"ח) דבר', choshen), ["Tur, Choshen Mishpat 28"])
+        self.assertEqual(governed('וכתב הדרישה (חו"מ סי\' כ"ח) דבר', choshen), ["Drisha, Choshen Mishpat 28"])
+        for text in ('וצריכין חקירה ודרישה (חו"מ סי\' כ"ח) דבר', 'שלא תשתכח תורת מחצית השקל (חו"מ סי\' כ"ח) דבר'):
+            with self.subTest(text):
+                self.assertEqual(governed(text, choshen), [None])
         # The bracket names its own work, or names none and is no siman.
         for text in ('וכתב החת"ס (שבת כד:) דבר', 'כמש"כ (דה"א ג ה) דבר', 'כתב הש"ך (נדה יח.) דבר'):
             with self.subTest(text):

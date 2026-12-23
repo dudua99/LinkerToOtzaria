@@ -22207,6 +22207,9 @@ _PA_HALACHA_RESPONSA = frozenset({'noda biyehudah i', 'noda biyehudah ii', 'chat
 
 
 # "רבינו יונה בשערי תשובה (א' ט')", "תשובות הגאונים [שערי תשובה סימן רל"ט]": other books of this name.
+# "צריכין חקירה ודרישה (יו"ד סימן קי"ט)", "תורת מחצית השקל (או"ח סי' תרצ"ד)": an inquiry, and the coin.
+_PA_HALACHA_PLAIN_WORDS_RE = re.compile(
+    r'(?:חקירה ודרישה|(?:תורת|מצו?ות|נתינת|תרומת|דין|מנהג|ליתן|לתת|נותנין|נותנים|נתנו|יתנו|שוקלין|שוקלים) מחצית[ -]השקל)[^א-ת]*$')
 _PA_HALACHA_OTHER_GATES_RE = re.compile(r"יונה|הגאונים|גאון|רי\"נ")
 # ``named``: some writer is; ``part``: the section printed before the bracket; ``shared``: two are named.
 _PaHalachaOwner = collections.namedtuple('_PaHalachaOwner', 'named work part shared')
@@ -22246,6 +22249,8 @@ def _pa_halacha_before(bracket, table):
 def _pa_halacha_titles_before(bracket):
     """The titles of the code, or of the writer on it, whose name touches the bracket."""
     outer = _pa_halacha_before(bracket, _PA_HALACHA_WORK_OF)
+    if outer.work == 'chelkat mechokek' and re.search(r'(?<!ה)ח"מ[^א-ת]*$', bracket.lead_text):
+        return set()  # "ועיין בח"מ (סי' ע"ה)": Choshen Mishpat as well
     sections = _PA_HALACHA_WORKS[outer.work][1] if outer.work in _PA_HALACHA_WORKS else {}
     return {sections[outer.part]} if outer.part in sections else set(sections.values())
 
@@ -22302,6 +22307,8 @@ def _pa_halacha_beside(bracket, table):
     if work == 'chelkat mechokek' and items[at][0].endswith('ח"מ') and items[at][0] not in ('הח"מ', 'והח"מ') and not (
             _PA_SEE_RE.fullmatch(head) or _PA_HALACHA_SPEAKER_RE.fullmatch(head) or _pa_halacha_named(rest, 0, table)):
         return _PaHalachaOwner(True, '', part, False)  # "השערי משפט בח"מ (סי' ל"ה)": Choshen Mishpat
+    if work in ('drisha', 'machatzit hashekel') and _PA_HALACHA_PLAIN_WORDS_RE.search(bracket.lead_text):
+        return _PaHalachaOwner(True, '', part, False)
     if work == 'shaarei teshuvah' and _PA_HALACHA_OTHER_GATES_RE.search(bracket.lead_text[-60:]):
         return _PaHalachaOwner(True, '', part, False)
     linking = _PA_HALACHA_LINKING_RE.fullmatch(head)
