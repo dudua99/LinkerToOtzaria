@@ -19175,7 +19175,7 @@ _PA_BAVLI_TO_RE = re.compile(r"(?P<dash>[ ]*-[ ]*|[ ]+ו?עד[ ]+|[ ]+)" + _PA_B
 _PA_BAVLI_BOTH_RE = re.compile(r"[ ]*[,-]?[ ]*(?:ו?(?:[רס]?ע\")?ב'?(?![א-ת\"'])|:)")
 _PA_BAVLI_EDGE = r"ו?[בדמ]?(?:ריש|סוף|שלהי|שילהי|תחלת|תחילת)"
 _PA_BAVLI_INNER_CHAPTER_RE = re.compile(
-    r"(?P<phrase>[בד]?(?:[רס]?פ\"[א-ת]{1,2}|פרק|פ'|[רס]\"פ)(?:[ ]+[א-ת\"']+){0,5}?)[ ,]+(?=(?:דף|ד')|[א-ת]{1,3}"
+    r"(?P<phrase>[בד]?(?:[רס]?פ\"[א-ת]{1,2}|פרק|פ'|[רס]\"פ)(?:[ ]+(?!ד\"ה )[א-ת\"']+){0,5}?)[ ,]+(?=(?:דף|ד')|[א-ת]{1,3}"
     r"(?:[.:]|'|[ ,]+[אבער])|[א-ת]{1,2}\"[א-ת](?:[.:]|[ ,]+[אבער]))")
 _PA_BAVLI_GEMARA_RE = re.compile(r"(?:^|[ (\[])ו?ב?ה?(?:גמרא|גמ'|ש\"ס|בבלי|תלמוד)[ ,]*$")
 _PA_BAVLI_RAMBAM_SOURCE_RE = re.compile(r'משנה תורה|רמב"ם')
@@ -19290,7 +19290,8 @@ def _pa_bavli(bracket, pos, prev):
             # "(מכות י, א ד"ה מאי)": a comment's own place, for the writer named before the bracket.
             caption = re.compile(r"[ ,]*ב?ד\"ה[ ]").match(text, end, close)
             if caption is not None:  # it ends before the next address: "(ברכות י ע"א ד"ה מאי; ב"ק ה ע"א)"
-                words = text[end:close].partition(';')[0]
+                stop = _pa_heading_end(bracket, end, key)
+                words = text[end:close].partition(';')[0] if stop is None else text[end:stop]
                 last_letter = end + len(words.rstrip())
                 yield last_letter, key, functools.partial(
                     _pa_bavli_resolve, bracket, pos, end, title, tuple(found), caption=True)
@@ -22632,17 +22633,38 @@ def _pa_captioned(readings, text, end, close):
             and _PA_CAPTION_TAIL_RE.fullmatch(text, end, close) is not None)
 
 
+def _pa_heading_end(bracket, start, key, families=None):
+    """The mark that ends the heading, or the quoted words, after the address that ends at ``start``; None at the bracket's end.
+
+    A heading holds commas of its own, so it ends at the first mark after which all the rest is addresses:
+    "(שבת לא. ד"ה אמר, סוטה ז:)", "(או"ח סי' ש"ח ס"ה ד"ה כתב, סי' ש"ט ס"ג ד"ה אבל)".
+    """
+    memo = 'heading', start, key, families
+    if memo not in bracket.memo:
+        text, close = bracket.text, bracket.close
+        # An address inside it that no family reads: "ד"ה ואתחיל, תנינא סי' צ"א, סי' צ"ב" goes on from there.
+        unread = _PA_UNREAD_ADDRESS_RE.search(text, start, close)
+        marks = (start + at for at, mark in enumerate(text[start:unread.end() if unread else close]) if mark in ',;.')
+        bracket.memo[memo] = next((at for at in marks if _PA_NO_NEW_ADDRESS_RE.match(text, at + 1, close) is None
+                                   and _pa_items(bracket, families, key, at + 1)), None)
+    return bracket.memo[memo]
+
+
+_PA_UNREAD_ADDRESS_RE = re.compile(r"(?<![א-ת])[ובל]{0,2}(?:סי'|סימן|דף)(?![א-ת])")
+# After a heading: a bare number, or a place in the citing book ("ד"ה והנראה, הובא בסימן ב' אות ס"ו").
+_PA_NO_NEW_ADDRESS_RE = re.compile(r"[ ]*(?:ו?[א-ת]{1,3}(?:\"[א-ת]|')?[ ]*(?:[,;)\]]|$)|(?:ה|כ?מ)ובא[ ]+(?:ל(?:עיל|קמן)[ ]+)?ב?סי)")
 # What follows a number in an address ("ע"ד ס"א", "ר', ב"), and not the words "ע"ד" and "ר'" (ראה).
 _PA_NUMBER_GOES_ON_RE = re.compile(r"ס\"|סעיף|סק|ע\"[אב]|[א-ת]{1,2}\"?[א-ת]?'?(?![א-ת\"'])")
 
 
-def _pa_items(bracket, families=None, prev=None):
+def _pa_items(bracket, families=None, prev=None, start=None):
     """[(start, end, resolves)] of the bracket's addresses, or [] unless all of it parses.
 
     ``prev``: the key the first address continues, when its book is named before the bracket.
+    ``start``: where the list begins, when it is not the whole bracket.
     """
     families = _PA_FAMILIES if families is None else families
-    text, pos, close = bracket.text, bracket.open + 1, bracket.close
+    text, pos, close = bracket.text, bracket.open + 1 if start is None else start, bracket.close
     items, spaced = [], False
     while True:
         while pos < close and text[pos] == ' ':
@@ -22682,8 +22704,13 @@ def _pa_items(bracket, families=None, prev=None):
         if len(items) > 12:
             return []
         prev = chosen[0][1] if len({r[1] for r in chosen}) == 1 else None
-        if _PA_TAIL_RE.match(text, best, close).end() == close or _pa_captioned(chosen, text, best, close):
+        if _PA_TAIL_RE.match(text, best, close).end() == close:
             return items
+        if _pa_captioned(chosen, text, best, close):
+            stop = _pa_heading_end(bracket, best, prev, families)
+            if stop is None:
+                return items
+            best_join, best_bare = _PA_JOIN_RE.match(text, stop, close), False
         spaced = best_bare
         if spaced and prev is None:
             return []

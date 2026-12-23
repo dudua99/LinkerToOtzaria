@@ -158,6 +158,20 @@ class PrintedHalachaAddressTest(unittest.TestCase):
              "Shulchan Arukh, Orach Chayim 473:5", "Shulchan Arukh, Orach Chayim 476:2"),
         ])
 
+    def test_a_heading_ends_where_the_next_address_begins(self):
+        self.check([
+            ('כתב המג"א (סי\' ש"ח סק"ה ד"ה כתב, סי\' ש"ט סק"ג ד"ה אבל) דכל', "Magen Avraham 308:5", "Magen Avraham 309:3"),
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב, ויו"ד סי\' ג) דכל', "Beit Yosef, Orach Chayim 308", "Beit Yosef, Yoreh De'ah 3"),
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב. שו"ע יו"ד סי\' ג ס"ב) דכל', "Beit Yosef, Orach Chayim 308",
+             "Shulchan Arukh, Yoreh De'ah 3:2"),
+            ('כתב המג"א (סי\' ש"ח סק"ה, "דכל שאין בו, אסור", סי\' ש"ט סק"ג) דכל', "Magen Avraham 308:5", "Magen Avraham 309:3"),
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב, ג) דכל', "Beit Yosef, Orach Chayim 308"),
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב עוד, דמותר) דכל', "Beit Yosef, Orach Chayim 308"),
+            # What the citing book has in a siman of its own, and a series the list changed to.
+            ('כתב הב"י (או"ח סי\' ש"ח ד"ה כתב, הובא בסימן ב\' אות ס"ו) דכל', "Beit Yosef, Orach Chayim 308"),
+            ('כתב הנוב"ק (יו"ד סי\' מ"ו ד"ה ואתחיל, תנינא סי\' צ"א, סי\' צ"ב) דכל', "Noda BiYehudah I, Yoreh Deah 46"),
+        ])
+
     def test_a_section_and_siman_alone_name_no_work(self):
         self.check([
             ('ולא מצינו בזה שום חילוק בין איש לאשה (או"ח סי\' ש"ח) דכולם',),
