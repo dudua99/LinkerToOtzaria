@@ -227,6 +227,23 @@ class PrintedHalachaAddressTest(unittest.TestCase):
         self.check([('כדכתיב (מ"ב ה, ב) וארם יצאו',), ('שנאמר (מ"א יז, א) ויאמר',),
                     ('כתב (מ"ב רמ"ב, ה) דכבוד', "Mishnah Berurah 242:5")])
 
+    def test_a_number_that_may_be_a_page_or_a_chapter_is_no_siman(self):
+        self.check([
+            ('כתיב "ושלשים אמה קומתו" (מ"א מ\', ב\') וכתיב',),
+            ('דכתיב (מ"ב לג א) בן שתים עשרה שנה מנשה',),
+            ('כדאיתא בריש פרקין (מ"א סח,א). ונראה',),
+            ('דוד וכו\' (יחזקאל מ, ג; מ"א לג, ח)',),
+            # A note's label, a section, a siman no page reaches, or his full name: the writer.
+            ('כתב דמותר (מ"א ע"ו סק"ד) להרהר', "Magen Avraham 76:4"),
+            ('כתב דמותר (מ"א או"ח מ\', ב\') להרהר', "Magen Avraham 40:2"),
+            ('כתב דמותר (מ"ב רפ"ה, ו\') לקרות', "Mishnah Berurah 285:6"),
+            ('כתב דמותר (מ"א קי"ט ה\') דאם', "Magen Avraham 119:5"),
+            ('כתב דמותר (מג"א מ\', ב\') להרהר', "Magen Avraham 40:2"),
+            ('כתב המ"ב (נ"א, ח\') דמותר', "Mishnah Berurah 51:8"),
+        ])
+        self.check([('וכל מה שנזכר בפוסקים (מ"ב נ"א, ח\') היינו', "Mishnah Berurah 51:8")],
+                   source_title='דור המלקטים על אורח חיים')
+
     def test_books_of_numbered_rules(self):
         self.check([
             ('כתב החינוך (מצוה תצ"ז) דנוהג', "Sefer HaChinukh 497"),

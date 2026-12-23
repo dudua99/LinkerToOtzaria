@@ -22016,6 +22016,8 @@ _PA_HALACHA_TURNED = {'ערב': 272, 'ערה': 275, 'עדר': 274, 'ערג': 273
 _PA_HALACHA_FINALS = str.maketrans('ךםןףץ', 'כמנפצ')
 # "מ"א", "מ"ב": the books of Kings, or chapters 41 and 42; "ח"מ" is 48.
 _PA_HALACHA_NUMERAL_RE = re.compile(r"(?<![א-ת])[ובהלמדשכ]{0,3}(?:מ\"א|מ\"ב|ח\"מ)[ ,]*$")
+# A book on the code itself, where "(מ"ב נ"א, ח')" is no verse.
+_PA_HALACHA_BOOK_ON_CODE_RE = re.compile(r"אורח חיים|או\"ח|שו?לחן ערוך|שו\"ע|משנה ברורה|מגן אברהם")
 
 
 # The names of two writers that are also simanim 16 and 320, and what makes such a name a writer's.
@@ -22356,6 +22358,10 @@ def _pa_halacha_code(bracket, pos, prev):
             # "ס"ד" after a siman is its fourth se'if, not number 64.
             bare = _PA_HALACHA_BARE_RE.match(text, gap, close) if gap > found.end() and not seconds else None
             number = bare and _pa_halacha_number(bare['num'])
+            if number and prev is None and part is None and work and not labelled and siman < 100 and (
+                    _PA_HALACHA_NUMERAL_RE.search(text, max(0, start - 9), start)
+                    and not _PA_HALACHA_BOOK_ON_CODE_RE.search(bracket.source_title)):
+                number = None  # "קומתו" (מ"א מ', ב')", "בריש פרקין (מ"א סח,א)": Kings or a page as well as a siman
             if number and not (labelled and number == siman + 1) and not (
                     'shaarei teshuvah' in (work, outer) and not labelled and siman < 5):  # R. Yonah's, by gate and paragraph
                 for stop in glossed(bare.end()):
