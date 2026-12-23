@@ -469,6 +469,15 @@ class OlderCitationTest(Fixture):
         self.assertEqual(len({id(mark) for mark, _ in changed}), len(changed))
         return [(text[mark.start:mark.end], ref and ref.normal()) for mark, ref in changed], [ref.normal() for *_, ref in added]
 
+    def test_a_lone_ibid_does_not_go_back_over_an_unplaced_address(self):
+        for between, kept in (
+                ('(שם פרק תשעים)', False), ('(כ"ב ע"ב)', False), ('עיין סוטה דף ט ע"א', False), ('עיין סוטה ט, ע"א', False),
+                ('עיין שבת דף ט ע"א', False), ('עיין שבת דף ל"א ע"ב', True), ('(בתמיה)', True), ('ועוד אמרו', True),
+                ('ומסכת סוטה', True)):
+            with self.subTest(between=between), mock.patch.object(lb, '_tractate_names', lambda: {'סוטה': 'Sotah', 'שבת': 'Shabbat'}):
+                self.assertEqual(self.walked(f'ועוד {between} דבר ועוד (שם) דבר', ('(שם)', 'Shabbat 31a', True))[0],
+                                 [] if kept else [('(שם)', None)])
+
     def test_nothing_goes_on_from_a_dropped_link(self):
         self.assertEqual(self.walked('ועוד (שם מו:יא) דבר ועוד (שם) דבר ועוד (שם ע"ב) דבר', ('שם מו:יא', 'Shabbat 46a', True),
                                      ('שם', 'Shabbat 46a', True), ('שם ע"ב', 'Shabbat 46b', True)),
@@ -555,7 +564,8 @@ class StateTest(Fixture):
         self.assertEqual(restored.printed_place._replace(ref=None), context.printed_place._replace(ref=None))
         self.assertEqual(restored.printed_place.ref.normal(), 'Shabbat 31a')
         for bad in ({}, 'Shabbat 31a', {**good['printed_place'], 'doubt': 4}, {**good['printed_place'], 'unseen': 1},
-                    {**good['printed_place'], 'line': -1}, {**good['printed_place'], 'label': 5}, {**good['printed_place'], 'beyond': [1]}):
+                    {**good['printed_place'], 'line': -1}, {**good['printed_place'], 'label': 5}, {**good['printed_place'], 'beyond': [1]},
+                    {**good['printed_place'], 'unplaced': 0}):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 lb.IbidContext().restore_state({**good, 'printed_place': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
         context.misread_place = ref_factory('Shabbat 72a'), None

@@ -7,8 +7,9 @@ the word before the bracket glued to it, reads it rightly, or reads it in the wo
 production path must satisfy, on each book:
 
 - place: a link on an address is to that address, and nothing else on the page is linked; so a linked
-  "שם" is the last address printed before it under its heading, and there is none after a reference
-  that was not placed;
+  "שם" is the last address printed before it. Where that is a reference nobody placed, or stands before a
+  heading, no rule links it, and after such a reference the resolver's link on a "(שם)" alone falls too; what the
+  resolver links across a heading is not generated here;
 - recall: an address printed in full is linked, whatever the resolver made of it;
 - form: brackets, quotation marks, tags, niqqud and characters outside the BMP change no target;
 - company: an address is read the same alone, in a list and between other lines;
@@ -274,7 +275,8 @@ Token = collections.namedtuple('Token', 'text address span kind led', defaults=(
 Token.__doc__ = """One printed address: where in its line it is, what it is, and how it was printed.
 
 kind: "full" names its work inside the bracket, "before" right before it (``led``: that name), "ibid" goes on
-from an earlier one, "lost" is a reference nothing can place (address None).
+from an earlier one, "lost" is a reference nothing can place (address None), and "gone" a "(שם)" alone after one,
+which is that same reference.
 """
 NEUTRAL = ('ועוד אמרו בזה', 'וכן מוכח בסוגיא', 'דבר זה מבואר היטב', 'ויש לומר בזה', 'אמנם נראה', 'הנה איתא', 'וכבר האריכו בזה')
 LOST = ('עיין סוטה דף ט ע"א', '(כ"ב ע"ב)', "(ירושלמי מכות)", '(שו"ת חלקת יואב סי\' ג)', '(תוספתא דמאי פ"ב)', 'וכתב בספר פלוני (סי\' ד)')
@@ -302,7 +304,10 @@ class Writer:
                 lost = rng.choice(LOST)
                 text += f' {lost}'
                 tokens.append(Token(lost, None, (len(text) - len(lost), len(text)), 'lost'))
-                self.place = None
+                known, self.place = self.place, None
+                if lost[-1] == ')' and known is not None and FAMILY[known.title] != 'seif' and rng.random() < .3:
+                    text, token = self.printed(f'{text} {rng.choice(NEUTRAL)}', [('שם', None, 'gone')])
+                    tokens += token
                 continue
             if piece < .45 and self.place is not None:
                 text, token = self.ibid(text)
@@ -419,9 +424,11 @@ class Resolver:
     @staticmethod
     def citation(text, token, way, last):
         """(start, end, the kind of its first part, its target or None), or None."""
+        start, end = token.span
+        if token.kind == 'gone' and way in ('read', 'stale') and last is not None:
+            return start, end, 'IBID', normal(last)
         if way == 'miss' or token.address is None and way != 'fail':
             return None
-        start, end = token.span
         if way == 'fail':
             opened = max(text.rfind(mark, 0, start + 1) for mark in '([') if token.address else start
             return text.rfind(' ', 0, max(0, opened - 1)) + 1, end, 'NAMED', None

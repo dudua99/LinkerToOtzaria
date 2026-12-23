@@ -29,7 +29,12 @@ must exist and have text.
 Passes of the same kind for a name printed before its bracket: `paren_daf_citations`
 (`בפרק הזהב [נ"א ע"א]`, `בסוף דם החטאת [דף צ"ז ע"ב]`), `writer_daf_citations`
 (`בתוס' ב"ב (דף מט ע"ב)`), `mishnah_named_citations`, `tanakh_name_before_citations`,
-`zohar_name_citations`.
+`zohar_name_citations`, and `midrash_named_citations` (`בבראשית רבה (ח, ה)`, `במדרש רבה וירא (פמ"ח)`,
+`ובפרקי דרבי אליעזר (פרק לד)`): the bracket is read as if the name stood in it. `שמות רבה (שמות ג, ב)` is the verse
+expounded; `במ"ר (פ"ח)` may be Bamidbar Rabbah or "in Midrash Rabbah", and is linked where the quotation tells.
+
+A final letter in a numeral is the letter it stands for (`ך'`, `ק"ן`), and a `ם` that opens one a misprinted `ס`
+(`ברכות ם, ב`); `שם` is always the word (`_numeral_letters`).
 
 ### Whose address it is (`_pa_owner`, `_pa_owned_ref`)
 
@@ -79,7 +84,9 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
 
 - These links never enter the resolver's `שם` history. What a following `שם` goes on from is
   kept apart (`printed_ibid_citations`, below).
-- Linear work per line; no rule raises on odd input (`tests/test_printed_*.py`).
+- No pattern takes more than linear time on a bracket or a tag that never closes (`tests/test_regex_time.py`, all patterns of
+  the module). A line's cost grows with its length times its citations: the library's heaviest line, 323 citations, takes
+  half a second. No rule raises on odd input (`tests/test_printed_*.py`).
 - A new link and an existing one get one decision: an address whose work is printed right before
   its bracket (`named_before_readings`) replaces the resolver's reading of the same numbers in
   the work cited last (`בתהלים (ה ז)` after Job), or removes it where the rule abstains.
@@ -200,8 +207,10 @@ All counts are of the last full run (2,831,110 records).
   bracket): a writer or another work named on the way, a place that is a commentator's, a
   bracket of several books, `דכתיב (שם)` after a page and `אמרו חז"ל (שם)` after a verse, a
   bracket closing an extract that quotes a verse of its own, `[שם]` opening a gloss, and
-  an address after a citation that was not placed (`(שם)` alone there is that citation, and
-  stays unlinked). A heading ends the chain. A footnote has a
+  an address after a citation that was not placed. `(שם)` alone there is that citation: it gets no link, and the
+  resolver's own link on it, which goes back over that citation, stays only with a proof (`_PrintedPlace.unplaced`). A
+  `שם` that a rule dropped is such a citation too. After a heading no new `שם` link goes back to what stands before it; the
+  resolver's own are left as they are. A footnote has a
   chain of its own, and the text goes on after it from where it stood before it. An address in running words
   (`עיין סוטה דף ט ע"א`) that was not linked puts the place in doubt.
 - An address that names its work but gives no place (`(סוטה פ"ב)`, which may be the Gemara's

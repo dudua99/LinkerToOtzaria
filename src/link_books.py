@@ -2152,6 +2152,7 @@ class IbidContext:
             if (not isinstance(place, dict) or set(place) != set(_PrintedPlace._fields)
                     or type(place["line"]) is not int or place["line"] < 0
                     or not isinstance(place["ref"], str) or type(place["unseen"]) is not bool
+                    or type(place["unplaced"]) is not bool
                     or type(place["doubt"]) is not int or place["doubt"] not in (0, 1, 2, 3)
                     or not isinstance(place["beyond"], (list, tuple)) or not all(isinstance(t, str) for t in place["beyond"])
                     or not (place["label"] is None or isinstance(place["label"], str))):
@@ -24055,7 +24056,9 @@ def _writer_daf_ref(bracket, title, daf, side):
 #
 # beyond: the works of an address printed after the place that no "שם" is read from here ("(או"ח סי' ב)"
 # after "(סוטה ז.)") and that the resolver has not seen: its "שם" links in any other work are too old.
-_PrintedPlace = collections.namedtuple('_PrintedPlace', 'line ref unseen doubt label beyond', defaults=((),))
+# unplaced: whether an address after the place was not placed; no "(שם)" alone, new or the resolver's, goes back over it.
+_PrintedPlace = collections.namedtuple('_PrintedPlace', 'line ref unseen doubt label beyond unplaced',
+                                      defaults=((), False))
 # One citation of the line: ``ref`` is its base address (None: not placed), ``owned`` a link to a
 # commentary there, ``seen`` whether the resolver's history has it, ``ibid`` a "שם" without a name.
 _PrintedMark = collections.namedtuple('_PrintedMark', 'start end ref owned seen ibid')
@@ -24536,6 +24539,18 @@ def _pi_same_place(one, other):
         one.contains(other) or other.contains(one))
 
 
+_PI_RUNNING_PAGE_RE = re.compile(r"[ ,]*(?:ב?דף[ ]+(?P<a>[א-ת]{1,2}(?:\"?[א-ת]|')?)(?![א-ת\"'])|(?P<b>[א-ת]{1,2}(?:\"?[א-ת]|')?)[ ,]+ע\"[אב](?![א-ת]))")
+
+
+def _pi_running_pages(content):
+    """{"Sotah 9"} of the pages printed in running words: "עיין סוטה דף ט ע"א"."""
+    text = _pa_view(_PA_FOOTNOTE_RE.sub(' ', content))[0]
+    if 'דף' not in text and 'ע"' not in text:
+        return set()
+    return {f"{title} {_numeral(re.sub('[^א-ת]', '', page['a'] or page['b']))}" for title, end in _printed_tractates(text, _tractate_names())
+            for page in [_PI_RUNNING_PAGE_RE.match(text, end)] if page}
+
+
 def names_another_work(content):
     """Whether running text names a writer, a work or another book of the Talmud or Scripture: "וכתב הרמב"ם",
     "ובמסכת ברכות דף ז". A "שם" after it may be there (line_baseline.moves_ibid_context asks this too)."""
@@ -24619,9 +24634,12 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         אחיתפל" as 11:23, and never looks for the verse of a "(שם)" alone."""
         key = _pi_key(walk.place.ref)
         otherwise = bracket is not None and _pi_printed_otherwise(bracket, mark.ref)
-        if walk.place.beyond or key is None:
-            # "(סוטה פ"ב) ... (שם)", the first not linked: a "(שם)" alone is that address, not one the resolver recalls.
-            alone = bool(walk.place.beyond) and bracket is not None and _pi_alone(bracket)
+        # "(סוטה פ"ב) ... (שם)", the first not linked: a "(שם)" alone is that address, not one the resolver recalls.
+        alone = bracket is not None and _pi_alone(bracket) and (
+            bool(walk.place.beyond) or walk.place.unplaced
+            or any(re.match(rf'{re.escape(page)}(?!\d)', mark.ref.normal()) is None
+                   for page in _pi_running_pages(content[walk.read_to:mark.start])))
+        if walk.place.beyond or key is None or alone:
             if not otherwise and (not alone and mark.ref.index.title in (walk.place.beyond or (walk.place.ref.index.title,))
                                   or bracket is not None and _pi_proved(bracket, mark.ref)):
                 return mark
@@ -24820,7 +24838,7 @@ class _PrintedWalk:
         if ref is None:
             if self.place is None:
                 return _PrintedPlace(self.line, base, True, 3, self.label, works) if works and base is not None else None
-            return self.place._replace(doubt=3, **({'unseen': True, 'beyond': works} if works else {}))
+            return self.place._replace(doubt=3, unplaced=True, **({'unseen': True, 'beyond': works} if works else {}))
         if self.place is None:
             # Nothing to go on from, but the resolver's "שם" may go on from what stands before the heading.
             return None if seen else _PrintedPlace(
