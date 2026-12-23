@@ -192,8 +192,10 @@ class VerseChainTest(Fixture):
             ('כדכתיב (ויקרא כו, כג) והלכתם, וכתיב (שם כז) אך כל חרם אשר', 'Leviticus 26:23; Leviticus 27'),
             ('כדכתיב (ויקרא כו, כג) והלכתם, וכתיב (שם כז) דבר אחר', 'Leviticus 26:23'),
             ('כדכתיב (ישעיה יז, ה) והיה כאסף, ואמרו חז"ל (שם) דבר', 'Isaiah 17:5'),
+            # A run of verses in the chapter cited, or of chapters: only by the words quoted.
+            ('כדכתיב (ויקרא כו, כג) והלכתם, וכתיב (שם כה-כז) והבאתי עליכם חרב', 'Leviticus 26:23; Leviticus 26:25-27'),
+            ('כדכתיב (ויקרא כו, כג) והלכתם, וכתיב (שם כה-כז) דבר אחר', 'Leviticus 26:23'),
         ))
-
 
     def test_after_a_book_that_the_printed_name_corrected(self):
         """"בישעיה (יז, ה)" that the resolver read in Judges: its own next "שם" is in Judges too."""

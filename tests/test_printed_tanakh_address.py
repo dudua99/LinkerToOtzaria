@@ -344,6 +344,17 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         self.assertEqual(self.batch(text, [first, cited('(שם ז)', 'Judges 17:7', sham=['שם'])]),
                          [('בישעיה (יז, ה)', 'Isaiah 17:5'), ('(שם ז)', 'Isaiah 17:7')])
 
+    def test_a_run_after_a_verse_is_of_verses_or_of_chapters(self):
+        """"(ויקרא כו, כג; שם כה-כז)": verses 26:25-27, or a run of chapters: the quoted words choose."""
+        first = ('ויקרא כו, כג', 'Leviticus 26:23')
+        for item in ('שם כה-כז', 'כה-כז'):
+            with self.subTest(item=item):
+                self.assertEqual(self.printed(f'(ויקרא כו, כג; {item}) והבאתי עליכם חרב נקמת'), [first, (item, 'Leviticus 26:25-27')])
+                self.assertEqual(self.printed(f'(ויקרא כו, כג; {item}) אך כל חרם אשר יחרם'), [first, (item, 'Leviticus 25-27')])
+                self.assertEqual(self.printed(f'(ויקרא כו, כג; {item}) דבר אחר'), [first])
+        # Chapter 26 has no verse 21 here: a run of chapters, as in a first address.
+        self.assertEqual(self.printed('(ויקרא כו, כג; שם כא-כו) דבר'), [first, ('שם כא-כו', 'Leviticus 21-26')])
+
     def test_an_abbreviated_deuteronomy_is_not_genesis(self):
         """"ודבר' (י, ז)" is no "וד" before "בר'"."""
         self.assertEqual(self.named("כמבואר ודבר' (א, כ) ויאמר"), [])

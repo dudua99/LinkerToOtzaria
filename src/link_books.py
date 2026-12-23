@@ -19908,7 +19908,8 @@ def _pa_tanakh_portion_reading(bracket, pos):
     return reading if reading is not None and reading[2]() is not None else None
 
 
-def _pa_tanakh_reading(bracket, pos, book, place, spelling, *, doubtful=False):
+def _pa_tanakh_reading(bracket, pos, book, place, spelling, *, doubtful=False, cited=None):
+    """``cited``: the chapter of the verse that the address goes on from, if it does."""
     end, chapter, verse, last, mark = place
     text, close = bracket.text, bracket.close
     # "(ויקרא כג פרק א)": the first chapter of a commentary on Leviticus 23.
@@ -19919,7 +19920,7 @@ def _pa_tanakh_reading(bracket, pos, book, place, spelling, *, doubtful=False):
         # where chapter 40 has no verse 48; "(בראשית א-ג)" may be either.
         whole = verse <= _PA_TANAKH_BOOKS[book][0]
         yield end, ('tanakh', book, chapter, verse, '?', spelling), lambda: _pa_tanakh_dashed_ref(
-            bracket, pos, end, book, chapter, verse, spelling, whole)
+            bracket, pos, end, book, chapter, verse, spelling, whole, cited)
         return
     if last is not None:
         after = _PA_TANAKH_NEXT_MARK_RE.match(text, end, close)
@@ -20013,7 +20014,8 @@ def _pa_tanakh_continued(bracket, pos, prev):
             yield end, ('tanakh', book, new_chapter, verse, '?', spelling), lambda: None
             return
         # "שם ג, ד" is a chapter and a verse; "שם ד" may be either.
-        yield from _pa_tanakh_reading(bracket, pos, book, place, spelling, doubtful=True)
+        yield from _pa_tanakh_reading(bracket, pos, book, place, spelling, doubtful=True,
+                                      cited=chapter if before else None)
         return
     if verse is not None and mark != '?' and (
             lead == ';' or new_mark in (':', 'word') or lead != ' ' and new_mark == mark != lead):
@@ -20025,7 +20027,7 @@ def _pa_tanakh_continued(bracket, pos, prev):
         if both:
             yield end, ('tanakh', book, new_chapter, verse, '?', spelling), lambda: None
         else:
-            yield from _pa_tanakh_reading(bracket, pos, book, place, spelling)
+            yield from _pa_tanakh_reading(bracket, pos, book, place, spelling, cited=chapter if before else None)
         return
     if before is None or lead == ';':
         # "(תהלים פ"ט, צ)", "(ויקרא יט, ב; ה)": a chapter or a verse.
@@ -20217,10 +20219,17 @@ def _pa_tanakh_ref(bracket, pos, end, book, chapter, verse, last, spelling, proo
     return ref
 
 
-def _pa_tanakh_dashed_ref(bracket, pos, end, book, chapter, second, spelling, whole):
-    """"(X א-ג)": verse 1:3, or chapters 1 to 3."""
+def _pa_tanakh_dashed_ref(bracket, pos, end, book, chapter, second, spelling, whole, cited=None):
+    """"(X א-ג)": verse 1:3, or chapters 1 to 3; after a verse of chapter ``cited``, also its verses 1 to 3."""
     if book in _PA_TANAKH_PARTED:
         return None
+    if cited is not None and all(bracket.ref(f'{book} {cited}:{number}') for number in (chapter, second)):
+        # "(במדבר ו, כג) ... (שם כד-כו)" is 6:24-26, and might be chapters: only the quoted words choose.
+        found = [ref for ref in (_pa_tanakh_ref(bracket, pos, end, book, cited, chapter, second, spelling, 2),
+                                 _pa_tanakh_ref(bracket, pos, end, book, chapter, second, None, spelling, 2)) if ref]
+        if found or not whole:
+            return found[0] if len(found) == 1 else None
+        return _pa_tanakh_ref(bracket, pos, end, book, chapter, None, second, spelling, 3)
     verse = bracket.ref(f'{book} {chapter}:{second}')
     if verse is None:
         owner = _pa_tanakh_owner(bracket)
