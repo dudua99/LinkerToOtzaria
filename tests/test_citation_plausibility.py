@@ -771,7 +771,10 @@ class TanakhRef:
 
     def __init__(self, text):
         # Sefaria reads the longest title first: "מלכים א יח" is I Kings 18.
-        title, numbers = re.fullmatch(r"(.+)((?: [א-ת]{1,3}){1,2})", text).groups()
+        address = re.fullmatch(r"(.+)((?: [א-ת]{1,3}){1,2})", text)
+        if address is None:
+            raise ValueError(text)
+        title, numbers = address.groups()
         if title not in self.TITLES:
             title, numbers = re.fullmatch(r"(.+?)((?: [א-ת]{1,3}){1,2})", text).groups()
         values = [link_books._numeral(n) for n in numbers.split()]

@@ -297,7 +297,7 @@ class DroppedCitationTest(Case):
             self.assertEqual(self.links('וראיתי בכתובות (ז) דאין', 'בכתובות (ז', 'Sotah 7a'), [])  # read by no pass
 
     def test_a_refused_page(self):
-        text, anchor = 'כדאמרינן בכתובות (דף ז.) דאין', 'בכתובות (דף ז.'
+        text, anchor = 'וראיתי בכתובות (דף ז.) דאין', 'בכתובות (דף ז.'
         with mock.patch.object(lb, 'printed_tractate_decision', return_value='drop'):
             self.assertEqual(self.links(text, anchor, 'Sotah 7a'), [])
         with mock.patch.object(lb, 'daf_four_b_ref', return_value=False):

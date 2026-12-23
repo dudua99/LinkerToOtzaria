@@ -3937,7 +3937,7 @@ def process_batch(
                     chapter, start=min(start, chapter.start), end=end, target_ref=ref.normal())
                 known = bases.pop((chapter.start, chapter.end, chapter.target_ref), None)
                 if known is not None:
-                    bases[min(start, chapter.start), end, ref.normal()] = known[0], ref, known[2]
+                    bases[min(start, chapter.start), end, ref.normal()] = known[0], ref, known[2], False
                 continue
             if touched:
                 continue
@@ -23985,6 +23985,10 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
     notes = _pi_notes(content)
     last_letter = next((i for i in range(len(text) - 1, -1, -1) if 'א' <= text[i] <= 'ת'), 0)
 
+    @functools.lru_cache(maxsize=1)
+    def named_before():
+        return named_before_readings(content, ref_factory, linker=linker, source_title=source_title, source_ref=source_ref)
+
     def bracket_at(open_at, close_at, raw_open):
         return _PrintedBracket(text, open_at, close_at, content, raw_open, at[close_at], ref_factory, linker,
                                source_title, source_ref, tagged)
@@ -24102,9 +24106,8 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             if any(mark.start < raw_open or mark.end > shut for mark in inside) or not _pi_transparent(bracket):
                 works = _pi_printed_works(text, open_at + 1, close_at)
                 if not works:  # "בתהילים (פרק י"ב)", which may be the Midrash's
-                    works = next((tuple(sorted(titles)) for start, end, _, titles in named_before_readings(
-                        content, ref_factory, linker=linker, source_title=source_title, source_ref=source_ref)
-                        if titles and start < shut and raw_open < end), ())
+                    works = next((tuple(sorted(titles)) for start, end, _, titles in named_before()
+                                  if titles and start < shut and raw_open < end), ())
                 walk.move(walk.lost(works=works, base=works and walk.place is None and bracket.ref(works[0]) or None),
                           shut)  # an address no rule placed
             continue
