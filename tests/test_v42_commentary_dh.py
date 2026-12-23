@@ -302,6 +302,23 @@ class CommentaryDhTest(unittest.TestCase):
                                            ('DH', 'ד"ה שליא')], refs=['Tosafot on Niddah 18a:2:1'])
         self.assertEqual(rows, [('Tosafot on Niddah 18a:2:1', anchor)])
 
+    def test_a_narrowed_record_keeps_what_is_known_of_it(self):
+        """The "שם" pass finds the citation behind a record that its caption narrowed."""
+        text = 'ועיין בפ"ב דנדה (דף י"ח ע"א) בתוס\' ד"ה שליא בבית ודו"ק'
+        anchor = 'בפ"ב דנדה (דף י"ח ע"א) בתוס\' ד"ה שליא'
+        marks = []
+
+        def ibid(_content, printed, place, *_args, **_kwargs):
+            marks.extend(printed)
+            return [], [], place
+
+        with mock.patch.object(lb, 'printed_ibid_citations', side_effect=ibid):
+            rows = self.utf16_rows(text, anchor, [
+                ('NAMED', 'בפ"ב'), ('NAMED', 'דנדה'), ('NUMBERED', 'דף י"ח ע"א'), ('DH', 'ד"ה שליא')],
+                'Tosafot on Niddah 18a', 'בפ"ב דנדה (דף י"ח ע"א')
+        self.assertEqual([target for target, _ in rows], ['Tosafot on Niddah 18a:2:1'])
+        self.assertEqual([mark.ref.normal() for mark in marks], ['Tosafot on Niddah 18a'])
+
     def test_unrelated_sentences_around_the_citation_do_not_change_the_decision(self):
         cases = (('לתוס\' נדה (דף י"ח) ד"ה שליא עי"ש', 'לתוס\' נדה (דף י"ח) ד"ה שליא'),
                  ('[כתובות דף ט. תוד"ה ואבע"א]', 'כתובות דף ט. תוד"ה ואבע"א'),

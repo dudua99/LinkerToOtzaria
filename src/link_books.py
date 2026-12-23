@@ -2736,6 +2736,13 @@ class _CommentaryDhRetry:
         self.citation = citation
 
 
+def _move_base(bases, old, new):
+    """Keep what process_batch knows of the record ``old`` for ``new``, which replaces it."""
+    known = bases.pop((old.start, old.end, old.target_ref), None)
+    if known is not None:
+        bases[new.start, new.end, new.target_ref] = known
+
+
 def _with_commentary_dh_retry(citations, content):
     has_dh = 'ד"ה' in content or 'ד״ה' in content
     for citation in citations:
@@ -2936,6 +2943,7 @@ def process_batch(
                                 new_end = u16_at[new_end]
                             records[at] = dataclasses.replace(
                                 prior, target_ref=dh_retry[0].normal(), end=max(prior.end, new_end))
+                            _move_base(bases, prior, records[at])
                             continue
                         if tail is None or tail < emitted_end or tail >= dh_retry[2]:
                             continue
@@ -2951,6 +2959,7 @@ def process_batch(
                                     new_end = u16_at[new_end]
                             records[at] = dataclasses.replace(
                                 prior, target_ref=dh_retry[0].normal(), end=max(prior.end, new_end))
+                            _move_base(bases, prior, records[at])
                             continue
                         dh_retry = (dh_retry[0], tail, dh_retry[2], tail)
                     if dh_retry is None:
@@ -3872,9 +3881,7 @@ def process_batch(
             if any(other is not record and other.start < record.end and record.start < other.end
                    for other in records[line_first_record:]):
                 records[at] = dataclasses.replace(record, start=own_span[0], end=own_span[1])
-                known = bases.pop((record.start, record.end, record.target_ref), None)
-                if known is not None:  # the "שם" pass below still knows whose record it is
-                    bases[own_span[0], own_span[1], record.target_ref] = known
+                _move_base(bases, record, records[at])  # the "שם" pass below still knows whose record it is
         # "(סימן שע"א בט"ז ס"ק ג') רוצה להוכיח ...": a comment's opening note address that
         # the model left untagged (Otzaria/otzaria#7642). Only where no citation of the
         # model touches it; it enters no "שם" history.
