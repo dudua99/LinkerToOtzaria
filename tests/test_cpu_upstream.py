@@ -179,8 +179,9 @@ class PassageDifferentialTest(unittest.TestCase):
             compiled = original(pattern)
             return SimpleNamespace(search=lambda value: (scanned.append(value), compiled.search(value))[1])
 
+        fresh = passage_matcher(SOURCE, passages)  # a repeated question scans nothing
         with mock.patch.object(re, "compile", instrument):
-            new.get_passages(ref)
+            fresh.get_passages(ref)
         self.assertEqual(len(scanned), 2)
 
 
