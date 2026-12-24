@@ -140,7 +140,7 @@ index 882da4b..da5146b 100644
          if len(resolved_refs) == 0:
              return resolved_refs
 diff --git a/sefaria/model/linker/referenceable_book_node.py b/sefaria/model/linker/referenceable_book_node.py
-index c6c3687..c8fc305 100644
+index c6c3687..3cc7efd 100644
 --- a/sefaria/model/linker/referenceable_book_node.py
 +++ b/sefaria/model/linker/referenceable_book_node.py
 @@ -1,7 +1,9 @@
@@ -181,7 +181,7 @@ index c6c3687..c8fc305 100644
              if serial['depth'] == 1:
                  return children
          if context_ref is not None:
-@@ -500,10 +501,57 @@ class PassageMatcher:
+@@ -500,19 +501,101 @@ class PassageMatcher:
          for passage in passages:
              for seg_tref in passage.ref_list:
                  self._by_segment[seg_tref].append(passage)
@@ -192,6 +192,9 @@ index c6c3687..c8fc305 100644
 +        self._segment_candidates = tuple(sorted(
 +            (key, ordinal) for ordinal, key in enumerate(self._by_segment)
 +        ))
++        # The map above never changes, so one pattern always finds the same
++        # passages; the same segment is asked about over and over.
++        self._found = {}
 +
 +    @staticmethod
 +    def _has_book_prefix(pattern, prefix):
@@ -224,8 +227,11 @@ index c6c3687..c8fc305 100644
 -        reg = re.compile(ref.regex())
 -        matched_keys = [key for key in self._by_segment if re.search(reg, key)]
 +        pattern = ref.regex()
-+        reg = re.compile(pattern)
 +        prefix = getattr(ref, 'book', '')
++        found = self._found.get((pattern, prefix))
++        if found is not None:
++            return list(found)
++        reg = re.compile(pattern)
 +        if self._has_book_prefix(pattern, prefix):
 +            start = bisect_left(self._segment_candidates, (prefix, -1))
 +            matches = []
@@ -242,7 +248,12 @@ index c6c3687..c8fc305 100644
          passages = []
          for key in matched_keys:
              passages.extend(self._by_segment[key])
-@@ -513,6 +561,32 @@ class PassageMatcher:
++        if len(self._found) >= 8192:
++            self._found.clear()
++        self._found[pattern, prefix] = tuple(passages)
+         return passages
+ 
+ 
  PASSAGE_MATCHER = PassageMatcher()
  
  

@@ -184,6 +184,21 @@ class PassageDifferentialTest(unittest.TestCase):
         self.assertEqual(len(scanned), 2)
 
 
+@unittest.skipUnless(SOURCE, "set SEFARIA_CPU_SOURCE to the patched pinned upstream")
+class PassageCacheTest(unittest.TestCase):
+    def test_a_repeated_segment_is_not_scanned_again_and_cannot_be_changed_by_a_caller(self):
+        passage = SimpleNamespace(ref_list=["Berakhot 2a:1", "Berakhot 2a:2"])
+        matcher = passage_matcher(SOURCE, [passage])
+        ref = SimpleNamespace(book="Berakhot", regex=mock.Mock(return_value="^Berakhot( 2a:1$)"))
+        first = matcher.get_passages(ref)
+        self.assertEqual(first, [passage])
+        first.clear()
+        matcher._by_segment.clear()  # a second scan would find nothing
+        self.assertEqual(matcher.get_passages(ref), [passage])
+        other = SimpleNamespace(book="Berakhot", regex=lambda: "^Berakhot( 9a:1$)")
+        self.assertEqual(matcher.get_passages(other), [])
+
+
 @unittest.skipUnless(SOURCE and BASELINE, "set both patched upstream paths")
 class ExistenceDifferentialTest(unittest.TestCase):
     def test_same_condition_for_zero_one_many_and_empty_document(self):
