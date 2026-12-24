@@ -245,6 +245,16 @@ All counts are of the last full run (2,831,110 records).
   Mishneh Torah, not the Mishnah (53 of the 54 such records).
 - `ibid_side_misread`: `[שם ע"ב]` read as daf, chapter or siman 72 (50 records).
 
+- An address that closes an extract, `<quotation>... (שם ז א)`, cites the page the extract begins on, though its last words
+  are on the next one: three words of its opening that no other daf of the tractate has prove the page, as the words beside
+  an address do (`_extract_opens_on`). Not where the line prints another source, or names one before the bracket.
+  `(שם צד א וב)` is the whole daf.
+- `page_four_misread` asks first which of the two pages is in the chapter named beside it (`ובפרק הדר (עירובין ד' ע"ב)`).
+- A siman with a se'if (`בסי' שי"ח סעיף י"ג`) after a responsum is the Shulchan Arukh's. `הכסף משנה ... (מכות דף י"ב)` is the
+  Gemara: the code has no pages.
+- `ברש"י בסוף הדף ... וע' זבחים (קט"ז:)`: after "see" the page is not the writer's. `הנמשל לגור אריה (בראשית מט, ט)`,
+  `בברכת אשר (דברים לג, כה)` are what the verse says, not the books of that name (`_pa_says_the_verse`).
+
 ### Marked portions (`marked_portion_ref`)
 - Sefaria knows only `פרשת X`; `פ' X`, `פר' X`, `סדר X` always failed, and the NER
   cuts `אחרי | מות`. About half are sections of another work (Sifrei, Zohar,
@@ -266,6 +276,10 @@ All counts are of the last full run (2,831,110 records).
   `(איוב מא טו)` is a verse.
 - `(שם מו:יא)` and `(שם משנה ה')` are no pages, `(שם דף כה)` is nothing in Scripture or the Mishnah, and `(שם סעיף ד')`
   nothing in either or in the Talmud (`_pi_printed_otherwise`).
+- A `שם` for which Sefaria offers several of its last three citations goes on from the last one cited, `בפ"ד מהל' מלכים ...
+  בפ"א מהל' אישות ... הרמב"ם שם`, or from the named writer's text on it (`last_cited_ibid_ref`). Not where another address is
+  printed since, where it opens the line, or where a number follows it after a writer's page.
+- `(שם מז ב)` that its words prove to be of an older tractate than the last one leaves the next `שם` in doubt between the two.
 - `הריטב"א שם` is on the page cited last in the line. Where the resolver, which has no Ritva there, went back to an
   older tractate, the link is dropped.
 - A bracket that opens with `שם` and has no link is read by the printed-address families as if

@@ -343,6 +343,9 @@ class PageDivisionTest(_Case):
                                    ('Mishnah Berurah 308:60', 'סק"ס'), ('Mishnah Berurah 308', 'סי\' ש"ח'),
                                    ('Shabbat 34a', 'לד.')):
                 self.assertEqual(lb.marked_note_ref(target, anchor), target)
+            # The Mishnah Berurah named in the address itself is no note of the other's.
+            self.assertEqual(lb.marked_note_ref('Mishnah Berurah 308:34', 'ובסימן ש"ח במ"ב סקל"ד', 'ובשער הציון שם '),
+                             'Mishnah Berurah 308:35')
             for before in ('ממש"כ בשעה"צ (', 'ועיין בשער הציון שם ', 'שעה״צ סי\' ש"ז '):
                 self.assertIsNone(lb.marked_note_ref('Mishnah Berurah 307:34', 'ס"ק ל"ד', before))
             for before in ('בשעה"צ ס"ק עח ובסי\' רנג ', 'שעה"צ שם. עי\' ', 'במ"ב ('):

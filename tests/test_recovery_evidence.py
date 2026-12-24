@@ -94,6 +94,42 @@ def citation(content, anchor, parts, refs=(), failed=False):
               resolved_raw_refs=[NS(ref=r, context_type=None) for r in refs])
 
 
+class LastCitedIbidTest(unittest.TestCase):
+    """A "שם" that Sefaria offers its last three citations for goes on from the last one."""
+
+    def read(self, text, titles, last, prior=(0, 0, False), line=0, context='IBID'):
+        def ref(title):
+            return NS(index=NS(title=title.rpartition(' ')[0], base_text_titles=[title.rpartition(' on ')[2].rpartition(' ')[0]]
+                               if ' on ' in title else None), normal=lambda: title)
+        parts = [(kind, part) for kind, part in (('NAMED', "התוס'"), ('IBID', 'שם'), ('NUMBERED', 'כה ב')) if part in text]
+        rr = citation(text, text[text.index(parts[0][1]):text.index(parts[-1][1]) + len(parts[-1][1])], parts, [ref(title) for title in titles])
+        for one in rr.resolved_raw_refs:
+            one.context_type = NS(name=context)
+        with mock.patch.object(lb, '_printed_source_names', lambda: ({}, frozenset())):
+            found = lb.last_cited_ibid_ref(rr, text, *rr.raw_entity.span.range, last and ref(last), prior, line)
+        return found and found.normal()
+
+    def test_the_last_one(self):
+        kings, marriage = 'Mishneh Torah, Kings and Wars 4', 'Mishneh Torah, Marriage 1'
+        text = 'ולא ידעתי על מה שכתב הרמב"ם שם בזה'
+        self.assertEqual(self.read(text, [kings, marriage], marriage), marriage)
+        self.assertEqual(self.read(text, [marriage, kings], marriage, line=1), marriage)
+        for said, more in (
+                ('one that is none of them', dict(last='Shabbat 2a')), ('nothing before it', dict(last=None)),
+                ('far', dict(last=marriage, line=2)), ('not linked', dict(last=marriage, prior=(0, 0, True))),
+                ('no ibid', dict(last=marriage, context=None))):
+            with self.subTest(said):
+                self.assertIsNone(self.read(text, [kings, marriage], **more))
+        gemara, tosafot = 'Zevachim 35b', 'Tosafot on Zevachim 35b'
+        for said, last, expected in (
+                ("וכן כתבו התוס' שם בזה", gemara, tosafot), ('וכן אמרו שם בזה', gemara, gemara), ('וכן אמרו שם בזה', tosafot, tosafot),
+                ('דקי"ל שם (כה ב) בזה', tosafot, None), ('שם בזה', gemara, None), ('וכן אמרו שם לג אביי', gemara, None)):
+            with self.subTest(said=said, last=last):
+                readings = [tosafot, 'Shabbat 2a'] if expected == tosafot or last == tosafot else [gemara, tosafot]
+                self.assertEqual(self.read(said, readings, last), expected)
+        self.assertIsNone(self.read('ובסוטה דף כב ע"ב כתב הרמב"ם שם בזה', [kings, marriage], marriage))
+
+
 class QuoteFixtures:
     def setUp(self):
         self.addCleanup(mock.patch.stopall)

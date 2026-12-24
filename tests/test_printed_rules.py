@@ -1353,6 +1353,70 @@ class OwnedAddressTest(Library):
                     self.assertEqual([target.partition(':')[0] for target in self.targets(f'אמרו {cite} {quoted}')],
                                      linked)
 
+    def test_an_extract_is_cited_by_the_page_it_begins_on(self):
+        """A line that quotes from the end of one page into the next and closes with "(דף ל ע"א)" is of the first, in the
+        tractate that has its opening; not where the line prints another source, or names one before the bracket."""
+        titles = [title for title in PAGES if ' on ' not in title and title not in ('Bava Metzia', 'Shabbat', 'Berakhot')]
+        self.pages_of(titles)
+        for seed in range(SEED, SEED + BOOKS):
+            rng = random.Random(seed)
+            title, other, third = rng.sample(titles, 3)
+            daf, side = rng.randint(5, 46), rng.choice('ab')
+            page, over = f'{title} {daf}{side}', f"{title} {daf + (side == 'b')}{'ba'[side == 'b']}"
+            form = lb._QUOTE_HTML_TAG_RE.sub('', rng.choice(page_forms(daf, side, rng)))
+            cite = '({#%s=>%s})' % (form, '|'.join(rng.sample([page, f'{other} {daf}{side}'], 2)))
+            extract = f"{' '.join(words(f'{page}:1').split()[rng.randint(0, 4):])} {words(f'{over}:1')}"
+            for text, linked in (
+                    (f'{extract}... {cite}', True), (f'{extract} {cite}.', True), (f'<b>{extract}</b>... {cite}, וראה שם עוד', True),
+                    (f'{extract} וכן בבבלי {cite}', False), (f'{extract} וכן ב{NAMES[third][0]} {cite}', None),
+                    (f'{extract}, ובירושלמי אמרו {words("Shabbat 9a:1")} {cite}', False)):
+                with self.subTest(seed=seed, text=text):
+                    self.assertEqual([target.partition(':')[0] for target in self.targets(text) if f' {daf}{side}' in target],
+                                     [f'{third} {daf}{side}'] if linked is None else [page] * linked)
+
+    def test_a_siman_with_a_seif_after_a_responsum(self):
+        """"שו"ת חת"ס (או"ח סי' נ"ט) ... בסי' שי"ח סעיף י"ג": the siman after a responsum's is one too, but not with a se'if."""
+        code = 'Shulchan Arukh, Orach Chayim'
+        first = "בשו\"ת חת\"ס ({או\"ח סי' נ\"ט=>%s 59}) ועוד " % code
+        self.assertEqual(self.targets(first + "({#סי' ס\"ב=>%s 62}) בזה" % code), [])
+        self.assertEqual(self.targets(first + "({#סי' ס\"ב סעיף י\"א=>%s 62:11}) בזה" % code), [f'{code} 62:11'])
+
+    def test_the_rashbam_wrote_on_no_other_tractate(self):
+        mock.patch.dict(PAGES, {'Bava Batra': 176, 'Bava Kamma': 119, 'Rashbam on Bava Batra': 176}).start()
+        mock.patch.dict(NAMES, {'Bava Batra': ('ב"ב', 'בבא בתרא'), 'Bava Kamma': ('ב"ק', 'בבא קמא')}).start()
+        text = ('כתב {הרשב"ם ב"ב קיג:=>Rashbam on Bava Batra 113b} ועוד {ב"ק צ.=>Bava Kamma 90a} ופירש {הרשב"ם שם=>Rashbam on Bava Batra 113b} בזה')
+        self.assertEqual(self.targets(text), ['Rashbam on Bava Batra 113b', 'Bava Kamma 90a', 'Rashbam on Bava Batra 113b'])
+
+    def test_both_sides_of_a_daf(self):
+        for text, expected in (
+                ('אמרו ({שבת לא א=>Shabbat 31a} וב)', ['Shabbat 31']), ('אמרו ({שבת לא א=>Shabbat 31a} {#וב=>Shabbat 31b})', ['Shabbat 31']),
+                ('אמרו ({שבת לא א=>Shabbat 31a} ובו)', ['Shabbat 31a']), ('אמרו ({שבת לא א=>Shabbat 31a} וב, ג)', ['Shabbat 31']),
+                ('אמרו ({שבת לא א=>Shabbat 31a}) וב', ['Shabbat 31a'])):
+            with self.subTest(text=text):
+                self.assertEqual(self.targets(text), expected)
+
+    def test_see_opens_another_source(self):
+        """"ברש"י בסוף הדף וע' זבחים (קטז:)": the page after "see" is not the writer's."""
+        for see in ("וע'", 'ועיין', 'וראה'):
+            text = f'ועוד כתב המאירי בסוף הדף {see} {{ברכות (ל ע"ב=>Berakhot 30b}}) בזה'
+            with self.subTest(text=text):
+                self.assertEqual(self.targets(text), ['Berakhot 30b'])
+        self.assertEqual(self.targets('ועוד כתב המאירי {ברכות (ל ע"ב=>Berakhot 30b}) בזה'), ['Meiri on Berakhot 30b'])
+
+    def test_a_book_whose_name_is_what_the_verse_says(self):
+        verse = {'Genesis 49:9': 'גור אריה יהודה מטרף בני עלית', 'Deuteronomy 33:25': 'ברזל ונחשת מנעלך', 'Genesis 6:6': 'וינחם'}
+        names = {'גור אריה': ('Gur Aryeh on %s',), 'ברכת אשר': ('Birkat Asher on %s',)}
+        table = {book: {name: tuple(one % book for one in titles) for name, titles in names.items()} for book in ('Genesis', 'Deuteronomy')}
+        mock.patch.object(lb, '_pa_commentaries', lambda: (table, frozenset(names), frozenset({'בראשית', 'דברים'}))).start()
+        mock.patch.dict(CHAPTERS, {one % book: 60 for titles in names.values() for one in titles for book in table}).start()
+        mock.patch.object(lb, '_hebrew_ref_words', lambda normal: tuple(verse.get(normal, '').split())).start()
+        mock.patch.object(lb, '_pa_books', lambda: (frozenset(names), frozenset())).start()
+        for text, expected in (
+                ('יהודה הנמשל לגור אריה ({בראשית מט, ט=>Genesis 49:9}) בזה', ['Genesis 49:9']),
+                ('וכתב הגור אריה ({בראשית ו, ו=>Genesis 6:6}) בזה', ['Gur Aryeh on Genesis 6:6'])):
+            with self.subTest(text=text):
+                self.assertEqual(self.targets(text), expected)
+
     def shared_page(self, titles, rng):
         """Two pages of two tractates that hold one phrase, and a third page: the phrase and the three places."""
         clear_caches()
@@ -1450,6 +1514,7 @@ class OwnedAddressTest(Library):
                 ('ולפ"ז שמואל שם אהא דמקשה', ''), ("ד' מאות זוז ושבת היא", ''), ('כמו שכתבתי בספרי הגדול', ''),
                 # not a page, a chapter or a siman: "חו"ל", "ע"מ", "ריב"ז", "this chapter", "so-and-so", Rashi's commentary
                 ('ערלה בחו"ל הלמ"מ', ''), ('נזיר ע"מ שאהא שותה', ''), ('וכשחלה ריב"ז נכנסו', ''), ("ואשנה פרק זה וכו'", ''),
+                ('באמצע הפרק פוסק', ''), ('בין פרק לפרק שואל', ''),
                 ("איש פ' בני בכורי", ''), ("האמור בפ' מכשף", ''), ("סגי בסימן א' לא", ''), ('קידושין פ"ה וחזרה בה', ''),
                 ('בפ"ה מ"ד תנן', 'בפ"ה'), ("עיין בסימן ל' שם", "בסימן ל'"),
                 ('ועוד בסוטה דף כב ע"ב לעולם', 'בסוטה דף כב ע"ב'), ('ובירושלמי אמרו', 'ובירושלמי'), ('וכן במשלי ט, ג אמר', 'במשלי ט, ג'),

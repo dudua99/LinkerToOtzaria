@@ -255,6 +255,13 @@ class ParenDafTest(unittest.TestCase):
             with self.subTest(text=text, refs=refs):
                 anchor = text[text.index('(') + 1:text.index(')')]
                 self.assertEqual(self.links(text, ner=[(anchor, [('NUMBERED', anchor)], refs)]), expected)
+        # Words that both pages hold leave it where it is printed; words of the record's page alone keep that one.
+        read = lambda title: NS(index=NS(title=title.rpartition(' ')[0]), normal=lambda: title)
+        for held, expected in ((('Berakhot 2a', 'Taanit 2a'), 'Taanit 2a'), (('Taanit 2a',), 'Taanit 2a'), (('Berakhot 2a',), 'keep')):
+            with self.subTest(held=held), mock.patch.object(lb, '_qe_holds_run', lambda _t, ref: ref.normal() in held), \
+                    mock.patch.object(lb, '_record_tractates', lambda *_a: ('Berakhot',)):
+                found = lb.printed_tractate_decision('x', (0, 1, 0, 'Taanit', read('Taanit 2a'), False), 'Berakhot 2a', read)
+                self.assertEqual(found if found == 'keep' else found.normal(), expected)
         # A commentary on the printed tractate is its own reading.
         rashi = 'Rashi on Ketubot 5a'
         self.assertEqual(lb.printed_tractate_decision(

@@ -117,6 +117,7 @@ class CutCommentatorTest(OtherWorkCase):
                 ('(כסף משנה; תרומות ג ו)', 'תרומות ג ו', 'Mishnah Terumot 3:6', False),
                 ('ובכסף משנה (משנה תרומות ג ו)', 'משנה תרומות ג ו', 'Mishnah Terumot 3:6', False),
                 ('וכתב בכסף משנה דבגמרא (שבת קיז ע"ב)', 'דבגמרא (שבת קיז ע"ב)', 'Shabbat 117b', False),
+                ('כתב הכסף משנה (שבת דף קיז)', 'שבת דף קיז', 'Shabbat 117', False),  # the code has no pages
                 ('בדין לחם משנה (שבת קיז ע"ב)', 'שבת קיז', 'Shabbat 117b', False), ('(ראה משנה תרומות ג ו)', 'תרומות ג ו', 'Mishnah Terumot 3:6', False)):
             with self.subTest(text=text):
                 at = text.index(anchor)
@@ -375,6 +376,20 @@ class PageFourTest(OtherWorkCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.read(text, anchor), expected)
+
+    def test_the_chapter_named_beside_it_tells_page_four_from_daf_71(self):
+        chapters = {'הערל': (70, 84), 'חמש עשרה נשים': (2, 17)}
+
+        def named(lead, ref):
+            return tuple(NS(overlaps=lambda page, first=first, last=last: first <= int(re.search(r'\d+', page.normal())[0]) <= last)
+                         for name, (first, last) in chapters.items() if lead.endswith('פרק ' + name))
+        with mock.patch.object(lb, 'named_chapters', named):
+            for text, anchor, expected in (
+                    ('וכן מוכח ובפרק הערל (יבמות ד\' ע"א)', 'יבמות ד\' ע"א', None), ('ובפרק הערל (יבמות ד\' ע"א)', 'ובפרק הערל (יבמות ד\' ע"א', None),
+                    ('וכן מוכח בפרק חמש עשרה נשים (יבמות ד\' ע"א)', 'יבמות ד\' ע"א', 'Yevamot 4a'),
+                    ('וכן מוכח בפרק אחר (יבמות ד\' ע"א)', 'יבמות ד\' ע"א', False)):
+                with self.subTest(text=text):
+                    self.assertEqual(self.read(text, anchor), expected)
 
     def test_the_side_of_the_page_cited_before(self):
         def dropped(text, anchor, target):
