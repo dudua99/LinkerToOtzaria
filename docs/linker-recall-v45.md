@@ -284,8 +284,12 @@ All counts are of the last full run (2,831,110 records).
   nothing in either or in the Talmud (`_pi_printed_otherwise`).
 - A `שם` for which Sefaria offers several of its last three citations goes on from the last one cited, `בפ"ד מהל' מלכים ...
   בפ"א מהל' אישות ... הרמב"ם שם`, or from the named writer's text on it (`last_cited_ibid_ref`). Not where another address is
-  printed since, where it opens the line (`ועוד שם` too), after a verse, where a number follows it after a writer's page, or
-  where a side is printed that the reading has lost (`ביומא פ"ג. ... שם`). The words beside the `שם` are asked first.
+  printed since, where it opens the line (`ועוד שם` too), or where a number follows it after a writer's page. The words
+  beside the `שם` are asked first. The side printed with the page (`(גיטין דף פח: ושם)`, `[שם פ"ג.]`) is the link's side, though
+  the reading has lost it. On a verse (`last_cited_verse`) its words must prove it, for `(דברים טז, טז) ... (שם) תחוג לה'` is
+  16:15; without them only an address of chapter and verse stands, `(שם יב, ח)`, `(שם שם, יא)`, and not after `אמרו` or
+  `ארז"ל`. Where the words are at that same address in another book it may go on from, it is that book: `(ויקרא כז, לב) ...
+  ונתן לכהן הזרוע (שם יח, ג)` is Deuteronomy.
 - A `שם` with a number in a note goes on from the note before it (`_PrintedWalk.after_note`), and so does one in the text
   when the text has cited nothing, or that very leaf. After an address without a place the leaf cited in the line, or the
   next one, stays (`_pi_next_page`). `בגמרא סוטה שם` after `תוספות בסוטה (דף כ"ו ע"א)` is the Gemara.

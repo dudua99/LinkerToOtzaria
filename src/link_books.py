@@ -3502,7 +3502,8 @@ def process_batch(
                         ref = quoted_daf_candidate(
                             rr, content, start, end, next((at for at in citation_starts if at >= end), None))
                         if ref is None and prior_citation is not None:
-                            ref = last_cited_ibid_ref(rr, content, start, end, antecedent, prior_citation, line_index)
+                            ref = last_cited_ibid_ref(rr, content, start, end, antecedent, prior_citation, line_index,
+                                                      context_ref_factory, next((at for at in citation_starts if at >= end), None))
                 if (ref is None and not relative and failed and regrouped is None
                         and source_relative is None and named_work is None):
                     # "בפסוק (דברים ז, יב)", "במדרש [שמו"ר א, כז]": last, after every other recovery.
@@ -9890,12 +9891,43 @@ def abbreviated_biblical_ibid_ref(linker, rr, content, start, end, ref_factory):
     return next(iter(found.values())) if len(found) == 1 else None
 
 
-def last_cited_ibid_ref(rr, content, start, end, antecedent, prior, line_index):
+# "(שם יב, ח)", "(שם שם, יא)", "[שם פסוק יב]", "(שם: מה)": a chapter and a verse, and not "(שם ד)", which may be either.
+_LAST_CITED_VERSE_RE = re.compile(
+    r"ו?שם(?:[ ,(\[]+(?:שם|(?:פרק |פ' ?)?{0})[ ,:]+|[ ,:(\[]+פסוק |: ?){0}(?:[ ]?-[ ]?{0})?[^א-ת]*".format(
+        r"(?!שם)(?:[א-ת]{1,2}\"[א-ת]|[א-ת]{1,3}'?)"))
+_THE_SAGES_SAID_RE = re.compile(r"(?<![א-ת])(?:ו?[שכד]?(?:אמרו|ארז\"ל|חז\"ל|רז\"ל|ז\"ל)|ו?ב?(?:מדרש|גמרא))[^א-ת]*$")
+
+
+def last_cited_verse(ref, readings, content, start, end, stop, text, at):
+    """The verse a "שם" goes on to in the book cited last, or None. Its words prove it; without them only an address of
+    chapter and verse stands, unless the words are of that same address in another of the books it may go on from."""
+    if quoted_at_target(ref, content, start, end, stop):
+        return ref
+    first, last = bisect.bisect_left(at, start), bisect.bisect_left(at, end)
+    if (len(ref.sections) != 2 or not _LAST_CITED_VERSE_RE.fullmatch(text[first:last].lstrip(' (['))
+            or _THE_SAGES_SAID_RE.search(text[:first])):
+        return None
+    index = _scripture_index()
+    if index is None:
+        return ref
+    others = {one.ref.index.title: one.ref for one in readings
+              if _is_tanakh_book(one.ref.index) and one.ref.index.title != ref.index.title}
+    place = ref.normal()[len(ref.index.title):].split('-')[0]
+    for side in _quoted_sides(content, start, end, stop):
+        for one, two in zip(side, side[1:]):
+            for normal, _ in index.verses_with(f' {one} {two} '):
+                title = normal.rpartition(' ')[0]
+                if title in others and normal == title + place and others[title].normal().split('-')[0] == normal:
+                    return others[title]
+    return ref
+
+
+def last_cited_ibid_ref(rr, content, start, end, antecedent, prior, line_index, ref_factory=None, stop=None):
     """Of the works a "שם" may go on from, the one cited last: "בפ"ד מהלכות מלכים ... בפ"א מהלכות אישות ... על מ"ש
     הרמב"ם שם". Sefaria offers its last three without choosing. None unless the citation right before is one of them,
     linked and in this line or at the end of the one before, and no other address is printed since. A "שם" that opens
     the line is the place explained, and one with a number after a writer, "וכמש"כ התוס' בזבחים (לה ב) ... דקי"ל שם
-    (כה ב)", may be the Gemara."""
+    (כה ב)", may be the Gemara. "(דברים טז, טז) ... (שם) תחוג לה'" is 16:15: see ``last_cited_verse``."""
     if (not getattr(rr, "is_ambiguous", False) or getattr(rr, "resolution_failed", False) or antecedent is None or prior[2]):
         return None
     readings = [one for one in rr.resolved_raw_refs if getattr(one, "ref", None) is not None]
@@ -9919,17 +9951,21 @@ def last_cited_ibid_ref(rr, content, start, end, antecedent, prior, line_index):
     if any(source.kind in ('page', 'unit', 'bracket') for source in _printed_sources(text, first, bisect.bisect_left(at, start))):
         return None
     title = antecedent.index.title
-    if _is_tanakh_book(antecedent.index):
-        return None  # a verse is known by its words, and "(שם י"ט)" may be verse 19 of the chapter cited
     last = {one.ref.normal(): one.ref for one in readings if title == one.ref.index.title or named and title in (
         getattr(one.ref.index, "base_text_titles", None) or ())}
     if len(last) != 1:
         return None
     ref = next(iter(last.values()))
-    if not named and _bavli_tractate_itself(ref.index) and re.search(r"\d$", ref.normal()) and re.search(
-            r"[א-ת][.:]$", text[:bisect.bisect_left(at, end)] if has_raw_part_type(rr, "NUMBERED") else
-            text[:bisect.bisect_left(at, prior[1]) + 1] if prior[0] == line_index else ''):
-        return None  # "[שם פ"ג.]", "ברכות כ"ז: ... (שם)": a side is printed that this reading has lost
+    if named:
+        return ref
+    if _is_tanakh_book(ref.index):
+        return last_cited_verse(ref, readings, content, start, end, stop, text, at)
+    if _bavli_tractate_itself(ref.index) and re.search(r"\d$", ref.normal()):
+        # "[שם פ"ג.]", "(ברכות דף כ"ז: ושם)": the side is printed, and the reading has lost it.
+        side = re.search(r"[א-ת]([.:])$", text[:bisect.bisect_left(at, end) + 1] if has_raw_part_type(rr, "NUMBERED") else
+                         text[:bisect.bisect_left(at, prior[1]) + 1] if prior[0] == line_index else '')
+        if side is not None:
+            return _pa_ref(f"{ref.normal()}{'ab'['.:'.index(side[1])]}", ref_factory)
     return ref
 
 
