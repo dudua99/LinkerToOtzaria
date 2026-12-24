@@ -26415,6 +26415,12 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
                 quoted_at_target(mark.ref, content, mark.start, mark.end, min(
                     (other.start for other in marks if other.start >= mark.end), default=None)))
 
+    def quotes_the_place(mark, bracket):
+        """"(ישעיה לח, ט) ... <note>ראה סנהדרין (קח, ב)</note> ... שנאמר (שם מא, ב) מי העיר ממזרח": the words are of the place
+        before the note, and not of what the resolver gives."""
+        found = read(bracket, at[bracket.open])[0]
+        return bool(found) and found[0][2] is not None and _pi_proved(bracket, found[0][2]) and not proves_itself(mark, bracket)
+
     def reviewed(mark, bracket):
         """An existing "שם" link as it stands now. After an address the resolver has seen, only a quotation
         of the new reading, and none of its own, moves it: it reads "(שמואל ב יא, ג) ... (שם כג) אליעם בן
@@ -26425,7 +26431,8 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         # "(סוטה פ"ב) ... (שם)", the first not linked: a "(שם)" alone is that address, not one the resolver recalls.
         other_page = lone and passed_over(mark.ref, mark.start)
         if not otherwise and not lone and walk.after_note(mark.ref, line_index) and (
-                walk.note is not None or not walk.cites or cited_page(mark)):
+                walk.note is not None or not walk.cites or cited_page(mark)) and not (
+                bracket is not None and key is not None and not walk.place.beyond and quotes_the_place(mark, bracket)):
             return mark
         alone = other_page or lone and (bool(walk.place.beyond) or walk.place.unplaced)
         if walk.place.beyond or key is None or alone:

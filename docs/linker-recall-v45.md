@@ -291,7 +291,7 @@ All counts are of the last full run (2,831,110 records).
   `ארז"ל`. Where the words are at that same address in another book it may go on from, it is that book: `(ויקרא כז, לב) ...
   ונתן לכהן הזרוע (שם יח, ג)` is Deuteronomy.
 - A `שם` with a number in a note goes on from the note before it (`_PrintedWalk.after_note`), and so does one in the text
-  when the text has cited nothing, or that very leaf. After an address without a place the leaf cited in the line, or the
+  when the text has cited nothing, or that very leaf; not where the words beside it are of the place before the note. After an address without a place the leaf cited in the line, or the
   next one, stays (`_pi_next_page`). `בגמרא סוטה שם` after `תוספות בסוטה (דף כ"ו ע"א)` is the Gemara.
 - `(שם מז ב)` that its words prove to be of an older tractate than the last one leaves the next `שם` in doubt between the two.
 - `הריטב"א שם` is on the page cited last in the line. Where the resolver, which has no Ritva there, went back to an

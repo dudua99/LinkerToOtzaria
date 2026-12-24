@@ -558,6 +558,14 @@ class OlderCitationTest(Fixture):
                                       (f'שם {page}', target, True))[0]
                 self.assertEqual(changed, [] if kept else [(f'שם {page}', 'Sotah 33a')])
 
+    def test_the_words_of_the_place_before_the_note(self):
+        """"(ישעיה לח, ט) ... <note>ראה סנהדרין (קח, ב)</note> ... שנאמר (שם מא, ב) מי העיר ממזרח" is Isaiah 41:2."""
+        text = 'דבר<i class="footnote">ראה (סוטה ז ע"א) דבר</i> שנאמר (שם לב ע"א) דבר'
+        for proven, expected in (((), []), (('Shabbat 32a',), [('שם לב ע"א', 'Shabbat 32a')]),
+                                 (('Shabbat 32a', 'Sotah 32a'), []), (('Sotah 32a',), [])):
+            with self.subTest(proven=proven), mock.patch.object(lb, '_pi_proved', lambda _, ref, *__: ref.normal() in proven):
+                self.assertEqual(self.walked(text, ('סוטה ז ע"א', 'Sotah 7a', False), ('שם לב ע"א', 'Sotah 32a', True))[0], expected)
+
     def test_the_gemara_after_a_writer_on_its_page(self):
         """"תוספות בסוטה (דף ז ע"א) ... כמבואר בגמרא סוטה שם" names the Gemara's page, not what Tosafot say on it."""
         def tosafot(page):
