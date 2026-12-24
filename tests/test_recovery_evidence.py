@@ -120,10 +120,16 @@ class LastCitedIbidTest(unittest.TestCase):
                 ('no ibid', dict(last=marriage, context=None))):
             with self.subTest(said):
                 self.assertIsNone(self.read(text, [kings, marriage], **more))
-        margin = '(גליון) ולא ידעתי על מה שכתב הרמב"ם שם בזה'
-        rr = citation(margin, 'גליון', [('NAMED', 'גליון')], [NS(index=NS(title='A', base_text_titles=[]), normal=lambda: 'A 1', sections=[1])] * 2)
-        with mock.patch.object(lb, '_printed_source_names', lambda: ({}, frozenset())):
-            self.assertIsNone(lb.last_cited_ibid_ref(rr, margin, 1, 6, None, (0, 0, False), 0))
+        # "(גליון)" is a note in the margin, though the NER reads it as the place cited last.
+        for word, expected in (('גליון', None), ('שם', 'Shabbat 2')):
+            text = f'ולא ידעתי ({word}) בזה'
+            ref = NS(index=NS(title='Shabbat', base_text_titles=None), normal=lambda: 'Shabbat 2', sections=[2])
+            rr = citation(text, word, [('IBID', word)], [ref, NS(index=NS(title='Mishneh Torah', base_text_titles=None), normal=lambda: 'B 1', sections=[1])])
+            for one in rr.resolved_raw_refs:
+                one.context_type = NS(name='IBID')
+            with self.subTest(word=word), mock.patch.object(lb, '_printed_source_names', lambda: ({}, frozenset())):
+                found = lb.last_cited_ibid_ref(rr, text, *rr.raw_entity.span.range, ref, (0, 0, False), 0)
+                self.assertEqual(found and found.normal(), expected)
         gemara, tosafot = 'Zevachim 35b', 'Tosafot on Zevachim 35b'
         for said, last, expected in (
                 ("וכן כתבו התוס' שם בזה", gemara, tosafot), ('וכן אמרו שם בזה', gemara, gemara), ('וכן אמרו שם בזה', tosafot, tosafot),
