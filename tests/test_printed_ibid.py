@@ -683,6 +683,15 @@ class OlderCitationTest(Fixture):
                     lb, 'quoted_at_target', lambda ref, *_: ref.normal() == proven):
                 self.assertIn((0, 'שם', expected), self.book(lines, ner))
 
+    def test_the_quotation_is_asked_before_the_books_own_tractate(self):
+        """"(ברכות י"ג:) ... ומשמע מדקאמר (כ"ט:) לולב שיש בו ג"ט כדי לנענע בו", in a book on Menachot: the words are Sukkah's."""
+        ner = [(0, 'כט ע"ב', [('NUMBERED', 'כט'), ('NUMBERED', 'ע"ב')], ['Sotah 29b'])]
+        for quoted, expected in ((None, 'Shabbat 29b'), ('Ketubot 29b', 'Ketubot 29b')):
+            with self.subTest(quoted=quoted), mock.patch.object(lb, 'other_work_ref', lambda *_, **_k: ref_factory('Shabbat 29b')), \
+                    mock.patch.object(lb, 'quoted_at_target', lambda *_: False), \
+                    mock.patch.object(lb, 'quote_sibling_ref', lambda *_: quoted and ref_factory(quoted)):
+                self.assertEqual(self.targets('ומשמע מדקאמר (כט ע"ב) לולב שיש בו', ner=ner), [expected])
+
     def test_what_follows_the_ibid_in_its_bracket_does_not_save_it(self):
         for ibid in ('(שם; סוטה ח.)', '(שם ברש"י)', '(שם)'):
             for between, kept in (('(כ"ב ע"ב)', False), ('ועוד', True)):

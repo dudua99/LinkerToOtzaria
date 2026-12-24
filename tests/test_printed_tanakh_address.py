@@ -337,6 +337,32 @@ class PrintedTanakhAddressTest(unittest.TestCase):
                 self.assertEqual([record.target_ref for record in records if text[record.start:record.end] == 'שם'], expected)
         self.assertEqual(seen, [('Isaiah 17:5', 'שם')] * 3)
 
+    def read_on(self, text, *cits, context=None):
+        """The targets of the citations given, each (anchor, parts, targets), in one line."""
+        mock.patch.object(lb.IbidContext, 'resolve', lambda self, linker, invoke: invoke()).start()
+        mock.patch.object(lb, 'printed_ibid_citations', lambda *_, **_k: ([], [], None)).start()
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=[citation(text, anchor, parts, [Ref(ref) for ref in refs]) for anchor, parts, refs in cits])])
+        records = lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'אחיעזר חלק ג'), [(5, text, None)], lambda *_: None,
+                                   context_ref_factory=Ref, ibid_context=context or lb.IbidContext())[0]
+        return [(text[record.start:record.end], record.target_ref) for record in records]
+
+    def test_the_next_number_of_a_list_that_goes_on_from_several_books(self):
+        """"(הושע יב ג ויג)", where the "שם" that the NER hears in "ויג" may go on from three books."""
+        first = ('ויקרא כו, כג', [('NAMED', 'ויקרא'), ('NUMBERED', 'כו'), ('NUMBERED', 'כג')], ['Leviticus 26:23'])
+        for word, expected in (('וכה', [('וכה', 'Leviticus 26:25')]), ('וכט', [])):  # the toy chapter has no verse 29
+            with self.subTest(word=word), mock.patch.object(lb, 'last_cited_ibid_ref', lambda *_: Ref('Leviticus 26:23')), \
+                    mock.patch.object(lb, 'quoted_daf_candidate', lambda *_: None):
+                found = self.read_on(f'כדכתיב (ויקרא כו, כג {word}) בזה', first, (word, [('IBID', word)], ['Leviticus 26:23', 'Genesis 1:20']))
+                self.assertEqual(found, [('ויקרא כו, כג', 'Leviticus 26:23'), *expected])
+
+    def test_the_verse_before_a_list_again(self):
+        """"(שם שם כ וכב) ... (שם שם כ)": 28:20 again, and not the 28:22 that the list went on to."""
+        for parts, anchor, expected in (([('IBID', 'שם'), ('IBID', 'שם'), ('NUMBERED', 'ה')], 'שם שם ה', 'Isaiah 17:5'), ([('IBID', 'שם')], 'שם', 'Isaiah 17:7')):
+            context = lb.IbidContext()
+            context.misread_place = Ref('Isaiah 17:5'), Ref('Isaiah 17:7')
+            with self.subTest(anchor=anchor), mock.patch.object(lb, 'resolved_biblical_ibid_is_supported', lambda *_: True):
+                self.assertEqual(self.read_on(f'ועוד ({anchor}) דבר', (anchor, parts, ['Isaiah 17:5']), context=context), [(anchor, expected)])
+
     def test_through_process_batch(self):
         self.assertEqual(self.batch('כדכתיב (ישעיה יז, ה) והיה, ובישעיה (י, ו) בגוי חנף'),
                          [('ישעיה יז, ה', 'Isaiah 17:5'), ('ובישעיה (י, ו)', 'Isaiah 10:6')])
