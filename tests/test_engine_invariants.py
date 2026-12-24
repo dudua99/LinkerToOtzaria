@@ -209,7 +209,6 @@ class EngineInvariantsTest(QuoteFixtures, unittest.TestCase):
         mock.patch.object(lb, "_prefix_stripped_names", side_effect=lambda name: (name[1:],)).start()
         # These compare a quotation with the chapter's text, which the fake chapters lack.
         mock.patch.object(lb, "paren_daf_misnumbered", return_value=False).start()
-        mock.patch.object(lb, "quoted_amud_beside", return_value=None).start()
 
     @staticmethod
     def fail_log(message):

@@ -93,6 +93,15 @@ class PlaceTest(Case):
             self.assertEqual([target for _, target in self.cites("כדאמרינן בריש שבת (ד' ב') הכי")], ['Shabbat 2'])
             self.assertEqual([target for _, target in self.cites("כדאמרינן בשבת (ד' ג') הכי")], ['Shabbat 3'])
 
+    def test_the_words_around_a_dalet_speak_of_one_of_the_two_pages(self):
+        text = "וכן הוא בשבת (ד' ב') כיצד הרגל"
+        for two, four, expected in (((21, 2), (2, 1), ['Shabbat 2']), ((2, 1), (16, 4), ['Shabbat 4b']),
+                                    ((9, 2), (5, 2), []), ((18, 1), (4, 1), [])):
+            weights = lambda content, start, end, tractates, target, *_: [two if target['daf'] == 2 else four]
+            with self.subTest(two=two, four=four), mock.patch.object(lb, '_paren_daf_quoted', return_value=False), \
+                    mock.patch.object(lb, '_page_weights', side_effect=weights):
+                self.assertEqual([target for _, target in self.cites(text)], expected)
+
     def test_a_record_opens_at_the_page_printed_in_it(self):
         mock.patch.object(lb, 'target_has_text', side_effect=lambda ref: ref.normal() != 'Shabbat 159b').start()
         names = {'שבת': 'Shabbat', 'ב"מ': 'Bava Metzia', 'ב"ק': 'Bava Kamma', 'בבא קמא': 'Bava Kamma', 'סוטה': 'Sotah',

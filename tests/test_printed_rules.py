@@ -62,9 +62,16 @@ class InputError(Exception):
 InputError.__module__ = 'sefaria.system.exceptions'
 
 
-@functools.lru_cache(maxsize=None)
+SHARED = {}  # {unit: its text}, where a test has two units hold one phrase
+
+
 def words(unit):
     """The text of one unit: words no other unit has."""
+    return SHARED.get(unit) or own_words(unit)
+
+
+@functools.lru_cache(maxsize=None)
+def own_words(unit):
     rng = random.Random(unit)
     return ' '.join(''.join(rng.choice(LETTERS) for _ in range(6)) for _ in range(8))
 
@@ -680,6 +687,7 @@ def clear_caches():
                  lb._QE_SAME_ADDRESS_MISSES):
         held.clear()  # another test file's words for the same pages
     lb._QE_TARGET_CACHE_WORDS = 0
+    SHARED.clear()
 
 
 class Library(unittest.TestCase):
@@ -1325,8 +1333,7 @@ class OwnedAddressTest(Library):
                     self.assertEqual([link[3].partition(':')[0] for link in found], [f'{title} {page}'] * linked)
 
     def test_a_page_that_its_quotation_is_not_on(self):
-        """"(ברכות י"ג ע"ב) היה קורא בתורה" is linked to 13a, where it is; a page whose quotation goes over to the next
-        stands; one whose quotation is further off is not linked."""
+        """"(ברכות י"ג ע"ב) היה קורא בתורה", which is on 13a, is linked to the page printed; one whose quotation is further off is not linked."""
         titles = [title for title in PAGES if ' on ' not in title and title != 'Bava Metzia']
         mock.patch.object(lb, '_book_chapters', lambda title: ((Ref(f'{title} 2a-{PAGES[title]}b'), frozenset()),)).start()
         self.pages_of(titles)
@@ -1338,13 +1345,145 @@ class OwnedAddressTest(Library):
             back, here, over = (words(f'{page}:1') for page in pages)
             cite = f'({NAMES[title][0]} {rng.choice(page_forms(daf, side, rng))})'
             for quoted, linked in (
-                    (here, [pages[1]]), ('', [pages[1]]), ('ועוד אמרו בזה', [pages[1]]), (back, [pages[0]]), (over, [pages[2]]),
+                    (here, [pages[1]]), ('', [pages[1]]), ('ועוד אמרו בזה', [pages[1]]), (back, [pages[1]]), (over, [pages[1]]),
                     (f'{here.split()[-1]} {over}', [pages[1]]), (f"{' '.join(here.split()[-3:])} {over}", [pages[1]]),
                     (' ועוד '.join(back.split()), [pages[1]]),  # retold, not quoted
                     (words(f'{title} {daf + 3}a:1'), [])):
                 with self.subTest(seed=seed, cite=cite, quoted=quoted):
                     self.assertEqual([target.partition(':')[0] for target in self.targets(f'אמרו {cite} {quoted}')],
                                      linked)
+
+    def shared_page(self, titles, rng):
+        """Two pages of two tractates that hold one phrase, and a third page: the phrase and the three places."""
+        clear_caches()
+        title, other = rng.sample(titles, 2)
+        daf, far, side = rng.randint(6, 24), rng.randint(26, 46), rng.choice('ab')  # "ד' ע\"ב" may be 72
+        page, beside = f'{title} {daf}{side}', f'{other} {far}{rng.choice("ab")}'
+        phrase = ' '.join(own_words(f'phrase {page}').split()[:6])
+        for place in (page, beside):
+            SHARED[f'{place}:1'] = f"{' '.join(own_words(f'{place}:1').split()[:4])} {phrase} {own_words(f'{place}:1').split()[-1]}"
+        self.pages_of(titles)
+        return phrase, page, beside
+
+    def test_a_phrase_of_two_pages_is_of_the_source_it_stands_beside(self):
+        """The words after "בבבלי (דף ל ע"א) ועוד בסוטה דף כב ע"ב" prove nothing of the first address, however the second
+        is printed and whether or not the model read it; nor do words that the next citation's page holds as well."""
+        titles = [title for title in PAGES if ' on ' not in title and title not in ('Bava Metzia', 'Shabbat', 'Berakhot')]
+        for seed in range(SEED, SEED + BOOKS):
+            rng = random.Random(seed)
+            phrase, page, beside = self.shared_page(titles, rng)
+            (title, place), (other, far) = page.split(), beside.split()
+            daf, side, far, turn = int(place[:-1]), place[-1], int(far[:-1]), far[-1]
+            third = rng.choice([one for one in titles if one not in (title, other)])
+            form = lb._QUOTE_HTML_TAG_RE.sub('', rng.choice(page_forms(daf, side, rng)))
+            cite = 'בבבלי ({#%s=>%s})' % (form, '|'.join(rng.sample([page, f'{third} {place}'], 2)))
+            name, address = NAMES[other][0], rng.choice(page_forms(far, turn, rng))
+            source = rng.choice((f'בסוף {name} {address}', f'ב{name} {address}', f'וב{name}, {address}', f'{name} {address}', f'ב{name} ({address})'))
+            for text, linked in (
+                    (f'{cite} {phrase} ועוד', True), (f'{phrase} {cite} ועוד', True),
+                    (f'{cite} {phrase}. ועוד בירושלמי', True),
+                    (f'{cite} ועוד {source} {phrase}', False), (f'{source} {phrase} וכן {cite}', False),
+                    (f'{cite} {phrase} {source} ועוד', False), (f'{phrase} {source} וכן {cite}', False),
+                    *((f'{cite} {source} {phrase}', False) for source in (
+                        f'ועוד במסכת {name}', f'ובריש {name}', f"ובגמ' ד{name}", f'ועיין {name} {numeral(far, bare=True)}, ב', f'וב{name} אמרו',
+                        "ובתוס' כתבו", 'וברמב"ם', 'ובב"ר', 'ובספרי', "ובמס' אבות")),
+                    *((f'{phrase} {source} וכן {cite}', False) for source in (f'במסכת {name}', f"בפ\"ג ד{name}", f'דאמרינן ב{name}')),
+                    (f'{cite} ובירושלמי {phrase}', False), (f"{cite} ובפ\"ב ד{name} {phrase}", False),
+                    (f'{cite} ועיין ב{NAMES[third][0]} {phrase}', False)):
+                with self.subTest(seed=seed, text=text):
+                    start = text.index('בבבלי')
+                    found = [link for link in self.links(text) if start <= link[1] < start + len('בבבלי (') + len(form)]
+                    self.assertEqual([link[3].partition(':')[0] for link in found], [page] * linked)
+
+    def test_a_printed_amud_is_not_moved_to_the_one_beside_it(self):
+        """What is quoted beside "(ע"ז ו ע"ב)" may be on 7a: the page is the one the writer printed."""
+        titles = [title for title in PAGES if ' on ' not in title and title not in ('Bava Metzia', 'Shabbat', 'Berakhot')]
+        mock.patch.object(lb, '_book_chapters', lambda title: ((Ref(f'{title} 2a-{PAGES[title]}b'), frozenset()),)).start()
+        for seed in range(SEED, SEED + BOOKS):
+            rng = random.Random(seed)
+            phrase, page, beside = self.shared_page(titles, rng)
+            title, place = page.split()
+            at = 2 * int(place[:-1]) - (place[-1] == 'a') + rng.choice((-1, 1))
+            daf, side = (at + 1) // 2, 'a' if at % 2 else 'b'
+            printed, name = f'{title} {daf}{side}', NAMES[title][0]
+            cite = f'({name} {rng.choice(page_forms(daf, side, rng))})'
+            other, far = beside.split()
+            source = f'{NAMES[other][0]} {rng.choice(page_forms(int(far[:-1]), far[-1], rng))}'
+            held = own_words(f'{printed}:1').split()
+            for text, target in (
+                    (f'אמרו {cite} {phrase} ועוד', printed), (f'אמרו {cite} {phrase}. ועוד ב{source}', printed),
+                    (f'אמרו {cite} {phrase} (שם)', printed),
+                    (f"{' '.join(held[2:5])} כדאיתא {cite} {phrase} ועוד", printed),
+                    (f"{' '.join(held[:3])} {cite} ועוד {phrase}", printed),
+                    (f'אמרו {cite} ועוד ב{source} {phrase}', printed), (f'אמרו {cite} ועוד {phrase} ({source})', printed),
+                    (f'אמרו {cite} ובתוספתא {phrase}', printed), (f"אמרו {cite} ובפ\"ג ד{NAMES[other][0]} {phrase}", printed)):
+                with self.subTest(seed=seed, text=text):
+                    found = [link for link in self.links(text) if link[1] <= text.index(cite) + 1 < link[2]]
+                    self.assertEqual([link[3].partition(':')[0] for link in found], [target])
+
+    def test_the_quotation_after_the_next_source_as_printed(self):
+        """A line of a book on Menachot, and "לעולם יעסוק אדם בתורה", which Shabbat 30a and Sotah 22b both hold."""
+        clear_caches()
+        phrase, learned = 'אם השבח יתר על ההוצאה נותן לו', 'לעולם יעסוק אדם בתורה ובמצות'
+        SHARED.update({'Ketubot 6b:1': 'ויתיב נמי קמיה דרב הונא ואמר ליה', 'Ketubot 7a:1': f'{phrase} את ההוצאה',
+                       'Yevamot 102a:1': f'{phrase} הוצאה', 'Shabbat 30a:1': f'{learned} קודם שימות',
+                       'Sotah 22b:1': f'{learned} אף על פי שלא לשמה'})
+        titles = ('Ketubot', 'Yevamot', 'Shabbat', 'Sotah')
+        self.pages_of(titles)
+        mock.patch.object(lb, '_book_chapters', lambda title: ((Ref(f'{title} 2a-{PAGES[title]}b'), frozenset()),)).start()
+        books = tuple((title, names, lb._book_chapters(title) if title in titles else chapters)
+                      for title, names, chapters in lb._bavli_chapter_books())
+        mock.patch.object(lb, '_bavli_chapter_books', lambda: books).start()
+        for text, linked in (
+                (f"ויתיב נמי קמיה דרב הונא כדאיתא בכתובות [ו' ע\"ב] ובהגוזל קמא הל' {phrase} [יבמות ק\"ב ע\"א]", 'Ketubot 6b'),
+                (f"כדאיתא בכתובות [ו' ע\"ב] {phrase} את ההוצאה", 'Ketubot 6b'),
+                (f'בבבלי ({{#דף ל ע"א=>Shabbat 30a|Sotah 30a}}) ועוד בסוטה דף כב ע"ב {learned}', None),
+                (f'בבבלי ({{#דף ל ע"א=>Shabbat 30a|Sotah 30a}}) ועוד בסוטה (דף כב ע"ב) {learned}', None),
+                (f'בבבלי ({{#דף ל ע"א=>Shabbat 30a|Sotah 30a}}) {learned} קודם שימות', 'Shabbat 30a')):
+            with self.subTest(text=text):
+                found = [link[3].partition(':')[0] for link in self.links(text)]
+                self.assertEqual([one for one in found if one not in ('Yevamot 102a', 'Sotah 22b')], [linked] if linked else [])
+
+    def test_what_prints_a_source(self):
+        for text, printed in (
+                ('ירמיה הכה ואמר היו צריה', ''), ('שלחו לאבוה דשמואל הלין חורי', ''), ('קול קורא במדבר פנו דרך', ''),
+                ('ולפ"ז שמואל שם אהא דמקשה', ''), ("ד' מאות זוז ושבת היא", ''), ('כמו שכתבתי בספרי הגדול', ''),
+                ('ועוד בסוטה דף כב ע"ב לעולם', 'בסוטה דף כב ע"ב'), ('ובירושלמי אמרו', 'ובירושלמי'), ('וכן במשלי ט, ג אמר', 'במשלי ט, ג'),
+                ("וכן בישעיה מ' ג' אמר", "בישעיה מ' ג'"), ('ועיין ברכות כז. אמרו', 'ברכות כז.'), ("ובספרי פ' ראה אמרו", "ובספרי פ' ראה")):
+            with self.subTest(text=text):
+                sources = lb._printed_sources(text, 0, len(text))
+                self.assertEqual(text[sources[0].start:sources[-1].end] if sources else '', printed)
+
+    def test_a_chapters_name_that_is_ordinary_words(self):
+        chapters = frozenset(('יום טוב', 'תפלת השחר', 'במה מדליקין', 'כל כתבי'))
+        with mock.patch.object(lb, '_printed_source_names', return_value=({}, chapters)):
+            for text, printed in (
+                    ('ביצה שנולדה ביום טוב בית שמאי אומרים', ''), ('שלא יתפלל בתפלת השחר אלא', ''),
+                    ('וביום טוב מותר', ''), ('כדאיתא ביום טוב (דף לב)', 'ביום טוב (דף לב)'),
+                    ('ובתפלת השחר אמרינן הכי', 'ובתפלת השחר'), ('כדאיתא בבמה מדליקין דאמר', 'בבמה מדליקין')):
+                with self.subTest(text=text):
+                    sources = lb._printed_sources(text, 0, len(text))
+                    self.assertEqual(text[sources[0].start:sources[-1].end] if sources else '', printed)
+
+    def test_what_a_writer_says_there_is_no_verse(self):
+        """"רש"י ז"ל פירש בחומש (שם יב)" is Rashi there or nothing; "רש"י שנאמר (שם יב)" is the verse."""
+        verse = {'Genesis 6:7': words('Genesis 6:7'), 'Genesis 6:6': words('Genesis 6:6')}
+        self.scripture(verse)
+        for name, reverent, verb, there, address in itertools.product(
+                ('רש"י', 'הרי רש"י', 'וכן רש"י'), ('', ' ז"ל'), ('', ' פירש', ' כתב', ' ביאר', ' מפרש'),
+                ('', ' שם', ' בחומש', ' בפירושו', ' עה"ת', ' על התורה', ' בפרשת נח'),
+                ('בראשית ו ז', 'שם ז')):
+            text = f'נאמר ({{בראשית ו, ו=>Genesis 6:6}}) ועוד {name}{reverent}{verb}{there} ({address}) דבר'
+            with self.subTest(text=text):
+                self.assertIn(self.targets(text), (['Genesis 6:6'], ['Genesis 6:6', 'Rashi on Genesis 6:7']))
+            caption = ' '.join(verse['Genesis 6:7'].split()[2:5])
+            text = f'נאמר ({{בראשית ו, ו=>Genesis 6:6}}) ועוד {name}{reverent}{verb} בד"ה {caption} ({address}) דבר'
+            with self.subTest(text=text):
+                self.assertIn(self.targets(text), (['Genesis 6:6'], ['Genesis 6:6', 'Rashi on Genesis 6:7']))
+            for said in ('שנאמר', 'דכתיב', 'על הפסוק'):
+                text = f'נאמר ({{בראשית ו, ו=>Genesis 6:6}}) ועוד {name}{reverent}{verb} {said} ({address}) {verse["Genesis 6:7"]}'
+                with self.subTest(text=text):
+                    self.assertEqual(self.targets(text)[1:], ['Genesis 6:7'])
 
     def test_what_follows_goes_on_from_the_verse(self):
         line = 'וכתב רש"י ({בראשית ו, ו=>Genesis 6:6}) בזה, ועוד נאמר ({@שם ז=>Genesis 6:7})'

@@ -97,7 +97,8 @@ Whose numbers they are, further:
 `ביצה (ד' ב')` is daf 4b or `דף ב'` (`daf_four_b_ref`, and `_pa_bavli_resolve` inside a bracket), also where Sefaria
 read it as the whole daf 2. The quoted words decide; then `ריש`, which is the first page; then the way the writer prints
 his other pages (`_daf_four_b_custom`): on the same line `ד' כ"ב ע"ב` or `(דף עב)` make it daf 2 and `(כ"ב ב')` makes it
-4b, and so does a book that prints bare sides throughout (`_DAF_BARE_SIDE_BOOKS`). With none of these it is not linked.
+4b, and so does a book that prints bare sides throughout (`_DAF_BARE_SIDE_BOOKS`); then the words around it, where
+those of one of the two pages clearly outweigh the other's (`_page_weights`). With none of these it is not linked.
 `(דף ד' ב')` is 4b: there `ד'` cannot be the word `דף`.
 The custom is evidence: over such links of the library, where the quotation decides, it was 4b 146 times
 against 6 in books that print bare sides (101 against 3 with such a page on the line), and 15 against 34 in books
@@ -135,13 +136,20 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
   `printed_scripture_ref`, the biblical `שם` and the daf after a chapter or a writer ask it. Measured on the
   933,451 links of `main` that their own words prove.
 - A proof is of its target and of its citation. Words of 99b prove nothing of `(צט.)`: of an amud its own words count, of
-  a whole daf both sides. The words are those up to the next address, a bracket that cites or the next citation
-  (`_page_quotation_sides`); an editor's `כדפי'[רשתי]` or `(להאי) [בהאי]` is no address. A quotation beside two
+  a whole daf both sides. The words are those up to the source printed on either side (`_own_words`), whether or not the
+  model read it: a bracket that cites, an address without one (`ועוד בסוטה דף כב ע"ב`), a tractate, a chapter or a midrash
+  named as a place (`ובהגוזל קמא`, `ובירושלמי`), a book of Tanakh with its numbers. What introduces the address itself
+  (`כדאיתא בפ"א דע"ז [ו' ע"ב]`) is no other source, and an editor's `כדפי'[רשתי]` or `(להאי) [בהאי]` is no address.
+  Where a quotation alone chooses between tractates (`quoted_daf_candidate`), it must touch the address, with nothing
+  between them but what brings a quotation (`_touching_runs`: `כדאיתא`, `דאמרינן`), and words that the next citation's own
+  page has as well prove nothing (`_pages_beside`). A quotation beside two
   citations of one page decides neither for an undecided one (`quoted_daf_candidate`), and one that stands before a writer's name
   does not make the page after it the Talmud's.
-- A page read from the text is the amud beside the printed one where that amud alone has the words quoted after it, and
-  nothing of them is on the page (`quoted_amud_beside`): `(ברכות י"ג ע"ב) היה קורא בתורה` is on 13a. What Sefaria's resolver
-  links is not moved. A quotation that is further off in the chapter leaves no link, as before (`paren_daf_misnumbered`).
+- A page is linked as printed. A quotation beside `(ברכות י"ג ע"ב)` that is on 13a does not move the link: it may belong to
+  another source of the sentence. One that is further off in the chapter leaves no link (`paren_daf_misnumbered`).
+- What a writer says at an address is no verse, whatever stands between his name and the bracket (`רש"י ז"ל פירש בחומש
+  (שם יב)`): it is his text there, or nothing. A word that introduces Scripture after him turns to it (`רש"י שנאמר (שם יב)`). His
+  caption is his as well, though its words are the verse's (`_pa_tanakh_captioned`: `רש"י כתב בד"ה בשנה ההיא (שם יב)`).
 - One item that a rule refuses leaves the other items of its list as they are.
 - A bracket reads the same through niqqud, direction marks and plain tags inside it (`_paren_daf_letters`).
 - Words between two addresses belong to one of them: a quotation of the neighbour's place, in the same bracket or the

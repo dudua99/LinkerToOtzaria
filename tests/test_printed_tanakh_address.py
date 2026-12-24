@@ -284,6 +284,10 @@ class PrintedTanakhAddressTest(unittest.TestCase):
             ('בישעיה (יז, ה וצ"ע)', []),
             ('בישעיה הנביא (יז, ה)', []),
             ('ממשפטים (טו, א)', []),
+            # Pages of the Zohar under the names of the portions they are on.
+            ('ר"פ בחקתי (קי"ב סע"א) שמות (כ"א ב\')', []),
+            ('שמות (כ"א ב\') חקת (קפ"א ע"ב)', []),
+            ('נאמר שמות (כ"א ב\') כי תקנה עבד עברי', [('שמות (כ"א ב\')', 'Exodus 21:2')]),
         ))
 
     def test_taken_spans_and_the_missing_library(self):

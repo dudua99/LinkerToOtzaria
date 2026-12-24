@@ -604,7 +604,7 @@ class OwnTractateTest(OtherWorkCase):
     def test_the_one_daf_of_two_that_is_quoted(self):
         def found(anchor, parts, candidates, quoted):
             rr = citation(anchor, anchor, parts, [Ref(one) for one in candidates])
-            with mock.patch.object(lb, 'quoted_on_daf_alone', lambda _c, _s, _e, ref, _stop: ref.normal() in quoted):
+            with mock.patch.object(lb, 'quoted_on_daf_alone', lambda _c, _s, _e, ref, _stop, **_more: ref.normal() in quoted):
                 ref = lb.quoted_daf_candidate(rr, anchor, 0, len(anchor))
             return ref and ref.normal()
 
