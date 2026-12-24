@@ -47,8 +47,9 @@ def extract(root, path, class_name, method=None, **globals_):
     return namespace[method or class_name]
 
 
-def ref_factory(root, limit=8):
-    meta = extract(root, TEXT, "RefCacheType")
+def ref_factory(root, limit=8, state_cache=None):
+    meta = extract(root, TEXT, "RefCacheType", _state_ja_cache=(
+        collections.OrderedDict() if state_cache is None else state_cache))
 
     class Ref(metaclass=meta):
         def __init__(self, tref=None, _obj=None):
@@ -199,6 +200,23 @@ class PassageCacheTest(unittest.TestCase):
         other = SimpleNamespace(book="Berakhot", regex=lambda: "^Berakhot( 9a:1$)")
         self.assertEqual(matcher.get_passages(other), [])
 
+    def test_large_results_and_patterns_are_returned_without_being_retained(self):
+        passage = SimpleNamespace(ref_list=["Book 1:1"])
+        matcher = passage_matcher(SOURCE, [passage] * 1025)
+        ref = SimpleNamespace(book="Book", regex=lambda: "^Book( 1:1$)")
+        self.assertEqual(matcher.get_passages(ref), [passage] * 1025)
+        self.assertEqual(matcher._found, {})
+        long_pattern = SimpleNamespace(book="Book", regex=lambda: "^Book( " + "x" * 1024 + ")")
+        self.assertEqual(matcher.get_passages(long_pattern), [])
+        self.assertEqual(matcher._found, {})
+
+    def test_entry_limit_also_covers_negative_results(self):
+        matcher = passage_matcher(SOURCE, [])
+        for i in range(8200):
+            ref = SimpleNamespace(book="Book", regex=lambda i=i: f"^Book( {i}:1$)")
+            self.assertEqual(matcher.get_passages(ref), [])
+            self.assertLessEqual(len(matcher._found), 8192)
+
 
 @unittest.skipUnless(SOURCE and BASELINE, "set both patched upstream paths")
 class ExistenceDifferentialTest(unittest.TestCase):
@@ -282,7 +300,7 @@ class TermCacheDifferentialTest(unittest.TestCase):
 def normalizers(root):
     """The pinned normalizer classes, run on the standard library's ``re``."""
     tree = ast.parse((Path(root) / NORMALIZATION).read_text(encoding="utf-8"))
-    names = ("AbstractNormalizer", "RegexNormalizer", "ReplaceNormalizer",
+    names = ("AbstractNormalizer", "FootnoteNormalizer", "RegexNormalizer", "ReplaceNormalizer",
              "TableReplaceNormalizer", "NormalizerComposer")
     module = ast.Module(body=[n for n in tree.body if isinstance(n, ast.ClassDef) and n.name in names],
                         type_ignores=[])
@@ -302,6 +320,23 @@ def composed(classes):
 
 @unittest.skipUnless(SOURCE and BASELINE, "set both patched upstream paths")
 class NormalizationDifferentialTest(unittest.TestCase):
+    def test_nested_composers_footnotes_and_expanding_replacements_match(self):
+        composers = []
+        for root in (BASELINE, SOURCE):
+            c = normalizers(root)
+            nested = c.NormalizerComposer(steps=[c.ReplaceNormalizer("x", "longer"),
+                                                c.RegexNormalizer(r"\s+", " ")])
+            composers.append(c.NormalizerComposer(steps=[c.FootnoteNormalizer(""), nested,
+                                                         c.RegexNormalizer(r"<[^>]+>", "")]))
+        old, new = composers
+        footnote = '<sup class="footnote-marker">1</sup><i class="footnote">note <i>nested</i></i>'
+        for text in ("", "x", "xx  y", "א" + footnote + "x ב", footnote * 3,
+                     "x <b>א</b> " + footnote + "  x"):
+            with self.subTest(text=text):
+                self.assertEqual(old.find_text_to_remove(text), new.find_text_to_remove(text))
+                self.assertEqual(old.get_mapping_after_normalization(text),
+                                 new.get_mapping_after_normalization(text))
+
     def test_removal_ranges_and_offsets_are_unchanged(self):
         old, new = [composed(normalizers(root)) for root in (BASELINE, SOURCE)]
         pieces = ("שם", " ", "  ", "<b>", "</b>", "(דף ב)", "(", ")", "\u05b8", "\u05be", "”",
@@ -345,6 +380,16 @@ class NormalizationDifferentialTest(unittest.TestCase):
 
 @unittest.skipUnless(SOURCE, "set SEFARIA_CPU_SOURCE to the patched pinned upstream")
 class StateArrayCacheTest(unittest.TestCase):
+    def test_ref_cache_clear_and_index_invalidation_expire_state_arrays(self):
+        cache = collections.OrderedDict([
+            (("A", (), "all"), object()), (("A", ("part",), "he"), object()),
+            (("B", (), "en"), object())])
+        ref = ref_factory(SOURCE, state_cache=cache)
+        ref.remove_index_from_cache("A")  # state can outlive every cached Ref alias
+        self.assertEqual(list(cache), [("B", (), "en")])
+        ref.clear_cache()
+        self.assertEqual(cache, {})
+
     def test_one_database_load_per_node_and_language_within_a_bound(self):
         cache = collections.OrderedDict()
         function = extract(SOURCE, TEXT, "Ref", "get_state_ja", _state_ja_cache=cache,

@@ -140,7 +140,7 @@ index 882da4b..da5146b 100644
          if len(resolved_refs) == 0:
              return resolved_refs
 diff --git a/sefaria/model/linker/referenceable_book_node.py b/sefaria/model/linker/referenceable_book_node.py
-index c6c3687..3cc7efd 100644
+index c6c3687..7ba3fe5 100644
 --- a/sefaria/model/linker/referenceable_book_node.py
 +++ b/sefaria/model/linker/referenceable_book_node.py
 @@ -1,7 +1,9 @@
@@ -181,7 +181,7 @@ index c6c3687..3cc7efd 100644
              if serial['depth'] == 1:
                  return children
          if context_ref is not None:
-@@ -500,19 +501,101 @@ class PassageMatcher:
+@@ -500,19 +501,105 @@ class PassageMatcher:
          for passage in passages:
              for seg_tref in passage.ref_list:
                  self._by_segment[seg_tref].append(passage)
@@ -248,9 +248,13 @@ index c6c3687..3cc7efd 100644
          passages = []
          for key in matched_keys:
              passages.extend(self._by_segment[key])
-+        if len(self._found) >= 8192:
-+            self._found.clear()
-+        self._found[pattern, prefix] = tuple(passages)
++        # Bound retained payload as well as entry count: a whole-book/range
++        # query may expand to thousands of passages, including duplicates.
++        # Oversized answers still return in full, without occupying the cache.
++        if len(pattern) <= 1024 and len(passages) <= 1024:
++            if len(self._found) >= 8192:
++                self._found.clear()
++            self._found[pattern, prefix] = tuple(passages)
          return passages
  
  
@@ -287,7 +291,7 @@ index c6c3687..3cc7efd 100644
      recordClass = DiburHamatchilNode
  
 diff --git a/sefaria/model/text.py b/sefaria/model/text.py
-index 74985d0..a765a99 100644
+index 74985d0..e73bc8c 100644
 --- a/sefaria/model/text.py
 +++ b/sefaria/model/text.py
 @@ -2614,6 +2614,11 @@ class TextFamily(object):
@@ -351,15 +355,16 @@ index 74985d0..a765a99 100644
      def cache_size_bytes(cls):
          from sefaria.utils.util import get_size
          return get_size(cls.__tref_oref_map)
-@@ -2660,6 +2686,7 @@ class RefCacheType(type):
+@@ -2660,6 +2686,8 @@ class RefCacheType(type):
      def clear_cache(cls):
          cls.__tref_oref_map = OrderedDict()
          cls.__index_tref_map = {}
 +        cls.__cache_key_index = {}
++        _state_ja_cache.clear()
  
      def remove_index_from_cache(cls, index_title):
          """
-@@ -2668,14 +2695,9 @@ class RefCacheType(type):
+@@ -2668,14 +2696,12 @@ class RefCacheType(type):
          :param index_title:
          :return:
          """
@@ -371,13 +376,16 @@ index 74985d0..a765a99 100644
 -                    continue
 -        except KeyError:
 -            pass
++        for key in tuple(_state_ja_cache):
++            if key[0] == index_title:
++                del _state_ja_cache[key]
 +        for tref in tuple(cls.__index_tref_map.get(index_title, ())):
 +            cls.__tref_oref_map.pop(tref, None)
 +            cls._drop_cache_key_metadata(tref)
  
      def __call__(cls, *args, **kwargs):
          if len(args) == 1:
-@@ -2699,18 +2721,9 @@ class RefCacheType(type):
+@@ -2699,18 +2725,9 @@ class RefCacheType(type):
                      cached = cls.__tref_oref_map[uid]
                      cls._touch_cache_key(uid)
                      cls._set_cache_key(tref, cached)
@@ -396,7 +404,7 @@ index 74985d0..a765a99 100644
  
                  return result
          elif obj_arg:
-@@ -2723,10 +2736,6 @@ class RefCacheType(type):
+@@ -2723,10 +2740,6 @@ class RefCacheType(type):
                  cls._touch_cache_key(uid)
                  return cached
              cls._set_cache_key(uid, result)
@@ -407,7 +415,7 @@ index 74985d0..a765a99 100644
              return result
          else:  # Default.  Shouldn't be used.
              return super(RefCacheType, cls).__call__(*args, **kwargs)
-@@ -3755,7 +3764,18 @@ class Ref(object, metaclass=RefCacheType):
+@@ -3755,7 +3768,18 @@ class Ref(object, metaclass=RefCacheType):
          if vstate:
              return vstate.state_node(self.index_node).ja(lang)
          #TODO: also does not work with complex texts...
@@ -427,7 +435,7 @@ index 74985d0..a765a99 100644
  
      def is_text_fully_available(self, lang):
          """
-@@ -3792,7 +3812,9 @@ class Ref(object, metaclass=RefCacheType):
+@@ -3792,7 +3816,9 @@ class Ref(object, metaclass=RefCacheType):
              state_ja = self.get_state_ja(vstate=vstate)
              return state_ja.subarray_with_ref(self).is_empty()
  
@@ -438,7 +446,7 @@ index 74985d0..a765a99 100644
  
      def word_count(self, lang="he"):
          try:
-@@ -3857,6 +3879,11 @@ class Ref(object, metaclass=RefCacheType):
+@@ -3857,6 +3883,11 @@ class Ref(object, metaclass=RefCacheType):
          r = self
          while not r.is_segment_level():
              sublen = ja.sub_array_length([s-1 for s in r.toSections],until_last_nonempty=True)
