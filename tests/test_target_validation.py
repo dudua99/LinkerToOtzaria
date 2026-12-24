@@ -174,6 +174,32 @@ class TargetValidationTest(unittest.TestCase):
             self.assertIsNone(lb.named_chapter_content_ref(scope, wrong, explicit, lambda _: bounded))
             self.assertEqual(bounds.call_count, 1)
 
+    def test_chapter_bounds_ask_only_the_ends_and_agree_with_asking_every_segment(self):
+        model = types.ModuleType('sefaria.model')
+        for held in ([], [0], [4], [2, 5], [0, 9], list(range(10))):
+            asked = []
+            def span(last, first):
+                return NS(number=None, normal=lambda: f'{first}-{last.number}')
+
+            leaves = [NS(number=n, to=lambda last, n=n: span(last, n)) for n in range(10)]
+            scope = NS(all_segment_refs=lambda: leaves, contains=lambda _ref: True)
+
+            def has_text(ref):
+                if ref.number is None:
+                    return True
+                asked.append(ref.number)
+                return ref.number in held
+
+            model.Ref = lambda _normal: scope
+            lb._chapter_content_bounds.cache_clear()
+            self.addCleanup(lb._chapter_content_bounds.cache_clear)
+            with self.subTest(held=held), mock.patch.dict(sys.modules, {'sefaria.model': model}), \
+                    mock.patch.object(lb, 'target_has_text', side_effect=has_text):
+                bounds = lb._chapter_content_bounds('chapter')
+            self.assertEqual(bounds, f'{held[0]}-{held[-1]}' if held else None)
+            if held:
+                self.assertEqual(asked, [*range(held[0] + 1), *range(9, held[-1] - 1, -1)])
+
     def test_a_shared_chapter_name_or_ordinal_cannot_choose_the_tractate(self):
         chapter = lambda names: ((None, set(names)),)
         books = (

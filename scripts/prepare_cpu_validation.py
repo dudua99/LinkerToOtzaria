@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare exact upstream sources for dependency-free CPU differential tests.
 
-Downloads four files at the pinned Sefaria commit, then applies the known
+Downloads six files at the pinned Sefaria commit, then applies the known
 production patch and the candidate patch separately. No database, model, GPU,
 Sefaria runtime, or mutable upstream branch is required. The destination must be
 empty; inputs and their digests are retained for an auditable comparison.
@@ -23,6 +23,8 @@ SOURCE_FILES = (
     "sefaria/model/linker/ref_resolver.py",
     "sefaria/model/linker/referenceable_book_node.py",
     "sefaria/model/linker/match_template.py",
+    "sefaria/model/linker/linker.py",
+    "sefaria/helper/normalization.py",
 )
 ROOT = Path(__file__).resolve().parents[1]
 

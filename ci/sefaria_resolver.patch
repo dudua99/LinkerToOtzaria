@@ -1,3 +1,45 @@
+diff --git a/sefaria/helper/normalization.py b/sefaria/helper/normalization.py
+index 4162cec..a6ddda7 100644
+--- a/sefaria/helper/normalization.py
++++ b/sefaria/helper/normalization.py
+@@ -256,8 +256,8 @@ class NormalizerComposer(AbstractNormalizer):
+         final_text_to_remove = []
+         mappings = []
+         snorm = s
+-        for step in self.steps:
+-            curr_text_to_remove = step.find_text_to_remove(snorm, **kwargs)
++        for position, step in enumerate(self.steps):
++            curr_text_to_remove = found = step.find_text_to_remove(snorm, **kwargs)
+             if len(curr_text_to_remove) == 0:
+                 text_to_remove_inds, text_to_remove_repls = [], []
+             else:
+@@ -270,7 +270,12 @@ class NormalizerComposer(AbstractNormalizer):
+             # merge any overlapping ranges
+             # later edits should override earlier ones
+             final_text_to_remove = self.merge_removal_inds(final_text_to_remove, curr_text_to_remove)
+-            mappings += [step.get_mapping_after_normalization(snorm, **kwargs)]
++            if position + 1 == len(self.steps):
++                break  # the last step's mapping and output are never read
++            # The mapping of the ranges just found, without searching for them a
++            # second time (an empty list would be searched for again).
++            mappings += [step.get_mapping_after_normalization(snorm, removal_list=found, **kwargs)
++                         if found else ({}, set())]
+             snorm = step.normalize(snorm, **kwargs)
+         final_text_to_remove.sort(key=lambda x: x[0])
+         return final_text_to_remove
+diff --git a/sefaria/model/linker/linker.py b/sefaria/model/linker/linker.py
+index af06e94..f144a04 100644
+--- a/sefaria/model/linker/linker.py
++++ b/sefaria/model/linker/linker.py
+@@ -225,6 +225,8 @@ def _map_normal_output_to_original_input(normalizer: AbstractNormalizer, input:
+     """
+     Ref resolution ran on normalized input. Remap raw refs to original (non-normalized) input
+     """
++    if not named_entities:
++        return  # nothing to remap; half of all lines have no entity at all
+     unnorm_doc = NEDoc(input)
+     mapping, subst_end_indices = normalizer.get_mapping_after_normalization(input)
+     conv = normalizer.norm_to_unnorm_indices_with_mapping
 diff --git a/sefaria/model/linker/match_template.py b/sefaria/model/linker/match_template.py
 index 799af90..4c0ca38 100644
 --- a/sefaria/model/linker/match_template.py
@@ -98,7 +140,7 @@ index 882da4b..da5146b 100644
          if len(resolved_refs) == 0:
              return resolved_refs
 diff --git a/sefaria/model/linker/referenceable_book_node.py b/sefaria/model/linker/referenceable_book_node.py
-index c6c3687..c8fc305 100644
+index c6c3687..7ba3fe5 100644
 --- a/sefaria/model/linker/referenceable_book_node.py
 +++ b/sefaria/model/linker/referenceable_book_node.py
 @@ -1,7 +1,9 @@
@@ -139,7 +181,7 @@ index c6c3687..c8fc305 100644
              if serial['depth'] == 1:
                  return children
          if context_ref is not None:
-@@ -500,10 +501,57 @@ class PassageMatcher:
+@@ -500,19 +501,105 @@ class PassageMatcher:
          for passage in passages:
              for seg_tref in passage.ref_list:
                  self._by_segment[seg_tref].append(passage)
@@ -150,6 +192,9 @@ index c6c3687..c8fc305 100644
 +        self._segment_candidates = tuple(sorted(
 +            (key, ordinal) for ordinal, key in enumerate(self._by_segment)
 +        ))
++        # The map above never changes, so one pattern always finds the same
++        # passages; the same segment is asked about over and over.
++        self._found = {}
 +
 +    @staticmethod
 +    def _has_book_prefix(pattern, prefix):
@@ -182,8 +227,11 @@ index c6c3687..c8fc305 100644
 -        reg = re.compile(ref.regex())
 -        matched_keys = [key for key in self._by_segment if re.search(reg, key)]
 +        pattern = ref.regex()
-+        reg = re.compile(pattern)
 +        prefix = getattr(ref, 'book', '')
++        found = self._found.get((pattern, prefix))
++        if found is not None:
++            return list(found)
++        reg = re.compile(pattern)
 +        if self._has_book_prefix(pattern, prefix):
 +            start = bisect_left(self._segment_candidates, (prefix, -1))
 +            matches = []
@@ -200,7 +248,16 @@ index c6c3687..c8fc305 100644
          passages = []
          for key in matched_keys:
              passages.extend(self._by_segment[key])
-@@ -513,6 +561,32 @@ class PassageMatcher:
++        # Bound retained payload as well as entry count: a whole-book/range
++        # query may expand to thousands of passages, including duplicates.
++        # Oversized answers still return in full, without occupying the cache.
++        if len(pattern) <= 1024 and len(passages) <= 1024:
++            if len(self._found) >= 8192:
++                self._found.clear()
++            self._found[pattern, prefix] = tuple(passages)
+         return passages
+ 
+ 
  PASSAGE_MATCHER = PassageMatcher()
  
  
@@ -234,10 +291,22 @@ index c6c3687..c8fc305 100644
      recordClass = DiburHamatchilNode
  
 diff --git a/sefaria/model/text.py b/sefaria/model/text.py
-index 74985d0..f64557e 100644
+index 74985d0..e73bc8c 100644
 --- a/sefaria/model/text.py
 +++ b/sefaria/model/text.py
-@@ -2625,6 +2625,7 @@ class RefCacheType(type):
+@@ -2614,6 +2614,11 @@ class TextFamily(object):
+ """
+ 
+ 
++# get_state_ja results, bounded and process-local: (index title, node address, lang).
++_state_ja_cache = OrderedDict()
++STATE_JA_CACHE_LIMIT = 256
++
++
+ class RefCacheType(type):
+     """
+     Metaclass for Ref class.
+@@ -2625,6 +2630,7 @@ class RefCacheType(type):
          super(RefCacheType, cls).__init__(name, parents, dct)
          cls.__tref_oref_map = OrderedDict()
          cls.__index_tref_map = {}
@@ -245,7 +314,7 @@ index 74985d0..f64557e 100644
          cls._tref_oref_cache_limit = remoteConfigCache.get(REF_CACHE_LIMIT_KEY, 60000)
  
      def _touch_cache_key(cls, key):
-@@ -2634,19 +2635,39 @@ class RefCacheType(type):
+@@ -2634,19 +2640,39 @@ class RefCacheType(type):
              pass
  
      def _set_cache_key(cls, key, value):
@@ -286,15 +355,16 @@ index 74985d0..f64557e 100644
      def cache_size_bytes(cls):
          from sefaria.utils.util import get_size
          return get_size(cls.__tref_oref_map)
-@@ -2660,6 +2681,7 @@ class RefCacheType(type):
+@@ -2660,6 +2686,8 @@ class RefCacheType(type):
      def clear_cache(cls):
          cls.__tref_oref_map = OrderedDict()
          cls.__index_tref_map = {}
 +        cls.__cache_key_index = {}
++        _state_ja_cache.clear()
  
      def remove_index_from_cache(cls, index_title):
          """
-@@ -2668,14 +2690,9 @@ class RefCacheType(type):
+@@ -2668,14 +2696,12 @@ class RefCacheType(type):
          :param index_title:
          :return:
          """
@@ -306,13 +376,16 @@ index 74985d0..f64557e 100644
 -                    continue
 -        except KeyError:
 -            pass
++        for key in tuple(_state_ja_cache):
++            if key[0] == index_title:
++                del _state_ja_cache[key]
 +        for tref in tuple(cls.__index_tref_map.get(index_title, ())):
 +            cls.__tref_oref_map.pop(tref, None)
 +            cls._drop_cache_key_metadata(tref)
  
      def __call__(cls, *args, **kwargs):
          if len(args) == 1:
-@@ -2699,18 +2716,9 @@ class RefCacheType(type):
+@@ -2699,18 +2725,9 @@ class RefCacheType(type):
                      cached = cls.__tref_oref_map[uid]
                      cls._touch_cache_key(uid)
                      cls._set_cache_key(tref, cached)
@@ -331,7 +404,7 @@ index 74985d0..f64557e 100644
  
                  return result
          elif obj_arg:
-@@ -2723,10 +2731,6 @@ class RefCacheType(type):
+@@ -2723,10 +2740,6 @@ class RefCacheType(type):
                  cls._touch_cache_key(uid)
                  return cached
              cls._set_cache_key(uid, result)
@@ -342,7 +415,27 @@ index 74985d0..f64557e 100644
              return result
          else:  # Default.  Shouldn't be used.
              return super(RefCacheType, cls).__call__(*args, **kwargs)
-@@ -3792,7 +3796,9 @@ class Ref(object, metaclass=RefCacheType):
+@@ -3755,7 +3768,18 @@ class Ref(object, metaclass=RefCacheType):
+         if vstate:
+             return vstate.state_node(self.index_node).ja(lang)
+         #TODO: also does not work with complex texts...
+-        return self.get_state_node(hint=[(lang, "availableTexts")]).ja(lang)
++        # Each call loaded the VersionState record from the database again. The
++        # linker never writes texts, and its callers only read the array.
++        key = self.index.title, tuple(self.index_node.version_address()), lang
++        ja = _state_ja_cache.get(key)
++        if ja is None:
++            ja = self.get_state_node(hint=[(lang, "availableTexts")]).ja(lang)
++            _state_ja_cache[key] = ja
++            if len(_state_ja_cache) > STATE_JA_CACHE_LIMIT:
++                _state_ja_cache.popitem(last=False)
++        else:
++            _state_ja_cache.move_to_end(key)
++        return ja
+ 
+     def is_text_fully_available(self, lang):
+         """
+@@ -3792,7 +3816,9 @@ class Ref(object, metaclass=RefCacheType):
              state_ja = self.get_state_ja(vstate=vstate)
              return state_ja.subarray_with_ref(self).is_empty()
  
@@ -353,7 +446,7 @@ index 74985d0..f64557e 100644
  
      def word_count(self, lang="he"):
          try:
-@@ -3857,6 +3863,11 @@ class Ref(object, metaclass=RefCacheType):
+@@ -3857,6 +3883,11 @@ class Ref(object, metaclass=RefCacheType):
          r = self
          while not r.is_segment_level():
              sublen = ja.sub_array_length([s-1 for s in r.toSections],until_last_nonempty=True)

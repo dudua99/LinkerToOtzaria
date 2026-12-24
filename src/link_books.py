@@ -14427,10 +14427,15 @@ def _chapter_content_bounds(normal: str) -> str | None:
     leaves = scope.all_segment_refs()
     if not leaves or len(leaves) > 10_000:
         return None
-    available = [leaf for leaf in leaves if scope.contains(leaf) and target_has_text(leaf)]
-    if not available:
+    # Only the two ends of what is there are used: asking every segment of a
+    # chapter for its text is a database query per segment.
+    def held(leaf):
+        return scope.contains(leaf) and target_has_text(leaf)
+
+    first = next(filter(held, leaves), None)
+    if first is None:
         return None
-    result = available[0].to(available[-1])
+    result = first.to(next(filter(held, reversed(leaves))))
     # This is strictly an intersection with the declared chapter, never a move
     # to the first line of its parent or to text after the requested range.
     if not scope.contains(result) or not target_has_text(result):
