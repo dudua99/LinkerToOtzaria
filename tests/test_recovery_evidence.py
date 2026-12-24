@@ -129,6 +129,14 @@ class LastCitedIbidTest(unittest.TestCase):
                 self.assertEqual(self.read(said, readings, last), expected)
         self.assertIsNone(self.read('ובסוטה דף כב ע"ב כתב הרמב"ם שם בזה', [kings, marriage], marriage))
 
+    def test_a_writer_on_the_page_another_writer_explains(self):
+        """"רש"י (קידושין כ:) ... והתוס' (שם)": the page they both explain."""
+        page = lambda ref, _: (ref.normal().rpartition(' on ')[2].rpartition(' ')[0], ref.normal().rpartition(' ')[2], ' on ' in ref.normal())
+        with mock.patch.object(lb, '_pi_commented_page', page):
+            read = lambda *titles: self.read("וכן כתבו התוס' שם בזה", titles, 'Rashi on Kiddushin 20b')
+            self.assertEqual(read('Tosafot on Kiddushin 20b', 'Tosafot on Shabbat 2a'), 'Tosafot on Kiddushin 20b')
+            self.assertIsNone(read('Tosafot on Kiddushin 21a', 'Tosafot on Shabbat 2a'))
+
     def test_what_the_last_one_does_not_settle(self):
         with mock.patch.object(lb, '_is_tanakh_book', lambda index: index.title == 'Jeremiah'), \
                 mock.patch.object(lb, '_bavli_tractate_itself', lambda index: [index.title] if index.title == 'Yoma' else []):

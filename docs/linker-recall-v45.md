@@ -255,6 +255,8 @@ All counts are of the last full run (2,831,110 records).
   are on the next one: three words of its opening that no other daf of the tractate has prove the page, as the words beside
   an address do (`_extract_opens_on`). Not where the line prints another source, or names one before the bracket.
   `(שם צד א וב)` is the whole daf.
+- `[בשבת] (מ"א, ב)`: an editor who puts the tractate in brackets names the source, not the day; `[בפרק מי שהיה נשוי] (דף צב.)` is read
+  into the text, for the name of a chapter is no address of its own.
 - `page_four_misread` asks first which of the two pages is in the chapter named beside it (`ובפרק הדר (עירובין ד' ע"ב)`).
 - A siman with a se'if (`בסי' שי"ח סעיף י"ג`) after a responsum is the Shulchan Arukh's. `הכסף משנה ... (מכות דף י"ב)` is the
   Gemara: the code has no pages.
@@ -296,13 +298,20 @@ All counts are of the last full run (2,831,110 records).
   next one, stays (`_pi_next_page`). `בגמרא סוטה שם` after `תוספות בסוטה (דף כ"ו ע"א)` is the Gemara.
 - `(שם מז ב)` that its words prove to be of an older tractate than the last one leaves the next `שם` in doubt between the two.
 - `הריטב"א שם` is on the page cited last in the line. Where the resolver, which has no Ritva there, went back to an
-  older tractate, the link is dropped, unless the line cites that writer on that page.
+  older tractate, the link is dropped, unless the line cites that writer, or another one, on that page:
+  `הרשב"א במגילה ב: הקשה ... הא איתא בסנהדרין כא: ... וראה בריטב"א שם`. After `רש"י (קידושין כ:)` a `והריטב"א (שם)` that Sefaria
+  offers several pages for is on the page they both explain. Under the heading of another work the link is that work's, as elsewhere.
+- After `(שם צט א וב)` a `שם` is the whole daf.
+- The first three words of an extract that `(שם שם יא)` closes, where Tanakh has them once and in a verse of that number, name the
+  verse: that chapter in another book, or another chapter where the chapter is a `שם` too (`_pi_extract_verse`).
 - A bracket that opens with `שם` and has no link is read by the printed-address families as if
   the place stood in the same bracket: `(שם ו ע"ב)`, `(שם שם ב)`, `(שם פסוק ג)`, `(שם פ"ב מ"ג)`,
   `[שם]`. `(שם ה)` after a verse is a chapter or a verse: the one that exists, or that the
   quoted words are in. After a chapter alone (`(דברים א)`) it is a chapter, as it is some 6,000 times to 50 where the
   quotation tells, unless the quotation is that verse's. A bare `(שם)` after a verse is that verse, or the verse of its chapter
-  quoted there; with no quotation it is left alone.
+  quoted there; with no quotation it is left alone. Where the words around `(שם כא)` are of both the chapter and the verse, those
+  after it decide, for those before may still be of the address before: `(דברים לא, כא) וענתה השירה ... (שם כא) וענו ואמרו`. They also
+  prove a `(שם)` past words that only look like a page (`מחלה לב.`; `_pi_said_after`).
 - What needs a proof (the quoted words, or a chapter of that tractate named before the
   bracket): a writer or another work named on the way, a place that is a commentator's, a
   bracket of several books, `דכתיב (שם)` after a page and `אמרו חז"ל (שם)` after a verse, a
@@ -344,7 +353,8 @@ All counts are of the last full run (2,831,110 records).
 ### "לעיל", "לקמן" before a page (`relative_page_citations`, `tests/test_printed_ibid.py`)
 - `התוס' לקמן (דף ל"ח ע"א)` in a book on one tractate, at a line whose own page is known, when
   the page is on the side the word names. A writer right before the word owns the page. A
-  writer, a book or another tractate named earlier in the sentence needs the quotation.
+  writer, a book or another tractate named earlier in the sentence needs the quotation, but `הקשה המהרי"ט בהא דקאמר לקמן`,
+  `פריך הגמ' לקמן`, `ס"ד דהמקשן לקמן` say themselves that it is the Gemara's page, whoever asks from it (`_gemara_says`).
   `בפירקין דלעיל (...)` keeps its own rules, `כמ"ש לקמן (...)` is the writer's own note, and a
   book named `X על מסכת Y` stays unplaced (`talmud_positions`).
 

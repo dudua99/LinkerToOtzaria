@@ -460,6 +460,23 @@ class ChapterDafRecoveryTest(unittest.TestCase):
                 refs=['Shabbat 40a'], source='Rashba on Shabbat 39b:6')
         self.assertEqual([r.target_ref for r in rows], ['Shabbat 40a'])
 
+    def test_what_the_gemara_says_further_on_is_its_own_page(self):
+        """"הביא דברי המהרי"ט, שהקשה בהא דקאמר לקמן (דף יב:)", "למאי דס"ד דהמקשן לקמן (דף ט ע"א)"."""
+        anchor = 'לקמן (דף כו.'
+        parts = [('RELATIVE', 'לקמן'), ('NUMBERED', 'דף כו.')]
+        for source in ('Sefaria', 'DictaToOtzaria'):
+            for before, links in (('הביא דברי הרב שהקשה בהא דקאמר ', True), ('כתב הרב למאי דס"ד דהמקשן ', True),
+                                  ('הביא דברי הרב שהקשה בזה ', False), ('בסוכה הביא דברי הרב שהקשה בהא דקאמר ', False)):
+                with self.subTest(source=source, before=before), mock.patch.object(
+                        lb, 'relative_clause_is_clear', return_value=False), mock.patch.object(
+                        lb, 'clause_names_elsewhere', return_value=True), mock.patch.object(
+                        lb, 'citation_local_attribution', return_value=None):
+                    text = before + anchor + ') דבר'
+                    self.linker.bulk_link = lambda *_a, **_k: [NS(resolved_refs=[citation(text, anchor, parts, failed=True)])]
+                    rows = lb.process_batch(self.linker, lb.BookKey(source, 'Shevuot 3a:1'), [(7, text, 'Shevuot 3a:1')], self.fail,
+                                            context_ref_factory=Ref, talmud_positions={7: Ref('Shevuot 3a:1')})[0]
+                    self.assertEqual([r.target_ref for r in rows], ['Shevuot 26a'] if links else [])
+
     def test_an_explicit_self_reference_in_rashba_keeps_its_commentary_identity(self):
         anchor = 'לקמן בסמוך (מ, א'
         rows = self.records('כבר כתבתי ' + anchor + ')', anchor,

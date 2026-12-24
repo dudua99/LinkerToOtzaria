@@ -317,6 +317,26 @@ class PrintedTanakhAddressTest(unittest.TestCase):
         for label in (None, 'פסוק ב', 'סימן יא', 'כ"ג', 'יד'):
             self.assertIs(linked(label, closing), ref)
 
+    def test_an_ibid_under_a_heading_is_the_works_own_page(self):
+        """What a "שם" of several works settles on is still the work of its heading (last_cited_ibid_ref)."""
+        text = 'כדכתיב (ישעיה יז, ה) והיה כאסף, ועוד (שם) דבר'
+        cits = [citation(text, 'ישעיה יז, ה', [('NAMED', 'ישעיה'), ('NUMBERED', 'יז'), ('NUMBERED', 'ה')], [Ref('Isaiah 17:5')]), citation(text, 'שם', [('IBID', 'שם')], [Ref('Isaiah 17:5'), Ref('Genesis 1:20')])]
+        linker = NS(bulk_link=lambda *_a, **_k: [NS(resolved_refs=cits)])
+        mock.patch.object(lb.IbidContext, 'resolve', lambda self, linker, invoke: invoke()).start()
+        context, seen = lb.IbidContext(), []
+        for found, expected in ((lambda ref: ref, ['Isaiah 17:5']), (lambda ref: Ref('Isaiah 17:6'), ['Isaiah 17:6']), (lambda ref: None, [])):
+            def under(label, ref, content, start, end, _):
+                seen.append((ref.normal(), content[start:end]))
+                return found(ref)
+            with self.subTest(expected=expected), mock.patch.object(lb, 'last_cited_ibid_ref', lambda *_: Ref('Isaiah 17:5')), \
+                    mock.patch.object(lb, 'quoted_daf_candidate', lambda *_: None), \
+                    mock.patch.object(lb, 'printed_ibid_citations', lambda *_, **_k: ([], [], None)), \
+                    mock.patch.object(lb, '_pa_tanakh_under_heading', under):
+                records = lb.process_batch(linker, lb.BookKey('DictaToOtzaria', 'אחיעזר חלק ג'), [(5, text, None)],
+                                           lambda *_: None, context_ref_factory=Ref, ibid_context=context)[0]
+                self.assertEqual([record.target_ref for record in records if text[record.start:record.end] == 'שם'], expected)
+        self.assertEqual(seen, [('Isaiah 17:5', 'שם')] * 3)
+
     def test_through_process_batch(self):
         self.assertEqual(self.batch('כדכתיב (ישעיה יז, ה) והיה, ובישעיה (י, ו) בגוי חנף'),
                          [('ישעיה יז, ה', 'Isaiah 17:5'), ('ובישעיה (י, ו)', 'Isaiah 10:6')])

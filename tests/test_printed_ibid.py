@@ -206,6 +206,44 @@ class VerseChainTest(Fixture):
             ('כדכתיב (ישעיה יז) והיה כאסף, וכתיב (שם פרק ו) ונשאר בו עוללת', 'Isaiah 17'),  # not the verse
         ))
 
+    def test_the_words_after_the_ibid_choose_between_a_chapter_and_a_verse(self):
+        """"(דברים לא, כא) וענתה השירה ... (שם כא) וענו ואמרו": the words before may be of the address before."""
+        verse, chapter = 'Isaiah 17:6', 'Isaiah 10'
+        for number, proved, after, expected in (
+                ('י', {'Isaiah 17:10', chapter}, {chapter}, chapter), ('ו', {verse, 'Isaiah 6'}, {verse}, verse),
+                ('ו', {verse, 'Isaiah 6'}, set(), None), ('ו', {verse, 'Isaiah 6'}, {verse, 'Isaiah 6'}, None), ('ו', {verse}, set(), verse)):
+            text = f'כדכתיב (ישעיה יז, ה) והיה כאסף, דבר (שם {number}) דבר'
+            with self.subTest(proved=proved, after=after), mock.patch.object(
+                    lb, '_pi_proved', lambda _, ref, *__, **___: ref.normal() in proved), mock.patch.object(
+                    lb, '_pi_said_after', lambda _, ref: ref.normal() in after), mock.patch.object(
+                    VerseRef, 'is_empty', lambda ref: False):
+                self.assertEqual(self.targets(text), ['Isaiah 17:5', *([expected] if expected else [])])
+
+    def test_a_lone_ibid_past_words_that_look_like_a_page(self):
+        """"(משלי י"ג) תוחלת ממושכה מחלה לב. ... שנאמר (שם) ועץ חיים תאוה באה": no page of Challah between them."""
+        first = 'כדכתיב (ישעיה יז) והיה כאסף, דף לב. '
+        with mock.patch.object(lb, '_pi_passed_over', lambda *_a, **_k: True):
+            self.assertEqual(self.targets(first + 'שנאמר (שם) ונשאר בו עוללת כנקף זית'), ['Isaiah 17', 'Isaiah 17'])
+            self.assertEqual(self.targets(first + 'שנאמר (שם) דבר אחר לגמרי'), ['Isaiah 17'])
+        near = 'כדכתיב (ישעיה יז, ה) דבר, ועוד והיה כאסף קציר קמה (שם) דבר'
+        for passed, expected in ((False, ['Isaiah 17:5'] * 2), (True, ['Isaiah 17:5'])):
+            with self.subTest(passed=passed), mock.patch.object(lb, '_pi_passed_over', lambda *_a, **_k: passed):
+                self.assertEqual(self.targets(near), expected)
+
+    def test_the_verse_that_opens_the_extract(self):
+        """"אך כל חרם - ... (שם שם כח)": three words that Tanakh has once, in a verse of that number."""
+        for text, expected in (('אך כל חרם: דבר גדול (שם שם כח).', ['Leviticus 27:28']), ('אך כל: דבר גדול (שם שם כח).', []),
+                               ('אך כל חרם: דבר גדול (שם שם כז).', []), ('אך כל חרם: דבר גדול (שם כו כח).', [])):
+            at = text.index('שם')
+            number = {'ז': 27, 'ח': 28}[text[text.index(')') - 1]]
+            mark = lb._PrintedMark(at, text.index(')'), ref_factory(f'Leviticus 26:{number}'), False, True, True)
+            with self.subTest(text=text):
+                changed = lb.printed_ibid_citations(text, [mark], lb._PrintedPlace(0, ref_factory('Leviticus 26:23'), False, 0, None),
+                                                    ref_factory, line_index=1)[0]
+                self.assertEqual([ref.normal() for _, ref in changed if ref], expected)
+        with mock.patch.object(lb, '_pi_extract_verse', lambda *_: ref_factory('Isaiah 25:4')):  # a "שם" the model did not see
+            self.assertEqual(self.targets('כדכתיב (ישעיה יז, ה) והיה כאסף, וכתיב (שם שם ז) ביום'), ['Isaiah 17:5', 'Isaiah 25:4'])
+
     def test_after_a_book_that_the_printed_name_corrected(self):
         """"בישעיה (יז, ה)" that the resolver read in Judges: its own next "שם" is in Judges too."""
         lines = ['כמבואר בישעיה (יז, ה) דבר', 'סתם שורה', 'ועוד (שם ז) דבר']
@@ -339,6 +377,39 @@ class OlderCitationTest(Fixture):
                 changed = lb.printed_ibid_citations(
                     line, marks, None, lambda name: ref_factory(name if re.search(r'\d', name) else f'{name} 5'))[0]
                 self.assertEqual(changed, [] if kept else [(marks[2], None)])
+
+    def test_a_writer_after_another_on_that_page_stays(self):
+        """"הרשב"א במגילה ב: הקשה ... הא איתא בסנהדרין כא: ... וראה בריטב"א שם": both write on Megillah 2."""
+        def on(writer, page):
+            ref = ref_factory(page)
+            ref.index = NS(title=f'{writer} on {ref.index.title}', categories=['Talmud', 'Bavli', 'Rishonim on Talmud'],
+                           dependence='Commentary', base_text_titles=[ref.index.title])
+            ref.value = f'{writer} on {page}'
+            return ref
+        line = 'הרשב"א (שבת לא ע"א) הקשה הא איתא ביבמות (לג ע"א) וראה בריטב"א שם דבר'
+        one, two = (match.span() for match in re.finditer(r'\S+ \(.+?\)', line))
+        note = re.search('בריטב"א שם', line).span()
+        for before, last, kept in (
+                (on('Rashba', 'Shabbat 31a'), 'Shabbat 31', True), (on('Rashba', 'Shabbat 31a'), 'Shabbat 31a', True),
+                (on('Rashba', 'Shabbat 31a'), 'Shabbat 40a', False), (on('Rashba', 'Shabbat 31a'), 'Sotah 31a', False),
+                (ref_factory('Shabbat 31a'), 'Shabbat 31a', False)):  # the Gemara itself is no writer's page
+            marks = [lb._PrintedMark(*one, before, False, True, False), lb._PrintedMark(*two, ref_factory('Yevamot 33a'), False, True, False),
+                     lb._PrintedMark(*note, on('Ritva', last), False, True, False)]
+            with self.subTest(before=before.normal(), last=last), mock.patch.object(
+                    lb, '_tractate_names', lambda: {'יבמות': 'Yevamot', 'שבת': 'Shabbat'}):
+                changed = lb.printed_ibid_citations(
+                    line, marks, None, lambda name: ref_factory(name if re.search(r'\d', name) else f'{name} 5'))[0]
+                self.assertEqual(changed, [] if kept else [(marks[2], None)])
+
+    def test_after_both_sides_of_a_page(self):
+        """"(שם לא א וב) ... (שם)": what stands on either side."""
+        for between, place in (('וב', 'Shabbat 31'), ('', 'Shabbat 31a')):
+            line = f'אמרו (שבת לא א {between}) דבר'
+            end = line.index('לא א') + 4
+            mark = lb._PrintedMark(line.index('שבת'), end, ref_factory('Shabbat 31a'), False, True, False)
+            with self.subTest(between=between):
+                _, _, walked = lb.printed_ibid_citations(line, [mark], None, ref_factory)
+                self.assertEqual(walked.ref.normal(), place)
 
     def test_the_leaf_cited_or_the_next(self):
         for one, two, expected in (('Shabbat 31b', 'Shabbat 32a', True), ('Shabbat 31b', 'Shabbat 31a', True),
@@ -670,6 +741,13 @@ class RelativePageTest(Fixture):
                      'דברי הירושלמי לקמן (דף צ:)', 'דבר (דף צ:)'):
             with self.subTest(text=text):
                 self.assertEqual(self.cites(text), [])
+        # What the Gemara says there is its own page, whoever brings it.
+        self.assertEqual(self.cites('ספר אחר דבר לקמן (דף צ:) דבר'), [])
+        for said in ("ספר אחר דא\"כ מאי פריך הגמ' לקמן", 'ספר אחר מהא דקאמר לקמן', 'ספר אחר למאי דס"ד דהמקשן לקמן', 'ספר אחר בסוגיא לקמן'):
+            with self.subTest(said=said):
+                self.assertEqual(self.cites(f'{said} (דף צ:) דבר'), [('דף צ:', 'Shabbat 90b', 'below')])
+                self.assertEqual(self.cites(f'בסוטה {said} (דף צ:) דבר'), [])  # of that tractate
+        self.assertEqual(self.cites("מאי פריך הגמ' ומה שכתב לקמן (דף צ:)"), [])
         self.assertEqual(self.cites('כדאמרינן לקמן (דף צ:)', None), [])
         self.assertEqual(self.cites('כדאמרינן לקמן (דף צ:)', rejected=[(9, 22)]), [])
         self.quoted = {'Shabbat 90b': 2}

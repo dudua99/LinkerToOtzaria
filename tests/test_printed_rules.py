@@ -1524,11 +1524,11 @@ class OwnedAddressTest(Library):
                 self.assertEqual(text[sources[0].start:sources[-1].end] if sources else '', printed)
 
     def test_a_chapters_name_that_is_ordinary_words(self):
-        chapters = frozenset(('יום טוב', 'תפלת השחר', 'במה מדליקין', 'כל כתבי'))
+        chapters = frozenset(('יום טוב', 'יום הכפורים', 'תפלת השחר', 'במה מדליקין', 'כל כתבי'))
         with mock.patch.object(lb, '_printed_source_names', return_value=({}, chapters)):
             for text, printed in (
                     ('ביצה שנולדה ביום טוב בית שמאי אומרים', ''), ('שלא יתפלל בתפלת השחר אלא', ''),
-                    ('וביום טוב מותר', ''), ('כדאיתא ביום טוב (דף לב)', 'ביום טוב (דף לב)'),
+                    ('וביום טוב מותר', ''), ('וביום הכפורים. דבר', ''), ('כדאיתא ביום הכפורים (דף פו)', 'ביום הכפורים (דף פו)'), ('כדאיתא ביום טוב (דף לב)', 'ביום טוב (דף לב)'),
                     ('ובתפלת השחר אמרינן הכי', 'ובתפלת השחר'), ('כדאיתא בבמה מדליקין דאמר', 'בבמה מדליקין')):
                 with self.subTest(text=text):
                     sources = lb._printed_sources(text, 0, len(text))

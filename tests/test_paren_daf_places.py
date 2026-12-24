@@ -262,6 +262,18 @@ class PlaceTest(Case):
                 self.assertEqual(len(lb._paren_daf_view(text)), len(text))
         self.assertEqual(lb._paren_daf_view('שבת [דף ס] [ס\']'), 'שבת [דף ס] [ס\']')
 
+    def test_an_editors_chapter_name(self):
+        """"[בפרק האשה שנתארמלה] (דף ט"ז:)": a name is no address of its own; "[בפרק ב']" is."""
+        self.assertEqual(self.cites('וראייתי מדתנן [בפרק האשה שנתארמלה] [ט"ז ע"א] חתן')[0][1], 'Ketubot 16a')
+        self.assertEqual(self.cites('וראייתי מדתנן [בפרק במה מדליקין] (דף ל"ה:) דתניא')[0][1], 'Shabbat 35b')  # "במה" is no 47
+        self.assertEqual(lb._paren_daf_view('שבת [בפרק ב\'] דבר'), 'שבת [בפרק ב\'] דבר')
+
+    def test_the_gemaras_rule_is_no_writer(self):
+        """"כדקימ"ל בקדושין פ"א [ל"ב א']"."""
+        for word in ('כדקימ"ל', 'וכדקימ"ל', 'דקימ"ל', 'וקימ"ל'):
+            with self.subTest(word=word):
+                self.assertEqual([target for _, target in self.cites(f'הוי רובא, {word} בכתובות (דף ז.) וכן')], ['Ketubot 7a'])
+
     def test_a_chapters_number(self):
         self.each((
             ('כדאמרינן פ"ב דשבת (דף ל:) הכי', ['Shabbat 30b']),
@@ -380,6 +392,14 @@ class DroppedCitationTest(Case):
         with mock.patch.object(lb, 'is_implausible_citation_target', return_value=True):
             self.assertEqual(self.links(text, anchor, 'Sotah 7a'), page)
             self.assertEqual(self.links('וראיתי בכתובות (ז) דאין', 'בכתובות (ז', 'Sotah 7a'), [])  # read by no pass
+
+    def test_an_editor_who_names_the_tractate(self):
+        """"[בשבועות] (מ"א, ב)" that the resolver read in another book."""
+        for text, expected in (('וראיתי [בשבת] (מ"א, ב) אבל הכא', [('בשבת] (מ"א, ב)', 'Shabbat 41b')]),
+                               ('וראיתי בשבת (מ"א, ב) אבל הכא', [])):  # it may be the day
+            anchor = text[text.index('בשבת'):text.index(')')]
+            with self.subTest(text=text), mock.patch.object(lb, '_qe_holds_run', return_value=False):
+                self.assertEqual(self.links(text, anchor, 'Sotah 7b'), expected)
 
     def test_a_refused_page(self):
         text, anchor = 'וראיתי בכתובות (דף ז.) דאין', 'בכתובות (דף ז.'
