@@ -119,6 +119,67 @@ class DeferralTest(unittest.TestCase):
             self.assertEqual(count, 0)
 
 
+class CollectionTest(unittest.TestCase):
+    """A full collection costs seconds on a loaded library: near the cap it waits for growth."""
+
+    def test_collection_state_is_shared_across_books_in_one_worker(self):
+        with mock.patch.object(link_books, "_MEMORY_AFTER_GC", 895):
+            # Each small book starts its batch counter again; it must not trigger
+            # another collection merely because it is the next book.
+            for _ in range(10):
+                self.assertFalse(link_books.collection_due(900, 1000, 1))
+            self.assertTrue(link_books.collection_due(915, 1000, 1))
+
+    def test_a_collection_can_avoid_recycling_and_reports_the_collected_memory(self):
+        bk = link_books.BookKey("source", "garbage-near-cap")
+        metrics = []
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(link_books, "BATCH_LINES", 2), \
+                mock.patch.object(link_books, "RSS_CAP", 1000), \
+                mock.patch.object(link_books, "GC_EVERY_BATCHES", 20), \
+                mock.patch.object(link_books, "_MEMORY_AFTER_GC", None), \
+                mock.patch.object(link_books, "worker_memory_bytes", side_effect=[500, 1005, 995, 999]), \
+                mock.patch("gc.collect", return_value=7) as collect:
+            count, _ = link_books.process_book_checkpointed(
+                _Linker(), bk, [(i, f"שורה {i}", "ספר") for i in range(4)],
+                lambda _: None, lambda: None, os.path.join(tmp, "cp"),
+                os.path.join(tmp, "out.jsonl"),
+                lambda *_: self.fail("collected memory is below the recycle cap"),
+                metric_log=metrics.append)
+            self.assertEqual(count, 0)
+            collect.assert_called_once_with()
+        self.assertEqual([row["gc_collected"] for row in metrics], [7, 0])
+        self.assertEqual([row["rss_bytes"] for row in metrics], [995, 999])
+
+    def run_batches(self, memory, cap=1000):
+        """The 1-based batches after which a collection ran; ``memory``: (before, after) of each batch."""
+        patch = mock.patch.object(link_books, "_MEMORY_AFTER_GC", None)
+        patch.start()
+        self.addCleanup(patch.stop)
+        collected = []
+        for batch, (before, after) in enumerate(memory, 1):
+            if link_books.collection_due(before, cap, batch):
+                with mock.patch.object(link_books, "worker_memory_bytes", return_value=after):
+                    self.assertEqual(link_books.collect_garbage()[1], after)
+                collected.append(batch)
+        return collected
+
+    def test_steady_memory_near_the_cap_is_collected_once(self):
+        self.assertEqual(self.run_batches([(900, 895)] * 19), [1])
+
+    def test_growth_near_the_cap_is_collected(self):
+        self.assertEqual(self.run_batches([(810, 810), (820, 0), (829, 0), (830, 815), (834, 0), (835, 820)]), [1, 4, 6])
+
+    def test_growth_is_measured_from_the_lowest_memory_since(self):
+        self.assertEqual(self.run_batches([(900, 900), (805, 0), (830, 806)]), [1, 3])
+
+    def test_the_periodic_collection_stays(self):
+        self.assertEqual(self.run_batches([(100, 100)] * 45), [20, 40])
+
+    def test_a_recycle_is_judged_on_collected_memory(self):
+        self.assertEqual(self.run_batches([(990, 990), (1001, 995), (1001, 1001)]), [1, 2, 3])
+
+
 class OrderingAndMarkersTest(unittest.TestCase):
     def test_partition_puts_deferred_books_after_ordinary_ones_and_skips_done(self):
         books = [link_books.BookKey("s", f"b{i}") for i in range(4)]
