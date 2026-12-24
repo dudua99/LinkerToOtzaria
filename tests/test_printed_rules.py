@@ -964,7 +964,7 @@ class PrintedFormsTest(Library):
         ('הנה (ישעיה מ"א, ו; מ"ב יא, פסוק ה) ועוד', ['Isaiah 41:6']),  # or II Kings 11:5
         ('הנה (סוטה ח ע"א; מ"ב ז, ה) ועוד (שם ט) ועוד', ['Sotah 8a']),
         ('הנה (תוספתא סוטה פרק ט הלכה ה; ראה ערך הדחה; תוספתא סוטה פרק ט הלכה ד) ועוד',
-         ['Tosefta Sotah 9', 'Tosefta Sotah 9']),  # halakhot are numbered otherwise elsewhere
+         ['Tosefta Sotah 9:5', 'Tosefta Sotah 9:4']),  # halakhot are numbered otherwise elsewhere
         ('הנה (שבת דף ל"ד; מ"ב א, ב) ועוד', ['Shabbat 34']),  # both sides of 42, or II Kings 1:2
         # Words between two addresses are those of one of them.
         ('הנה (כלים פ"ז מ"ד) {Mishnah Kelim 7:4} ועוד (שם מ"ב) ועוד', ['Mishnah Kelim 7:4', 'Mishnah Kelim 7:2']),

@@ -73,9 +73,14 @@ class Ref:
     ending_ref = starting_ref
 
 
-def target(ref):
-    held = [(name, lb.hebrew_quote_words(text)) for name, text in TEXTS.items()
+def segments(ref):
+    """The unit's words; of a chapter, those of all its units."""
+    return [(name, lb.hebrew_quote_words(text)) for name, text in TEXTS.items()
             if name == ref.name or name.startswith(ref.name + ":")]
+
+
+def target(ref):
+    held = segments(ref)
     return lb._QuoteTarget(held) if held else None
 
 
@@ -88,6 +93,7 @@ class ToseftaEditionTest(unittest.TestCase):
     def setUp(self):
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(lb, "_qe_target", side_effect=target).start()
+        mock.patch.object(lb, "quote_target_segments", side_effect=segments).start()
         mock.patch.object(lb, "_tanakh_quote_occurrences", side_effect=lambda quote: ()).start()
 
     def shown(self, text, ref, title="", memory=None):
@@ -154,6 +160,27 @@ class ToseftaEditionTest(unittest.TestCase):
             ('⟦בתוספתא דב"מ פ"א⟧ ' + ADMISSION, f"{BM} 1", "same"),
         ))
 
+    def test_an_address_on_which_the_editions_do_not_differ(self):
+        """Its printed halakhah is in no doubt: only the Vilna edition has one of that number, or both have the same one."""
+        menachot = "Tosefta Menachot"
+        self.check((
+            ('⟦תוספתא מנחות פ"ז ה"א⟧ ועיין שם', f"{menachot} 7:1", f"{menachot} 7:1"),  # Lieberman did not reach it
+            ('⟦תוספתא מנחות פ"ז ה"א-ה"ב⟧ ועיין שם', f"{menachot} 7:1-2", f"{menachot} 7:1-2"),
+            ('⟦תוספתא מנחות פ"ז⟧ ועיין שם', f"{menachot} 7", "same"),
+            ('⟦תוספתא ב"מ פ"ח ה"ב⟧ ועיין שם', f"{BM_L} 8:2", f"{BM} 8:2"),  # the same words in both
+            ('⟦תוספתא ב"מ פ"ח ה"ב⟧ ועיין שם', f"{BM} 8:2", f"{BM} 8:2"),
+            ('⟦תוספתא שבת פ"ח ה"ב⟧ ועיין שם', f"{SHABBAT_L} 8:2", "Tosefta Shabbat 8"),  # two halakhot
+            ('⟦תוספתא ב"מ פ"א ה"כ⟧ ועיין שם', f"{BM_L} 1:20", f"{BM} 1"),  # his alone: as often as not a misprint
+        ))
+        with mock.patch.dict(TEXTS, {f"{menachot} 7:4": "באין על ביתו חזר בו טעון חליצה ואם לאו טעון נתיצה והאבנים והעצים והעפר מוציאין לבית הטמא מחוץ לעיר"}):
+            self.check((
+                # The words of another halakhah of the chapter, not at the address: the number is in doubt.
+                ('⟦תוספתא מנחות פ"ז ה"א⟧ וכן כתבו כולם. באין על ביתו חזר בו טעון חליצה ואם לאו טעון נתיצה והאבנים והעצים והעפר מוציאין לבית הטמא מחוץ לעיר',
+                 f"{menachot} 7:1", f"{menachot} 7"),
+                ('⟦תוספתא מנחות פ"ז ה"ד⟧ וכן כתבו כולם. באין על ביתו חזר בו טעון חליצה ואם לאו טעון נתיצה והאבנים והעצים והעפר מוציאין לבית הטמא מחוץ לעיר',
+                 f"{menachot} 7:4", f"{menachot} 7:4"),
+            ))
+
     def test_the_words_may_stand_in_any_dress(self):
         quote = ADMISSION.split()
         for text in (
@@ -218,7 +245,7 @@ class ToseftaEditionTest(unittest.TestCase):
             ('⟦בתוספתא [פ"ח ה"ב]⟧ ' + WORKER, f"{SHABBAT_L} 8:2", f"{BM} 8:2"),
             ('⟦בתוספתא [פ"ח ה"ב]⟧ ' + CORDS, f"{SHABBAT_L} 8:2", f"{SHABBAT_L} 8:2"),
             ('⟦בתוספתא [פ"ח ה"ב]⟧ ועיין שם', f"{SHABBAT_L} 8:2", None),
-            ('⟦בתוספתא [פ"ח ה"ב]⟧ ועיין שם', f"{BM_L} 8:2", f"{BM} 8"),
+            ('⟦בתוספתא [פ"ח ה"ב]⟧ ועיין שם', f"{BM_L} 8:2", f"{BM} 8:2"),
             ('⟦בתוספתא דשבת [פ"ח ה"ב]⟧ ועיין שם', f"{SHABBAT_L} 8:2", "Tosefta Shabbat 8"),
         ), title)
         # In another book the tractate must be named nearby.
@@ -233,7 +260,7 @@ class ToseftaEditionTest(unittest.TestCase):
             ('תנן בעירובין פ"ט ואמרו עלה ⟦בתוספתא (שם פ"ח ה"ב)⟧ ועיין', f"{BM_L} 8:2", None),
             ('תנן בעירובין פ"ט ואמרו עלה ⟦בתוספתא (שם פ"ז ה"א)⟧ ' + GARDENS, f"{BM_L} 7:1", "Tosefta Eruvin 7:1"),
             ('תנן בעירובין פ"ט ואמרו עלה ⟦בתוספתא (שם פ"ח ה"ב)⟧ ' + WORKER, f"{BM_L} 8:2", f"{BM} 8:2"),
-            ('ב"מ קי"ג ע"א, ⟦תוספתא שם פ"ח ה"ב⟧', f"{BM_L} 8:2", f"{BM} 8"),
+            ('ב"מ קי"ג ע"א, ⟦תוספתא שם פ"ח ה"ב⟧', f"{BM_L} 8:2", f"{BM} 8:2"),
             ('תניא ⟦בתוספתא [שם פ"ח]⟧ ועיין', f"{BM} 8", f"{BM} 8"),
             ('תניא ⟦בתוספתא [שם פ"ח]⟧ ועיין', "Tosefta Shabbat 8", None),
         ), bava_metzia)

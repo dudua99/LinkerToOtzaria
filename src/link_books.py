@@ -9306,7 +9306,8 @@ def _dh_prefix_owner(text):
     if any(_DH_SELF_RE.fullmatch(word) or is_self_writing(word) for word in words[at:at + 3]):
         return 'blocked', None
     if at < len(words):
-        family = _dh_family(words[at])
+        # "מד' התוספת (ב"מ דף ס"ח ע"א ד"ה ונותן)": with a heading it is the Tosafot, not an addition.
+        family = 'Tosafot' if words[at] == 'התוספת' else _dh_family(words[at])
         if family is not None:
             # "מהרש"א בתוס' ..." is that writer's remark inside Tosafot.
             if (words[at].startswith('ב') and at + 1 < len(words)
@@ -15568,8 +15569,10 @@ def _paren_daf_lead(content, start, prefix, title, alias_map, *, bare_mas=False,
             # "וכ"כ באלפס במסכת קדושין [ד' ס"ו]", "כתבו התוספות ... וכ"כ בפ' התכלת (דף מ"ט)",
             # "עי' מ"ש בסוכה (כ ע"ב), שהארכתי": the writer's own words there.
             return None
-        if by_chapter and re.fullmatch('ו?[דכ]?(?:לעיל|לקמן|להלן|למעלה|למטה)', word):
-            continue  # "לעיל בפרק כיצד מברכין [דף מ"ב ע"א]"
+        if by_chapter and re.fullmatch('ו?[דכמ]?(?:לעיל|לקמן|להלן|למעלה|למטה)', word):
+            continue  # "לעיל בפרק כיצד מברכין [דף מ"ב ע"א]", "חוזרת מלמעלה לרקיע ... בפ' לא יחפור (דף כ"ה)"
+        if by_chapter and word == 'מהפלאה' and i + 1 < len(clause) and re.fullmatch('ית[יו]ר[אה]', clause[i + 1]):
+            continue  # "מהפלאה יתירא דריש ... לעיל בפ' בית שמאי (דף לד.)": the verse's word, not the book
         if _paren_daf_owned_word(word, own):
             if re.fullmatch(r"ו?ד?[בדמכ]?ה?(?:משנה|משנת|מתני'|מתניתין)", word):
                 # "משנה בסוף סוכה (דף נ"ו)": the mishnah, by its place in the Gemara; not
@@ -16096,7 +16099,8 @@ def printed_page_ref(ref, content, start, end, ref_factory, names=None):
     after = _MARKED_PAGE_AFTER_NAME_RE if marked else _PAGE_AFTER_NAME_RE
     tractate = next((title for title, at in named if after.fullmatch(printed['lead'], at)), None)
     if (tractate != target['tractate']  # "שם ד' פ"ט ב'": the tractate is the one cited before
-            and not re.fullmatch(r"[\s,]*(?:[ובדמ]{0,2}(?:גמרא|גמ')\s+)?[וד]?שם\s*", printed['lead'])):
+            and not re.fullmatch(r"[\s,]*(?:[ובדמ]{0,2}(?:גמרא|גמ')[\s,]+)?(?:[וד]?שם|[וד]?(?:לעיל|לקמן)\s+בפי?רקין)[\s(\[]*", printed['lead'])):
+        # "בגמרא, דלעיל בפרקין (טו, א)" is of the record's tractate too.
         # "[ד' ס"ז, ע"א]": whose page it is, the record does not say. "סוטה ג ב (דף ב ב)": it opens at the first
         # page it prints.
         return False if marked and not named else None
@@ -23674,6 +23678,7 @@ _PA_TOSEFTA_LIEBERMAN_BEFORE_RE = re.compile(_PA_TOSEFTA_LIEBERMAN + r"[ )\],.(\
 _PA_TOSEFTA_LIEBERMAN_BOOKS = frozenset({'מיקרופדיה תלמודית'})
 _PA_TOSEFTA_AROUND = 40    # words read on each side of a citation ...
 _PA_TOSEFTA_AROUND_PROOF = 5  # ... and the content words of one run among them that confirm a printed number
+_PA_TOSEFTA_SAME = 0.6     # of the words of a halakhah: its two editions' texts are of the same one
 
 
 def _pa_tosefta_around(content, start, end):
@@ -23710,13 +23715,41 @@ def _pa_tosefta_other_runs(tokens, cited, whole):
             if target.seg_of[found[0][3]] not in own and target.seg_of[found[1]] not in own]
 
 
+def _pa_tosefta_same(vilna, lieberman):
+    """Whether the two editions have the same halakhah at one address, in most of the words of the shorter of them."""
+    held = [{word for _name, words in quote_target_segments(ref) or () for word in words if len(word) > 2}
+            for ref in (vilna, lieberman)]
+    return min(map(len, held)) > 0 and len(held[0] & held[1]) >= _PA_TOSEFTA_SAME * min(map(len, held))
+
+
+def _pa_tosefta_elsewhere(around, cited, whole):
+    """Whether a long run of the words around a citation is another unit's of the chapter: the words before "(תוספתא נגעים
+    ו, ז)" are those of 6:6. Not enough to choose that unit, but the printed number is in doubt."""
+    if _qe_target(whole) is None:
+        return False
+    for tokens in around:
+        if not _qe_may_prove(tokens):
+            continue
+        other = max((run[0] for run, _j, _i in _pa_tosefta_other_runs(tokens, cited, whole)), default=0)
+        if other >= _PA_TOSEFTA_AROUND_PROOF and other > quote_evidence(tokens, cited, anchored='free').score:
+            return True
+    return False
+
+
 def _pa_tosefta_cited(vilna, chapter, unit, last, quotes, around, ref_factory, beside=lambda: ()):
     """(Ref, proved) of "<Tosefta tractate> chapter:unit" as writers print it.
 
     In this order: the printed halakhah of the Vilna edition, or of Lieberman's, that holds
     the words quoted at the citation; the halakhah of that chapter which holds them; the
-    chapter. "תוספתא (ב"מ פ"א ה"ז) הודאת בעל דין כמאה עדים" is Vilna's 1:6 and Lieberman's
-    1:10, and "(ב"מ פי"א הכ"ג) כופין בני העיר" is Lieberman's 11:23 (Vilna's 11 ends at 14).
+    printed one of the Vilna edition, where Lieberman's has none of that number or has the
+    same halakhah there; the chapter. "תוספתא (ב"מ פ"א ה"ז) הודאת בעל דין כמאה עדים" is
+    Vilna's 1:6 and Lieberman's 1:10, and "(ב"מ פי"א הכ"ג) כופין בני העיר" is Lieberman's
+    11:23 (Vilna's 11 ends at 14).
+
+    Lieberman did not reach Kodashim and Tohorot, and his Berakhot 6 ends at 25. Of the
+    citations whose quotation decides, the printed number is right in 97% where the two
+    editions do not differ on it. A number that only Lieberman has is right in half: the
+    writers go by the Vilna edition, and there it is a misprint.
     """
     address = f'{chapter}' + (f':{unit}' if unit else '') + (f'-{last}' if last and last != unit else '')
     editions = []
@@ -23753,7 +23786,12 @@ def _pa_tosefta_cited(vilna, chapter, unit, last, quotes, around, ref_factory, b
     for whole, cited in editions:
         if _pa_tosefta_confirmed(around, cited, whole):
             return cited, True
-    return editions[0][0], False
+    whole = editions[0][0]
+    if (unit and printed is not None and '(Lieberman)' not in printed.index.title
+            and (len(editions) == 1 or editions[1][1] is None or _pa_tosefta_same(printed, editions[1][1]))
+            and not _pa_tosefta_elsewhere(around, printed, whole)):
+        return printed, False
+    return whole, False
 
 
 # "בתוספתא (פ"ח הי"ב)", "[שם ה"ד]", "(פ"ו ה"ו)" name no tractate: the one Sefaria gives comes from
@@ -23885,8 +23923,10 @@ def tosefta_edition_ref(ref, content, start, end, ref_factory, *, stop=None, sou
             return cited
         if at == default:
             unproved = cited
-        elif cited is not None and unproved is None and _pa_tosefta_confirmed(around, cited, cited):
-            unproved, default = cited, at  # the words are in this chapter, but not where they are printed
+        elif cited is not None and unproved is None:
+            whole = _pa_ref(f'{cited.index.title} {ref.sections[0]}', ref_factory)
+            if whole is not None and _pa_tosefta_confirmed(around, whole, whole):
+                unproved, default = whole, at  # the words are in this chapter, but not where they are printed
     shown[vilna] = default
     before_it = shown.get(key)
     if before_it is not None and _pa_tosefta_plain(before_it.index.title).replace(' (Lieberman)', '') in titles:
@@ -26885,6 +26925,9 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
                 return None
         between = _pa_view(content[walk.page[3]:mark.end])[0]
         named = any(title == page[0] for title, _ in _printed_tractates(between, _tractate_names()))
+        ahead = re.match(r"[ ,]*([א-ת][א-ת\"']*)", _pa_view(content[mark.end:mark.end + 40])[0])
+        named = named or ahead is not None and any(  # "נדרים (דף פ"ז) וב"ב (דף קכ"ט) ... בר"ן שם בנדרים"
+            title == page[0] for title, _ in _printed_tractates(ahead[1], _tractate_names()))
         return None if named or 'ד"ה' in anchor else False
 
     def passed(mark, bracket=None):

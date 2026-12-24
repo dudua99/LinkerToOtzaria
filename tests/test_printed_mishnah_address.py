@@ -64,10 +64,14 @@ class Ref:
         return self.sections != self.toSections
 
 
-def target(ref):
+def segments(ref):
     """The unit's words; of a chapter, those of all its units."""
-    held = [(name, lb.hebrew_quote_words(text)) for name, text in TEXTS.items()
+    return [(name, lb.hebrew_quote_words(text)) for name, text in TEXTS.items()
             if name == ref.name or name.startswith(ref.name + ":")]
+
+
+def target(ref):
+    held = segments(ref)
     return lb._QuoteTarget(held) if held else None
 
 
@@ -76,6 +80,7 @@ class PrintedMishnahAddressTest(unittest.TestCase):
         self.addCleanup(mock.patch.stopall)
         mock.patch.object(lb, "_PA_FAMILIES", (lb._pa_mishnah,)).start()
         mock.patch.object(lb, "_qe_target", side_effect=target).start()
+        mock.patch.object(lb, "quote_target_segments", side_effect=segments).start()
         mock.patch.object(lb, "_tanakh_quote_occurrences", side_effect=lambda quote: ()).start()
         mock.patch.object(lb, "clause_names_a_work", return_value=False).start()
 

@@ -22,7 +22,7 @@ must exist and have text.
 | Family | Reads | Decides by |
 |---|---|---|
 | `_pa_bavli` | tractate + page, ranges, second pages, lists | a chapter named beside it must hold the page; `X, א\|ב` is a page unless the quotation says otherwise |
-| `_pa_mishnah` | Mishnah, Yerushalmi, Tosefta | `פ"X ה"Y` is never the Mishnah; a Tosefta halakhah only when quoted |
+| `_pa_mishnah` | Mishnah, Yerushalmi, Tosefta | `פ"X ה"Y` is never the Mishnah; a Tosefta halakhah when quoted or when the editions agree on it |
 | `_pa_tanakh` | book, chapter, verses, lists | words quoted beside it from another verse block it |
 | `_pa_halacha` | Mishneh Torah, Tur, Shulchan Arukh and their commentaries, some codes and responsa | the writer or the section must be printed; `(או"ח סי' X)` alone is not linked |
 | `_pa_rabbah`, `_pa_midrash`, `_pa_zohar` | Midrash Rabbah, other midrashim, Zohar by volume and page | sections whose count differs between printings only when quoted |
@@ -119,7 +119,11 @@ unknown too.
 
 Sefaria resolves `תוספתא X פ"ב ה"ג` to Lieberman's edition, while writers number it by the
 Vilna printing (about 78% of the citations whose quotation decides). The link goes to the
-halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only when he is named.
+halakhah that holds the quotation. With none, the printed halakhah stands where only the Vilna
+edition has one of that number or both have the same one there (97% of 699 citations whose
+quotation decides), unless the words around it are another halakhah's; else the link is to the
+Vilna chapter. A number that only Lieberman has is wrong about as often as right. To Lieberman
+only when he is named.
 
 ### Invariants
 
