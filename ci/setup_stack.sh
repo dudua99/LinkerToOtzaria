@@ -144,6 +144,8 @@ GPU_SOURCE_ID="$(source_identity "$GPU" "${GPU_SERVER_COMMIT:-}")"
 # version of this maintained patch.
 PATCH="${LINKER_REPO:-$PWD}/ci/sefaria_resolver.patch"
 git -C "$SEF" checkout -- \
+  sefaria/helper/normalization.py \
+  sefaria/model/linker/linker.py \
   sefaria/model/linker/match_template.py \
   sefaria/model/linker/ref_resolver.py \
   sefaria/model/linker/referenceable_book_node.py \

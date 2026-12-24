@@ -9,6 +9,7 @@ import ast
 import bisect
 import collections
 import copy
+import functools
 import os
 from pathlib import Path
 import random
@@ -26,6 +27,8 @@ if os.environ.get("REQUIRE_CPU_UPSTREAM_TESTS") == "1" and not (SOURCE and BASEL
 TEXT = "sefaria/model/text.py"
 NODES = "sefaria/model/linker/referenceable_book_node.py"
 RESOLVER = "sefaria/model/linker/ref_resolver.py"
+LINKER = "sefaria/model/linker/linker.py"
+NORMALIZATION = "sefaria/helper/normalization.py"
 
 
 def extract(root, path, class_name, method=None, **globals_):
@@ -258,6 +261,103 @@ class TermCacheDifferentialTest(unittest.TestCase):
             result = matcher.match_term(SimpleNamespace(type=named, text="אב"))
         self.assertEqual(result, terms)
         self.assertEqual(matcher.term_match_cache_info()["size"], 0)
+
+
+def normalizers(root):
+    """The pinned normalizer classes, run on the standard library's ``re``."""
+    tree = ast.parse((Path(root) / NORMALIZATION).read_text(encoding="utf-8"))
+    names = ("AbstractNormalizer", "RegexNormalizer", "ReplaceNormalizer",
+             "TableReplaceNormalizer", "NormalizerComposer")
+    module = ast.Module(body=[n for n in tree.body if isinstance(n, ast.ClassDef) and n.name in names],
+                        type_ignores=[])
+    namespace = dict(re=re, reduce=functools.reduce, bisect_right=bisect.bisect_right,
+                     List=list, Dict=dict)
+    exec(compile(module, str(Path(root) / NORMALIZATION), "exec"), namespace)
+    return SimpleNamespace(**{name: namespace[name] for name in names})
+
+
+def composed(classes):
+    step = classes.RegexNormalizer
+    return classes.NormalizerComposer(steps=[
+        classes.TableReplaceNormalizer({"”": '"', "\u00ad": ""}), step(r"\s*<[^>]+>\s*", " "),
+        step("[\u0591-\u05bd\u05bf-\u05c5\u05c7]+", ""), step(r"\([^)]+\)", " "),
+        classes.ReplaceNormalizer("\u05be", " "), step(r"\s+", " ")])
+
+
+@unittest.skipUnless(SOURCE and BASELINE, "set both patched upstream paths")
+class NormalizationDifferentialTest(unittest.TestCase):
+    def test_removal_ranges_and_offsets_are_unchanged(self):
+        old, new = [composed(normalizers(root)) for root in (BASELINE, SOURCE)]
+        pieces = ("שם", " ", "  ", "<b>", "</b>", "(דף ב)", "(", ")", "\u05b8", "\u05be", "”",
+                  "\u00ad", "ברכות", "\n", "")
+        choose = random.Random(3)
+        texts = ["", "ברכות", " <i></i> "] + [
+            "".join(choose.choice(pieces) for _ in range(choose.randrange(1, 30))) for _ in range(3000)]
+        for text in texts:
+            with self.subTest(text=text):
+                self.assertEqual(old.find_text_to_remove(text), new.find_text_to_remove(text))
+                self.assertEqual(old.get_mapping_after_normalization(text),
+                                 new.get_mapping_after_normalization(text))
+
+    def test_each_step_searches_its_text_once(self):
+        classes = normalizers(SOURCE)
+        steps = [classes.RegexNormalizer("x", ""), classes.RegexNormalizer("y", "")]
+        composer = classes.NormalizerComposer(steps=steps)
+        with mock.patch.object(steps[0], "find_text_to_remove", wraps=steps[0].find_text_to_remove) as first, \
+                mock.patch.object(steps[1], "find_text_to_remove", wraps=steps[1].find_text_to_remove) as last:
+            composer.find_text_to_remove("abc")
+        # once for its ranges, once inside the first step's own normalize(); none for the mapping
+        self.assertEqual(last.call_count, 1)
+        self.assertLessEqual(first.call_count, 2)
+
+    def test_a_line_without_entities_is_not_normalized_again(self):
+        for root in (BASELINE, SOURCE):
+            normalizer = SimpleNamespace(
+                get_mapping_after_normalization=mock.Mock(return_value=({}, set())),
+                norm_to_unnorm_indices_with_mapping=mock.Mock(return_value=[]))
+            tree = ast.parse((Path(root) / LINKER).read_text(encoding="utf-8"))
+            node = next(n for n in tree.body if isinstance(n, ast.FunctionDef)
+                        and n.name == "_map_normal_output_to_original_input")
+            node.returns = None
+            for argument in node.args.args:
+                argument.annotation = None
+            namespace = dict(NEDoc=mock.Mock(), RawRef=type(None))
+            exec(compile(ast.Module(body=[node], type_ignores=[]), LINKER, "exec"), namespace)
+            self.assertIsNone(namespace[node.name](normalizer, "טקסט", []))
+            self.assertEqual(normalizer.get_mapping_after_normalization.call_count, int(root == BASELINE))
+
+
+@unittest.skipUnless(SOURCE, "set SEFARIA_CPU_SOURCE to the patched pinned upstream")
+class StateArrayCacheTest(unittest.TestCase):
+    def test_one_database_load_per_node_and_language_within_a_bound(self):
+        cache = collections.OrderedDict()
+        function = extract(SOURCE, TEXT, "Ref", "get_state_ja", _state_ja_cache=cache,
+                           STATE_JA_CACHE_LIMIT=3)
+        loads = []
+
+        def ref(title, address, virtual=False):
+            node = SimpleNamespace(is_virtual=virtual, version_address=lambda: list(address))
+
+            def state_node(hint):
+                loads.append((title, tuple(address), hint[0][0]))
+                return SimpleNamespace(ja=lambda lang: [title, address, lang])
+
+            return SimpleNamespace(index=SimpleNamespace(title=title), index_node=node,
+                                   get_state_node=state_node)
+
+        self.assertEqual(function(ref("A", ["x"])), ["A", ["x"], "all"])
+        self.assertIs(function(ref("A", ["x"])), function(ref("A", ["x"])))
+        self.assertEqual(len(loads), 1)
+        for other in (ref("A", ["y"]), ref("B", ["x"])):
+            function(other)
+        function(ref("A", ["x"]), "he")
+        self.assertEqual((len(loads), len(cache)), (4, 3))
+        function(ref("A", ["x"]))  # the oldest entry was dropped
+        self.assertEqual(len(loads), 5)
+        self.assertIsNone(function(ref("C", [], virtual=True)))
+        given = SimpleNamespace(state_node=lambda _node: SimpleNamespace(ja=lambda _lang: "given"))
+        self.assertEqual(function(ref("A", ["x"]), vstate=given), "given")
+        self.assertEqual(len(loads), 5)
 
 
 @unittest.skipUnless(SOURCE, "set SEFARIA_CPU_SOURCE to the patched pinned upstream")
