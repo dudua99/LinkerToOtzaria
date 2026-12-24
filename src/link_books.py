@@ -13234,12 +13234,14 @@ def _bracket_cites(text: str) -> bool:
 
 
 # -- Another source in the line's print, whether or not the model read it --
-# "דף כב ע"ב", "כ"ב ע"ב", "ד' כ"ב", "פרק במה מדליקין", "פ"ק", "סי' ל'".
+# "דף כב ע"ב", "כ"ב ע"ב", "ד' כ"ב", "פרק במה מדליקין", "פ"ק", "סי' ל'"; not "ואשנה פרק זה", "איש פ' בני" (so and so),
+# "כל האמור בפ' מכשף", "סגי בסימן א'", nor "פ"ה" (Rashi's commentary) and "פ"נ" (danger of life) with no place after them.
 _SOURCE_NUMERAL = r"(?:[א-ת]{1,3}\"[א-ת]|[א-ת]'|[א-ת]{1,3}(?![א-ת\"']))"
 _SOURCE_PLACE_RE = re.compile(
-    rf"(?<![א-ת\"'])(?!ו?ד?ל?פ\"ז)[ושדהבכלמ]{{0,3}}(?:(?P<page>(?:דף|ד')[ ]*{_SOURCE_NUMERAL}(?:[ ,]*ע\"[אב]|[.:])?|{_SOURCE_NUMERAL}[ ,]+ע\"[אב])"
-    rf"|(?P<chapter>(?:פרק|פ'|ס\"פ)[ ]+[א-ת\"']+|(?:משנה[ ]+)?[רס]?פ\"[א-ת]{{1,2}})"
-    rf"|(?P<unit>(?:פסוק|פס'|סימן|סי'|סעיף|סעי'|ס\"ק|הלכה|הל'|משנה|פרשה)[ ]+(?:[א-ת]{{1,3}}\"[א-ת]|[א-ת]')))(?![א-ת\"'])")
+    rf"(?<![א-ת\"'])(?<!האמור )(?<!איש )(?!ו?ד?ל?פ\"ז)[ושדהבכלמ]{{0,3}}(?:(?P<page>(?:דף|ד')[ ]*{_SOURCE_NUMERAL}(?:[ ,]*ע\"[אב]|[.:])?|{_SOURCE_NUMERAL}[ ,]+ע\"[אב])"
+    rf"|(?P<chapter>(?:פרק|פ'|ס\"פ)[ ]+(?!(?:זה|זו|אחד|שלם)(?![א-ת\"']))[א-ת\"']+"
+    rf"|(?:משנה[ ]+)?[רס]?פ\"(?![הנ](?![א-ת])(?![ ]*[(\[]|[ ]+(?:ד[א-ת]|מ[א-ת]*\"|ה\"|הל|מה)))[א-ת]{{1,2}})"
+    rf"|(?P<unit>(?:פסוק|פס'|סימן(?![ ]+[אב]'[ ])|סי'|סעיף|סעי'|ס\"ק|הלכה|הל'|משנה|פרשה)[ ]+(?:[א-ת]{{1,3}}\"[א-ת]|[א-ת]')))(?![א-ת\"'])")
 _SOURCE_GENRE_RE = re.compile(
     r"(?<![א-ת\"'])(?:ו?ד?ב(?:ירושלמי|ירוש'|תוספתא|מדרש|ספרי(?=[ ]+(?:פ'|פר'|פרשת|פיסקא|פיס'|דברים|במדבר))|ספרא|תו\"כ|ת\"כ|מכילתא|"
     r"תנחומא|פסיקתא|ילקוט|זוהר|זוה\"ק)"
@@ -13270,6 +13272,12 @@ _SOURCE_WINDOW = 700
 _SENTENCE_STOP_RE = re.compile(r"[.:;?!](?=\s|$)")
 _SOURCE_TURN_RE = re.compile(r"[()\[\].:;]|(?<![א-ת\"'])ו(?:כן|עוד|עיין|עי'|ע'|ראה|כ\"ה|כדאיתא|כדאמרינן|כמבואר)(?![א-ת\"'])")
 _PrintedSource = collections.namedtuple('_PrintedSource', 'start end kind')
+
+
+def _source_page_beside(text, at, last):
+    """The page printed right after a name: "סוטה כ"ב", not "ערלה בחו"ל", "נזיר ע"מ שאהא", "וכשחלה ריב"ז"."""
+    page = _SOURCE_BESIDE_RE.match(text, at, last)
+    return page if page is not None and _is_canonical_numeral(re.sub('[^א-ת]', '', page[0])) else None
 
 
 def _printed_sources(text, first, last) -> list:
@@ -13311,7 +13319,7 @@ def _printed_sources(text, first, last) -> list:
             end, prefix = words[at + size - 1].end(), word[0][:cut]
             spelled = ' '.join(one[0] for one in words[at:at + size])[cut:]
             if spelled in names:
-                page = _SOURCE_BESIDE_RE.match(text, end, last)
+                page = _source_page_beside(text, end, last)
                 if page is not None:
                     found.append(_PrintedSource(word.start(), page.end(), 'page'))
                     break
@@ -13322,7 +13330,7 @@ def _printed_sources(text, first, last) -> list:
                     found.append(_PrintedSource(words[at - 1].start() if led else word.start(), end, 'name'))
                     break
             elif 'ב' in prefix and spelled in chapters and (size > 1 or spelled[0] == 'ה' and prefix == 'וב') and (
-                    spelled not in _SOURCE_PHRASE_CHAPTERS or _SOURCE_BESIDE_RE.match(text, end, last)
+                    spelled not in _SOURCE_PHRASE_CHAPTERS or _source_page_beside(text, end, last)
                     or re.compile(r'[ ,]*').match(text, end, last).end() in places
                     or prefix == 'וב' and at + size < len(words) and _SOURCE_SAYING_RE.fullmatch(words[at + size][0])):
                 found.append(_PrintedSource(word.start(), end, 'chapter'))  # "ובהגוזל קמא"
@@ -13457,18 +13465,24 @@ _QUOTE_BRINGS_RE = re.compile(  # as hebrew_quote_words prints them: "וז"ל" i
 _QUOTE_TURNS_RE = re.compile(r"ו(?:כן|עוד|עיין|עי|ע|ראה|כה|כדאיתא|כדאמרינן|כמבואר|במסכת|במס|בריש|בסוף|בגמ)")
 
 
+# How the Talmud opens what it says: "בעא מיניה הלל מרבה יש מוקצה", "בש"א אין מוליכין טבח" (two words, as printed above).
+_QUOTE_OPENS_RE = re.compile(r"בעא|בעי|בעו|בש|בה|א")
+
+
 def _touching_runs(before, after, page) -> list:
     """The runs of three words on either side of an address whose quotation from ``page`` touches it, past what brings a
-    quotation. Up to three words may differ from the page's ("רב נחמ' אשכחיה"), none of them of another place or work:
-    "ועוד", "בתנא דבי אליהו", "הרמב"ם"."""
+    quotation. Up to three words, or seven after an opening of the Talmud's own, may differ from the page's
+    ("רב נחמ' אשכחיה"), none of them of another place or work: "ועוד", "בתנא דבי אליהו", "הרמב"ם"."""
     runs = []
     for side in (after, before[::-1]):
         at = next((i for i, word in enumerate(side) if not _QUOTE_BRINGS_RE.fullmatch(word)), len(side))
         words = side[at:]
         quoted = [run if side is after else run[::-1] for run in zip(words, words[1:], words[2:])]
         quoted = [' '.join(map(_page_word, run)) for run in quoted]
-        begins = next((i for i, run in enumerate(quoted[:4]) if f' {run} ' in page), None)
-        if begins is not None and all(len(word) > 1 and word[0] not in 'וב' for word in words[:begins]):
+        opened = side is after and words and _QUOTE_OPENS_RE.fullmatch(words[0]) is not None
+        begins = next((i for i, run in enumerate(quoted[:8 if opened else 4]) if f' {run} ' in page), None)
+        if begins is not None and all(len(word) > 1 and word[0] not in 'וב' or opened and (
+                _QUOTE_OPENS_RE.fullmatch(word) or word[0] == 'ו' and len(word) > 4) for word in words[:begins]):
             ends = next((i for i, word in enumerate(words) if i > begins and _QUOTE_TURNS_RE.fullmatch(word)), len(words))
             runs += quoted[begins:max(ends - 2, begins + 1)]
     return runs
@@ -13699,6 +13713,11 @@ def _mentions_tractate(text: str, tractate: str, names) -> bool:
     return bool(forms) and re.search(rf'(?<![א-ת"])[ובכדלמשה]{{0,3}}(?:{forms})(?![א-ת"])', text) is not None
 
 
+_THERE_LEAD_RE = re.compile(r"(?<![א-ת\"'])[ובכדמל]{0,2}(?:התם|שם)[ ]*[(\[][ ]*$")
+# "(לו) [לה]", "[ו](ב)גימטריא": the editor's corrections; "[שם כ"ב ע"א]": the source before it.
+_NO_OWN_SOURCE_RE = re.compile(r"[(\[][ ]*(?:[א-ת]{1,3}'?|[ובכדמל]{0,2}שם(?![א-ת\"'])[^()\[\]]*)[ ]*[)\]]")
+
+
 def own_tractate_page(ref, content: str, start: int, end: int, book_title, ref_factory, names=None, page_words=None):
     """The page of the book's own tractate that a bare address means, None (as resolved) or False.
 
@@ -13731,6 +13750,17 @@ def own_tractate_page(ref, content: str, start: int, end: int, book_title, ref_f
     before = lead[-200:]
     if _mentions_tractate(before + " | " + _fp_plain(content[end:end + 200])[:60], target["tractate"], names):
         return None
+    if _THERE_LEAD_RE.search(lead):
+        # "בפ' המדיר [כתובות ע"ב ע"א] ... כדתנן התם [ע"ז ע"א]": there is where the line cited last.
+        there = lead if start <= 900 else _fp_plain(content[max(0, start - 3000):start])
+        cited = [source for source in _printed_sources(there, 0, len(there.rstrip(' (['))) if (
+            _NO_OWN_SOURCE_RE.fullmatch(there, source.start, source.end) is None)]
+        if cited:
+            # "בפ' בתרא דמכות (י"ז ע"א)": the bracket with the two words it stands after.
+            led = there[cited[-2].start if len(cited) > 1 else 0:cited[-1].start].split()[-2:]
+            printed = ' '.join([*led, there[cited[-1].start:cited[-1].end]])
+        if cited and _mentions_tractate(printed, target["tractate"], names):
+            return None
     page = f"{target['daf']}{target['side']}"
     try:
         if not _bavli_tractate_itself(ref_factory(f"{target['tractate']} {page}").index):

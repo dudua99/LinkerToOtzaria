@@ -1448,6 +1448,10 @@ class OwnedAddressTest(Library):
         for text, printed in (
                 ('ירמיה הכה ואמר היו צריה', ''), ('שלחו לאבוה דשמואל הלין חורי', ''), ('קול קורא במדבר פנו דרך', ''),
                 ('ולפ"ז שמואל שם אהא דמקשה', ''), ("ד' מאות זוז ושבת היא", ''), ('כמו שכתבתי בספרי הגדול', ''),
+                # not a page, a chapter or a siman: "חו"ל", "ע"מ", "ריב"ז", "this chapter", "so-and-so", Rashi's commentary
+                ('ערלה בחו"ל הלמ"מ', ''), ('נזיר ע"מ שאהא שותה', ''), ('וכשחלה ריב"ז נכנסו', ''), ("ואשנה פרק זה וכו'", ''),
+                ("איש פ' בני בכורי", ''), ("האמור בפ' מכשף", ''), ("סגי בסימן א' לא", ''), ('קידושין פ"ה וחזרה בה', ''),
+                ('בפ"ה מ"ד תנן', 'בפ"ה'), ("עיין בסימן ל' שם", "בסימן ל'"),
                 ('ועוד בסוטה דף כב ע"ב לעולם', 'בסוטה דף כב ע"ב'), ('ובירושלמי אמרו', 'ובירושלמי'), ('וכן במשלי ט, ג אמר', 'במשלי ט, ג'),
                 ("וכן בישעיה מ' ג' אמר", "בישעיה מ' ג'"), ('ועיין ברכות כז. אמרו', 'ברכות כז.'), ("ובספרי פ' ראה אמרו", "ובספרי פ' ראה")):
             with self.subTest(text=text):
@@ -1464,6 +1468,17 @@ class OwnedAddressTest(Library):
                 with self.subTest(text=text):
                     sources = lb._printed_sources(text, 0, len(text))
                     self.assertEqual(text[sources[0].start:sources[-1].end] if sources else '', printed)
+
+    def test_a_quotation_touches_its_address_past_the_talmuds_opening(self):
+        page = lambda text: f" {' '.join(map(lb._page_word, lb.hebrew_quote_words(text)))} "
+        own = page('בעי הלל יש מוקצה לחצי שבת או אין מוקצה, בית שמאי אומרים אין מוליכין את הטבח ואת הסכין אצל בהמה ולא בהמה אצל טבח')
+        for after, touches in (
+                ('יש מוקצה לחצי שבת', True), ('בעא מיניה הלל מרבה יש מוקצה לחצי שבת', True),
+                ('בש"א אין מוליכין טבח וסכין אצל בהמה ולא בהמה', True), ('הלכה רווחת בידינו שאין יש מוקצה לחצי שבת', False),
+                ('ועוד אמרו יש מוקצה לחצי שבת', False), ('ובתנא דבי אליהו יש מוקצה לחצי שבת', False),
+                ('בעא מיניה הלל מרבה דבר אחר לגמרי ולא מצא יש מוקצה לחצי שבת', False)):
+            with self.subTest(after=after):
+                self.assertEqual(bool(lb._touching_runs((), lb.hebrew_quote_words(after), own)), touches)
 
     def test_what_a_writer_says_there_is_no_verse(self):
         """"רש"י ז"ל פירש בחומש (שם יב)" is Rashi there or nothing; "רש"י שנאמר (שם יב)" is the verse."""

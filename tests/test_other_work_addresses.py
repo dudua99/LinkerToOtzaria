@@ -469,6 +469,14 @@ class OwnTractateTest(OtherWorkCase):
             ('כדאמרינן בקידושין וכן [כ"ז ע"א] המניח את הכד ברשות הרבים', 'Kiddushin 27a', None),
             ('כדאמרינן [כ"ז ע"א] המקדש בשטר שכתבו על דבר', 'Kiddushin 27a', None),
             ('וכן פסק [כ"ז ע"א] להלכה', 'Kiddushin 27a', False),
+            # "there" is the tractate cited last in the line, however far; not one cited before another
+            ('בפרק [קידושין כ\' ע"א] ' + 'ועוד דברים ' * 30 + 'כדתנן התם [כ"ז ע"א] להלכה', 'Kiddushin 27a', None),
+            ('בפרק [קידושין כ\' ע"א] ועוד [כתובות כ\' ע"א] ' + 'ועוד דברים ' * 30 + 'כדתנן התם [כ"ז ע"א] להלכה',
+             'Kiddushin 27a', False),
+            # an editor's correction and "[שם ...]" are no other source; a bracket is read with the name before it
+            ('בפרק [קידושין כ\' ע"א] ' + 'ועוד דברים ' * 30 + '(לו) [לה] (ב) כדתנן התם [כ"ז ע"א] להלכה', 'Kiddushin 27a', None),
+            ('בפרק [קידושין כ\' ע"א] ' + 'ועוד דברים ' * 30 + '[שם כ"ב ע"א] כדתנן התם [כ"ז ע"א] להלכה', 'Kiddushin 27a', None),
+            ('בפ\' בתרא דקידושין (כ\' ע"א) ' + 'ועוד דברים ' * 30 + 'כדתנן התם [כ"ז ע"א] להלכה', 'Kiddushin 27a', None),
         ):
             with self.subTest(text=text, target=target):
                 self.assertEqual(self.read(text, 'כ"ז ע"א', target), expected)
