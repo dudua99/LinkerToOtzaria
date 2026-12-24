@@ -364,6 +364,74 @@ class UntitledAddressTest(OtherWorkCase):
                              [('בתוספתא פ"ב', 'Tosefta Kiddushin (Lieberman) 2')])
 
 
+class LineQuotesTest(OtherWorkCase):
+    """What the line quotes, away from the address: "שהושמט בקיום דברי ה' [פסוק כח]" in a line that quotes Exodus 14:28."""
+
+    def setUp(self):
+        super().setUp()
+        verses = {}
+        for normal, text in TEXTS.items():
+            if normal.rpartition(' ')[0] in TANAKH:
+                verses.setdefault(normal.rpartition(' ')[0], []).append((normal, ' '.join(map(lb._skeleton_word, text.split()))))
+        index = lb._skeleton_index_from(verses)
+        mock.patch.object(lb, '_scripture_index', return_value=index).start()
+        pages = {23: 'שלשה גנבים הן הראשון שבכולם גונב דעת הבריות', 24: 'אמר רבי יוחנן הלכה כדברי המכריע',
+                 41: 'אמר רבי יוחנן הלכה כדברי המכריע'}
+        pages = {at: [lb._page_word(word) for word in text.split()] for at, text in pages.items()}
+        mock.patch.object(lb, '_tractate_page_words', lambda _title: (pages, {})).start()
+        lb._tractate_dapim.cache_clear()
+        self.addCleanup(lb._tractate_dapim.cache_clear)
+
+    def quotes(self, text, target):
+        start = text.index('[')
+        return lb._line_quotes(Ref(target), text, start, text.index(']') + 1)
+
+    def test_four_words_of_the_place_alone(self):
+        for text, target, expected in (
+            ('שבעת כבשים תמימם בני שנה, ולכן נאמר בזה הרבה [פסוק יח]', 'Leviticus 23:18', True),
+            ('נאמר בזה הרבה [פסוק יח] ולכן הביאו שבעת כבשים תמימם בני שנה', 'Leviticus 23:18', True),
+            ('שבעת כבשים תמימם ועוד, ולכן נאמר בזה [פסוק יח]', 'Leviticus 23:18', False),  # three words
+            ('שבעת כבשים (עיין) תמימם בני שנה, ולכן נאמר [פסוק יח]', 'Leviticus 23:18', False),  # not across a bracket
+            ('שבעת כבשים תמימם בני שנה ' + 'ועוד דברים ' * 80 + '[פסוק יח]', 'Leviticus 23:18', False),  # too far
+            ('שבעת כבשים תמימם בני שנה, ולכן נאמר [פסוק יד]', 'Leviticus 23:14', False),
+            ('הראשון שבכולם גונב דעת הבריות, ולכן אמרו [י"ב ע"א]', 'Chullin 12a', True),
+            ('הראשון שבכולם גונב דעת הבריות, ולכן אמרו [י"ב ע"ב]', 'Chullin 12b', False),
+            ('אמר רבי יוחנן הלכה כדברי המכריע, ולכן אמרו [י"ב ע"ב]', 'Chullin 12b', False),  # also on daf 21
+        ):
+            with self.subTest(text=text[:60], target=target):
+                self.assertIs(self.quotes(text, target), expected)
+
+    def test_a_denied_address_that_the_line_quotes_stands(self):
+        for quoted, expected in (('הביאו שבעת כבשים תמימם בני שנה', None), ('הביאו כבשים', False)):
+            text = f'{quoted}, ולכן נאמר בזה הרבה [פסוק יח] ואילך'
+            at = text.index('פסוק')
+            with self.subTest(quoted=quoted), mock.patch.object(lb, '_other_work_ref', return_value=False):
+                self.assertIs(lb.other_work_ref(NS(), Ref('Leviticus 23:18'), text, at, at + 8, None, 'אחיעזר', [], Ref), expected)
+
+    def test_the_tosefta_whose_chapter_the_line_quotes(self):
+        """"ובתוספתא (רפ"ב) תני עלה דהא מתני' ... <words of the chapter>", which may be of either tractate."""
+        metzia, kiddushin = 'Tosefta Bava Metzia (Lieberman) 2', 'Tosefta Kiddushin (Lieberman) 2'
+        words = 'ובתוספתא (רפ"ב) תני עלה דהא. ואמרו {} בזה'
+        for said, candidates, expected in (
+            ('התקדשי לי במנה זה ונמצא מנה חסר', (metzia, kiddushin), kiddushin), ('מצא מציאה וקנה בה הרי זו שלו', (metzia, kiddushin), metzia),
+            ('הלכה פסוקה', (metzia, kiddushin), None), ('התקדשי לי במנה', (metzia, kiddushin), None),
+            ('התקדשי לי במנה זה ונמצא מנה. מצא מציאה וקנה בה', (metzia, kiddushin), None),  # both
+            ('התקדשי לי במנה זה ונמצא מנה חסר', (kiddushin,), None), ('התקדשי לי במנה זה ונמצא מנה חסר', ('Berakhot 2', kiddushin), None)):
+            text = words.format(said)
+            anchor = 'ובתוספתא (רפ"ב)'
+            rr = citation(text, anchor, [('NAMED', 'ובתוספתא'), ('NUMBERED', 'רפ"ב')], [Ref(one) for one in candidates])
+            with self.subTest(said=said, candidates=candidates):
+                found = lb.quoted_tosefta_candidate(rr, text, 0, len(anchor))
+                self.assertEqual(found and found.normal(), expected)
+
+    def test_an_untitled_tosefta_that_the_line_quotes(self):
+        for said, expected in (('התקדשי לי במנה זה ונמצא מנה חסר', None), ('הלכה פסוקה', False)):
+            text = f'ואמרו {said} בזה. וכן הוא בתוספתא פ"ב ע"ש'
+            at = text.index('בתוספתא')
+            with self.subTest(said=said):
+                self.assertIs(lb.untitled_tosefta_ref(Ref('Tosefta Kiddushin (Lieberman) 2'), text, at, at + 12, None, '', Ref), expected)
+
+
 class PageFourTest(OtherWorkCase):
     PAGES = {
         7: 'לא שנא צמר בפשתים סמוכין מן התורה מנין שנאמר סמוכים לעד לעולם', 8: 'הכנף מין כנף ציצית תכלת',
@@ -541,6 +609,35 @@ class OwnTractateTest(OtherWorkCase):
                 with self.subTest(name=name, page=page):
                     self.assertEqual(self.read(f'והיא משנה בפרק {name} [{page}] המניח את הכד ברשות הרבים', page, {
                         'כ"ז ע"א': 'Kiddushin 27a', 'כ"ח ע"א': 'Kiddushin 28a'}[page]), expected)
+
+    def test_page_seventy_seven_is_no_avodah_zarah(self):
+        """"[ע"ז ע"ב]", which the resolver reads as page 72 of Avodah Zarah."""
+        def amud(tractate, daf, side, _factory):
+            return Ref(f"{tractate} {daf}{'ab'['אב'.index(side)]}")
+        zarah = NS(index=NS(title='Avodah Zarah', categories=['Talmud', 'Bavli', 'Seder Nezikin'], dependence=None, base_text_titles=[]))
+        for text, side, title, held, expected in (
+            ('וכן פסק [ע"ז ע"ב] הכי', 'b', 'ציונים והערות ב"ק', True, 'Bava Kamma 77b'),
+            ('וכן פסק [ע"ז ע"א] הכי', 'a', 'ציונים והערות ב"ק', True, 'Bava Kamma 77a'),
+            ('וכן פסק [ע"ז ע"ב] הכי', 'b', 'ציונים והערות ב"ק', False, False),  # his tractate is shorter
+            ('וכן פסק [ע"ז ע"ב] הכי', 'b', 'שו"ת חתם סופר', True, False),
+            ('בפר\' כל הזבחים שנתערבו [ע"ז ע"ב] הכי', 'b', 'ציונים והערות ב"ק', True, False),  # that chapter's
+        ):
+            zarah.normal = lambda side=side: f"Avodah Zarah {71 + (side == 'b')}"
+            at = text.index('ע"ז')
+            with self.subTest(text=text, title=title), mock.patch.object(lb, '_amud_ref', amud), \
+                    mock.patch.object(lb, 'target_has_text', return_value=held):
+                found = lb.own_tractate_page(zarah, text, at, text.index(']'), title, Ref, self.NAMES, self.pages)
+                self.assertEqual(found and found.normal(), expected)
+
+    def test_a_writers_page_in_the_chapter_named_before_it(self):
+        """"ועי' בפ' יוצא דופן בתוס' דף מ"ד", in a book on another tractate."""
+        chapters = (('Kiddushin', frozenset(), ((NS(overlaps=lambda ref: ref.normal() == 'Kiddushin 27a'), ()),)),)
+        with mock.patch.object(lb, '_bavli_chapter_books', lambda: chapters), mock.patch.object(
+                lb, '_paren_chapter_table', lambda: {'האשה נקנית': frozenset({('Kiddushin', 0)}), 'המניח': frozenset({('Bava Kamma', 0)})}), \
+                mock.patch.object(lb, '_pa_ref', lambda name, factory: factory(name)):
+            for name, expected in (('האשה נקנית', None), ('המניח', 'Tosafot on Bava Kamma 27a')):
+                with self.subTest(name=name):
+                    self.assertEqual(self.read(f'ועי\' בפרק {name} בתוס\' דף כ"ז ע"א דמותר', 'בתוס\' דף כ"ז ע"א', 'Tosafot on Kiddushin 27a'), expected)
 
     def test_a_third_tractate_named_beside_it(self):
         with mock.patch.dict(self.NAMES, {'כלים': 'Kelim'}):

@@ -102,6 +102,22 @@ class ToseftaEditionTest(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self.shown(text, ref, title), expected)
 
+    def test_the_line_quotes_the_chapter_or_is_an_extract_on_it(self):
+        """"ובתוספתא (רפ"ב) תני עלה דהא מתני' ...": the quotation does not touch the address."""
+        chapter = {f"{BM} 8": f"{TEXTS[f'{BM} 8:2']} וכן אמרו"}
+        mock.patch.object(lb, "_tosefta_words", lambda normal: tuple(chapter.get(normal, "").split())).start()
+        book = 'קובץ שיטות קמאי על תמורה'
+        for text, expected in (
+            ('דבר. ⟦ובתוספתא (רפ"ח)⟧ תני עלה דהא (מדתני) [מתני\'] דבר. אין הפועל רשאי לעשות מלאכתו בלילה', "same"),
+            ('דבר. ⟦ובתוספתא (רפ"ח)⟧ תני עלה דהא (מדתני) [מתני\'] דבר. אין הפועל רשאי הכא', None),
+            ('[בבא מציעא ס"ו ע"ב] פיסקא. ונראה מן ⟦התוספתא [ספ"ח]⟧ שצריך', "same"),
+            ('[בבא מציעא ס"ו ע"ב] פיסקא. ובשבת כן. ונראה מן ⟦התוספתא [ספ"ח]⟧ שצריך', None),
+            ('פיסקא. ונראה מן ⟦התוספתא [ספ"ח]⟧ שצריך', None),
+        ):
+            with self.subTest(text=text):
+                shown = self.shown(text, f"{BM} 8", book)
+                self.assertEqual("same" if shown == f"{BM} 8" else shown, expected)
+
     def test_the_quotation_chooses_the_halakhah_and_the_edition(self):
         self.check((
             ('⟦בתוספתא דב"מ (פ"א ה"ו)⟧ ' + ADMISSION, f"{BM_L} 1:6", f"{BM} 1:6"),

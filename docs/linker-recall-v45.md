@@ -98,7 +98,7 @@ Whose numbers they are, further:
 
 `ביצה (ד' ב')` is daf 4b or `דף ב'` (`daf_four_b_ref`, and `_pa_bavli_resolve` inside a bracket), also where Sefaria
 read it as the whole daf 2. The quoted words decide; then `ריש`, which is the first page; then the way the writer prints
-his other pages (`_daf_four_b_custom`): on the same line `ד' כ"ב ע"ב` or `(דף עב)` make it daf 2 and `(כ"ב ב')` makes it
+his other pages (`_daf_four_b_custom`): on the same line `ד' כ"ב ע"ב` or `(דף עב)` make it daf 2 and `(כ"ב ב')` or `סוכה מ"ג א' ד"ה` makes it
 4b, and so does a book that prints bare sides throughout (`_DAF_BARE_SIDE_BOOKS`); then the words around it, where
 those of one of the two pages clearly outweigh the other's (`_page_weights`). With none of these it is not linked.
 `(דף ד' ב')` is 4b: there `ד'` cannot be the word `דף`.
@@ -190,7 +190,8 @@ All counts are of the last full run (2,831,110 records).
 - `whole_word_end`: an anchor covers the word it ends in (niqqud, `אעפ|"י`).
 - `without_misread_relative`: the NER types words such as `ז"ל`, `ע"פ`, `להדיא` as a relative place, and the resolver
   fails. They leave the citation; a word that is a place (`לעיל`, `בפרקין`, `התם`) keeps it as it was, and any other
-  is a name (`במועד קטן (ד:)`). The reading needs a title, a number and an address outside the current book.
+  is a name (`במועד קטן (ד:)`). The reading needs a title, a number or a chapter's name (`להדיא במסכת דרך ארץ זוטא (פרק
+  השלום)`), and an address outside the current book.
 - In all records no anchor is empty, beyond the line, inside a tag or in the middle
   of a surrogate pair. Offsets that look beyond the visible text count the
   bodies of `line_note` (lines snapshot, schema 7). 90,651 spans cross an unclosed inline tag
@@ -261,7 +262,16 @@ All counts are of the last full run (2,831,110 records).
 - A siman with a se'if (`בסי' שי"ח סעיף י"ג`) after a responsum is the Shulchan Arukh's. `הכסף משנה ... (מכות דף י"ב)` is the
   Gemara: the code has no pages.
 - `ברש"י בסוף הדף ... וע' זבחים (קט"ז:)`: after "see" the page is not the writer's. `הנמשל לגור אריה (בראשית מט, ט)`,
-  `בברכת אשר (דברים לג, כה)` are what the verse says, not the books of that name (`_pa_says_the_verse`).
+  `נקראת התורה תמימה (תהלים יט, ח)`, `נקרא בית הבחירה (סנהדרין כ:)`, `בברכת אשר (דברים לג, כה)` are what the cited text says, not the
+  books of that name (`_pa_says_the_verse`); `וכתב התורה תמימה (...)` is the book.
+- One word may be a writer's name or something else (`_pa_other_sense`): `אינו מוזהר על התוספת` is what is added to the fast, `דאמר רשב"א`
+  a Tanna, `בעא מר"ח` an Amora, `כמה מפרשי`, `בר"ח קורין`. Where he says that *there* the Gemara says something, the page is the
+  Gemara's: `והקשו בתוס' דבפרק המקבל [ב"מ קיג ב'] אמרינן`.
+- An address that these rules would drop stands where its line quotes it: four adjoining words, within 700 letters, that no other verse
+  of Tanakh, or no other daf of the tractate, has (`_line_quotes`). The same proves the chapter of an untitled or undecided
+  `בתוספתא (רפ"ב)` (`quoted_tosefta_candidate`). It never chooses another address.
+- `[ע"ז ע"ב]`, read as page 72 of Avodah Zarah, is page 77 of the tractate the book is on, or unknown (`own_tractate_page`).
+- `(ע"פ ב"ק קי"ב ב' ותד"ה מקיימין)` is the page and the heading in Tosafot (`_with_commentary_dh_retry`).
 
 ### Marked portions (`marked_portion_ref`)
 - Sefaria knows only `פרשת X`; `פ' X`, `פר' X`, `סדר X` always failed, and the NER
@@ -288,7 +298,8 @@ All counts are of the last full run (2,831,110 records).
   בפ"א מהל' אישות ... הרמב"ם שם`, or from the named writer's text on it (`last_cited_ibid_ref`). Not where another address is
   printed since, where it opens the line (`ועוד שם` too), or where a number follows it after a writer's page. The words
   beside the `שם` are asked first. The side printed with the page (`(גיטין דף פח: ושם)`, `[שם פ"ג.]`) is the link's side, though
-  the reading has lost it. On a verse (`last_cited_verse`) its words must prove it, for `(דברים טז, טז) ... (שם) תחוג לה'` is
+  the reading has lost it. A page is another tractate's where the words around it are clearly that page's (`(שבועות יד.) ...
+  (סנהדרין ב.) ... ובגמ' (שם טז.) אי כל אלו מעכבין`), and `[שם ד' ע"א]` may be daf 4. On a verse (`last_cited_verse`) its words must prove it, for `(דברים טז, טז) ... (שם) תחוג לה'` is
   16:15: those after a `שנאמר (שם)`, or else the last five before it too, and not the quotation of the address before. After
   several verses, `(יהושע י, יב-יג)`, it is all of them. Without such words only an address of chapter and verse stands, `(שם יב, ח)`, `(שם שם, יא)`, and not after `אמרו` or
   `ארז"ל`. Where the words are at that same address in another book it may go on from, it is that book: `(ויקרא כז, לב) ...
@@ -302,6 +313,8 @@ All counts are of the last full run (2,831,110 records).
   `הרשב"א במגילה ב: הקשה ... הא איתא בסנהדרין כא: ... וראה בריטב"א שם`. After `רש"י (קידושין כ:)` a `והריטב"א (שם)` that Sefaria
   offers several pages for is on the page they both explain. Under the heading of another work the link is that work's, as elsewhere.
 - After `(שם צט א וב)` a `שם` is the whole daf.
+- `רמב"ם פכ"ד מה' שבת הי"ג` in one note and `שם פכ"א הי"ב` in the next are of the same halakhot. `(פירש רש"י והדרך, כמו וחדדך)`
+  explains a word and is no address between two citations; `(גליון)` is a note in the margin.
 - The first three words of an extract that `(שם שם יא)` closes, where Tanakh has them once and in a verse of that number, name the
   verse: that chapter in another book, or another chapter where the chapter is a `שם` too (`_pi_extract_verse`).
 - A bracket that opens with `שם` and has no link is read by the printed-address families as if

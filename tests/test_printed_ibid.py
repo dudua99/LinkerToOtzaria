@@ -572,7 +572,24 @@ class OlderCitationTest(Fixture):
             self.assertEqual([ref for _, ref in found], changed)
 
 
-    def test_a_link_that_the_print_denies(self):
+    def test_a_note_goes_on_from_the_halakhot_of_the_note_before_it(self):
+        """"<note>(טו) רמב"ם פכ"ד מה' שבת הי"ג</note> ... <note>(טז) שם פכ"א הי"ב</note>"."""
+        def halakhah(work, chapter, unit):
+            return NS(index=NS(title=f'Mishneh Torah, {work}', categories=['Halakhah'], base_text_titles=[]), sections=[chapter, unit],
+                      toSections=[chapter, unit], normal=lambda: f'Mishneh Torah, {work} {chapter}:{unit}')
+        first, ibid = 'רמב"ם פכ"ד מה\' שבת הי"ג', 'שם פכ"א הי"ב'
+        for between, work, kept in (('', 'Sabbath', True), ('', 'Eruvin', False), ('<i class="footnote">כדאיתא (סוטה ז ע"א)</i>', 'Sabbath', False)):
+            text = f'אמרו דבר<i class="footnote">{first}</i> ועוד{between}<i class="footnote">{ibid}</i> ועוד'
+            marks = []
+            for printed, ref, again in ((first, halakhah('Sabbath', 24, 13), False), ('סוטה ז ע"א', ref_factory('Sotah 7a'), False),
+                                        (ibid, halakhah(work, 21, 12), True)):
+                if printed in text:
+                    marks.append(lb._PrintedMark(text.index(printed), text.index(printed) + len(printed), ref, False, True, again))
+            with self.subTest(between=between, work=work):
+                before = lb._PrintedPlace(0, ref_factory('Shabbat 31a'), True, 0, None)  # one the resolver has not seen
+                changed = lb.printed_ibid_citations(text, marks, before, ref_factory, line_index=0)[0]
+                self.assertEqual([(text[mark.start:mark.end], ref) for mark, ref in changed], [] if kept else [(ibid, None)])
+
         """Links the resolver made from an older place."""
         place = lb._PrintedPlace(0, ref_factory('Shabbat 31a'), False, 0, None)
         unread = place._replace(beyond=('Sotah', 'Mishnah Sotah'))  # "(סוטה פ"ב)" was not linked
@@ -607,6 +624,7 @@ class OlderCitationTest(Fixture):
         for between, kept in (
                 ('(שם פרק תשעים)', False), ('(כ"ב ע"ב)', False), ('עיין סוטה דף ט ע"א', False), ('עיין סוטה ט, ע"א', False),
                 ('עיין שבת דף ט ע"א', False), ('עיין שבת דף ל"א ע"ב', True), ('(בתמיה)', True), ('ועוד אמרו', True),
+                ('(פירש רש"י והדרך, כמו וחדדך)', True), ('(פירש רש"י פרק ב)', False), ('(רש"י והדרך)', False),
                 ('ומסכת סוטה', True), ('עיין סוטה ט.', False), ('עיין שבת ל"א.', True), ('ואסור בשבת לא.', True)):
             with self.subTest(between=between), mock.patch.object(lb, '_tractate_names', lambda: {'סוטה': 'Sotah', 'שבת': 'Shabbat'}):
                 self.assertEqual(self.walked(f'ועוד {between} דבר ועוד (שם) דבר', ('(שם)', 'Shabbat 31a', True))[0],

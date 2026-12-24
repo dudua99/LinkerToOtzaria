@@ -1404,15 +1404,18 @@ class OwnedAddressTest(Library):
         self.assertEqual(self.targets('ועוד כתב המאירי {ברכות (ל ע"ב=>Berakhot 30b}) בזה'), ['Meiri on Berakhot 30b'])
 
     def test_a_book_whose_name_is_what_the_verse_says(self):
-        verse = {'Genesis 49:9': 'גור אריה יהודה מטרף בני עלית', 'Deuteronomy 33:25': 'ברזל ונחשת מנעלך', 'Genesis 6:6': 'וינחם'}
-        names = {'גור אריה': ('Gur Aryeh on %s',), 'ברכת אשר': ('Birkat Asher on %s',)}
-        table = {book: {name: tuple(one % book for one in titles) for name, titles in names.items()} for book in ('Genesis', 'Deuteronomy')}
-        mock.patch.object(lb, '_pa_commentaries', lambda: (table, frozenset(names), frozenset({'בראשית', 'דברים'}))).start()
+        verse = {'Genesis 49:9': 'גור אריה יהודה מטרף בני עלית', 'Deuteronomy 33:25': 'ברזל ונחשת מנעלך', 'Genesis 6:6': 'וינחם',
+                 'Psalms 19:8': 'תורת יהוה תמימה משיבת נפש'}
+        names = {'גור אריה': ('Gur Aryeh on %s',), 'ברכת אשר': ('Birkat Asher on %s',), 'תורה תמימה': ('Torah Temimah on %s',)}
+        table = {book: {name: tuple(one % book for one in titles) for name, titles in names.items()} for book in ('Genesis', 'Deuteronomy', 'Psalms')}
+        mock.patch.object(lb, '_pa_commentaries', lambda: (table, frozenset(names), frozenset({'בראשית', 'דברים', 'תהלים'}))).start()
         mock.patch.dict(CHAPTERS, {one % book: 60 for titles in names.values() for one in titles for book in table}).start()
         mock.patch.object(lb, '_hebrew_ref_words', lambda normal: tuple(verse.get(normal, '').split())).start()
         mock.patch.object(lb, '_pa_books', lambda: (frozenset(names), frozenset())).start()
         for text, expected in (
                 ('יהודה הנמשל לגור אריה ({בראשית מט, ט=>Genesis 49:9}) בזה', ['Genesis 49:9']),
+                ('ולכך נקראת התורה תמימה ({תהלים יט, ח=>Psalms 19:8}) בזה', ['Psalms 19:8']),
+                ('וכתב התורה תמימה ({תהלים יט, ח=>Psalms 19:8}) בזה', ['Torah Temimah on Psalms 19:8']),
                 ('וכתב הגור אריה ({בראשית ו, ו=>Genesis 6:6}) בזה', ['Gur Aryeh on Genesis 6:6'])):
             with self.subTest(text=text):
                 self.assertEqual(self.targets(text), expected)

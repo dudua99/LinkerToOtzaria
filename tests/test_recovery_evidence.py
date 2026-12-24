@@ -120,6 +120,10 @@ class LastCitedIbidTest(unittest.TestCase):
                 ('no ibid', dict(last=marriage, context=None))):
             with self.subTest(said):
                 self.assertIsNone(self.read(text, [kings, marriage], **more))
+        margin = '(גליון) ולא ידעתי על מה שכתב הרמב"ם שם בזה'
+        rr = citation(margin, 'גליון', [('NAMED', 'גליון')], [NS(index=NS(title='A', base_text_titles=[]), normal=lambda: 'A 1', sections=[1])] * 2)
+        with mock.patch.object(lb, '_printed_source_names', lambda: ({}, frozenset())):
+            self.assertIsNone(lb.last_cited_ibid_ref(rr, margin, 1, 6, None, (0, 0, False), 0))
         gemara, tosafot = 'Zevachim 35b', 'Tosafot on Zevachim 35b'
         for said, last, expected in (
                 ("וכן כתבו התוס' שם בזה", gemara, tosafot), ('וכן אמרו שם בזה', gemara, gemara), ('וכן אמרו שם בזה', tosafot, tosafot),
@@ -145,6 +149,20 @@ class LastCitedIbidTest(unittest.TestCase):
             with self.subTest(said=said), mock.patch.object(lb, '_pi_commented_page', page), mock.patch.object(
                     lb, 'quoted_at_target', lambda ref, *_: ref.normal() == said):
                 self.assertEqual(self.read('נוח לו לאדם שיפיל עצמו שם בזה', titles, titles[0]), expected)
+
+    def test_the_words_of_another_of_the_tractates(self):
+        """"(שבועות יד.) ... (סנהדרין ב.) ... ובגמ' (שם טז.) אי כל אלו מעכבין": the words are Shevuot's."""
+        titles = ['Sanhedrin 25b', 'Shevuot 25b', 'Yoma 25b', 'Shevuot 25']
+        with mock.patch.object(lb, '_bavli_tractate_itself', lambda index: [index.title]):
+            for weights, expected in (([(0, 0), (8, 2), (0, 0)], 'Shevuot 25b'), ([(0, 0), (4, 2), (0, 0)], 'Sanhedrin 25b'),
+                                      ([(9, 3), (8, 2), (0, 0)], 'Sanhedrin 25b'), ([(0, 0), (9, 3), (9, 3)], None)):
+                with self.subTest(weights=weights), mock.patch.object(lb, '_page_weights', lambda content, start, end, tractates, *_: [
+                        dict(zip(('Sanhedrin', 'Shevuot', 'Yoma'), weights))[title] for title in tractates]):
+                    self.assertEqual(self.read('אמר ומקשינן שם כה ב אי כל אלו מעכבין', titles, titles[0]), expected)
+            four = NS(normal=lambda: 'Yoma 4a')
+            for read, expected in ((four, 'Yoma 4a'), (False, None)):  # "ומסיק בגמ' [שם ד' ע"א]"
+                with self.subTest(read=read), mock.patch.object(lb, 'page_four_misread', lambda *_: read):
+                    self.assertEqual(self.read('אמר ומקשינן שם בזה', ['Yoma 71', 'Shabbat 71'], 'Yoma 71') or None, expected)
 
     def test_what_the_last_one_does_not_settle(self):
         with mock.patch.object(lb, '_is_tanakh_book', lambda index: index.title == 'Jeremiah'), \

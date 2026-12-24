@@ -55,6 +55,15 @@ class PlaceTest(Case):
             ('פירש רש"י בריש האשה שנתארמלה [דף ט"ז ע"ב] דאמר', []),
         ))
 
+    def test_a_letter_the_editor_adds(self):
+        self.each((
+            ('אחד יבנה כו\' ו[ב]שבת [דף מ"ו ע"ב] אחד', ['Shabbat 46b']),
+            ('דבר [ב]שבת [דף מ"ו ע"ב] אחד', ['Shabbat 46b']),
+            ('ואנא שבת [דף מ"ו ע"ב] אחד', []),  # no prefix at all
+            ('ויליף בריש האשה שנתארמלה [ט"ז ע"ב] (שהוא) [ש]מקום', ['Ketubot 16b']),
+            ('ויליף בריש האשה שנתארמלה [ט"ז ע"ב] [י"ז] מקום', []),  # a corrected page
+        ))
+
     def test_marks_that_print_nothing_change_nothing(self):
         for text in ('בשבת (דף מו.)', 'בשבת (דף מ\u05b7ו.)', 'בשבת (דף מו.</b>)', 'בשבת (<b>דף מו.</b>)', 'בשבת (דף <b>מו.</b>)',
                      'בשבת \u200f(דף \u200eמו.)', 'בשבת\u00ad (דף מו.)', 'בשבת&rlm; (דף מו.)'):
@@ -92,6 +101,14 @@ class PlaceTest(Case):
         with on():
             self.assertEqual([target for _, target in self.cites("כדאמרינן בריש שבת (ד' ב') הכי")], ['Shabbat 2'])
             self.assertEqual([target for _, target in self.cites("כדאמרינן בשבת (ד' ג') הכי")], ['Shabbat 3'])
+
+    def test_the_way_the_line_prints_its_other_pages(self):
+        """A writer whose side is a bare letter means daf 4b by "ד' ב'"; whose "ד'" is the word "דף" means daf 2."""
+        for other, daf in (('סוכה (מ"ג א\')', 4), ('תוס\' סוכה מ"ג א\' ד"ה אינהו', 4), ('תוס\' סוכה מ"ג א\' בד"ה אינהו', 4), ('סוכה (ד\' א\')', 4),
+                           ('סוכה (ד\' מ"ג ע"א)', 2), ('סוכה מ"ג א\' דהכי', None), ('פרק מ"ג א\' ד"ה אינהו', None),
+                           ('סוכה (ד\' ב\')', None), ('ועוד', None)):
+            with self.subTest(other=other):
+                self.assertEqual(lb._daf_four_b_custom(f"וכן הוא בשבת (ד' ב') כיצד {other}", ''), daf)
 
     def test_the_words_around_a_dalet_speak_of_one_of_the_two_pages(self):
         text = "וכן הוא בשבת (ד' ב') כיצד הרגל"

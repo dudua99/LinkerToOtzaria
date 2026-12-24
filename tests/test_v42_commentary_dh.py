@@ -302,6 +302,15 @@ class CommentaryDhTest(unittest.TestCase):
                                            ('DH', 'ד"ה שליא')], refs=['Tosafot on Niddah 18a:2:1'])
         self.assertEqual(rows, [('Tosafot on Niddah 18a:2:1', anchor)])
 
+    def test_and_tosafot_after_a_linked_page(self):
+        """"(ע"פ ב"ק קי"ב ב' ותד"ה מקיימין)": the page and the heading are two links."""
+        anchor = 'נדה דף י"ח ע"א'
+        for tail, linked in (('ותד"ה שליא בבית', True), ('ותוד"ה שליא בבית', True), ('ורש"י', False), ('. ותוספת', False)):
+            text = f'דבר (ע"פ {anchor} {tail})'
+            with self.subTest(tail=tail):
+                rows = self.records(text, anchor, [('NAMED', 'נדה'), ('NUMBERED', 'דף י"ח ע"א')], refs=['Niddah 18a'])
+                self.assertEqual(rows, [('Niddah 18a', anchor), *([('Tosafot on Niddah 18a:2:1', tail)] if linked else [])])
+
     def test_a_caption_is_read_on_the_page_printed_before_it(self):
         def read(anchor, ref):
             ref = Ref(ref)

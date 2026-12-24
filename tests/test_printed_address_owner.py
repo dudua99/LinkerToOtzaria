@@ -145,6 +145,21 @@ class OwnerTest(OwnerCase):
             with self.subTest(lead=lead):
                 self.assertIsNone(self.owner(f'{lead} (|שבת ז.) טקסט'))
 
+    def test_a_name_that_is_also_another_word(self):
+        """"מוזהר על התוספת" is what is added to the fast, "דאמר רשב"א" a Tanna, "בעא מר"ח" R. Chisda; and the writers they spell."""
+        for lead, names in (
+            ('אינו מוזהר על התוספת', None), ('שהוא נאסר בתוספת', None), ('דכתב בשם התוספת', ('תוספות',)), ('ועיין תוספת', ('תוספות',)),
+            ('שהקשו התוספת', ('תוספות',)), ('דמשמע מתוספת', ('תוספות',)), ('עוד. ובתוספת', ('תוספות',)),
+            ("פטורות הנשים תוספת בפ' התכלת", ('תוספות',)), ('בעולה תוספת פרק השוחט', ('תוספות',)),
+            ('כמה מפרשי', None), ('וכולהו הנך דמפרשי', None), ('כן פרשי', ('רש"י',)),
+            ('דאמר רשב"א', None), ('דס"ל כרשב"א', None), ('כתב רשב"א', ('רשב"א',)), ('קיי"ל כרשב"א', ('רשב"א',)), ('ולא כרשב"א', ('רשב"א',)),
+            ('בעא מר"ח', None), ('בעא מיניה דר"ח', None), ('אמר ר"ח', None), ('ר\' יוסי בר"ח', None),
+            ('מצאתי בר"ח', ('רבינו חננאל',)), ('ועי\' בר"ח', ('רבינו חננאל',)), ('כתב ר"ח', ('רבינו חננאל',)),
+        ):
+            with self.subTest(lead=lead):
+                owner = self.owner(f'{lead} (|שבת ז.) טקסט')
+                self.assertEqual(owner and owner.names, names)
+
     def test_words_between_the_writer_and_the_address(self):
         for lead, names in (('שכתב הר"מ ז"ל בפירושו למשנה', None), ('הרמב"ם בפי\' משניות', ('רמב"ם',)),
                             ('ואמ"ו הגר"ע איגר בתוספותיו למשנה', ('תוספות רבי עקיבא איגר',)),
@@ -182,6 +197,10 @@ class OwnerTest(OwnerCase):
 
         owner = self.owner('מדברי רשב"ם משמע היפך דבריו, שכתב בגמרא [|פסחים קו:] ד"ה נטל')
         self.assertEqual((owner.kind, owner.names), ('caption', ('רשב"ם',)))
+
+    def test_the_new_moon_after_the_bracket_is_no_writer(self):
+        self.assertIsNone(self.owner('תנן בפ\' אבות [|שבת ל ע"ב] בר"ח קורין ובראשי חדשיכם'))
+        self.assertEqual(self.owner('ועיין [|שבת ל ע"ב] בר"ח שפירש').names, ('רבינו חננאל',))
 
     def test_a_list_goes_on_with_its_owner(self):
         owner = self.owner('תוס\' (גיטין מא.) ו(|שבת ב:)')
@@ -244,6 +263,7 @@ class SharedNamesTest(OwnerCase):
             ('להך דרמי ב"ח', 'בכתובות (דף ז.)', False), ('ומשום ראב"ע', 'יבמות (ד.)', False), ('דמפרשי פ"ק', 'דכריתות (ד:)', False),
             ('ועתוס\'', 'בקדושין (דף ז.)', True), ('עי\' רע"ב', 'אבות (פ"א מט"ו)', True), ('מקשה על', 'שבת (דף ז.)', False),
             ('וה"ה', 'בכתובות (דף ז.)', False), ('גבי ברכת המזון', 'בברכות (דף ז.)', False),
+            ('כן גי\' הערוך', 'בשבת (דף ז.)', False), ('בהיקש דר\' יונה', 'בשבת (דף ז.)', False), ('וכתב ר\' יונה', 'בשבת (דף ז.)', True),
         ):
             with self.subTest(clause=clause):
                 self.assertEqual(lb._paren_daf_work_named(clause.split(), address), owned)
@@ -320,9 +340,23 @@ class NotHisTextTest(OwnerCase):
             ('כתב רש"י [|על פי הגמרא בשבת ז.]', None),
             ('כתב רש"י [|ע"פ הגמ\' בשבת ז.]', None),
             ('כתב רש"י [|על פי שבת ז.]', 'Rashi on Shabbat 7a'),
+            # What he says, that there the Gemara says; and his own words there.
+            ('והקשו רש"י דבפרק המקבל [|שבת ז.] אמרינן גבי', None),
+            ('וכתב רש"י דבפרק המקבל [|שבת ז.] דמותר', 'Rashi on Shabbat 7a'),
+            ('דכוונת רש"י דבריש שבת (|שבת ז.) משמע', None),
+            ('וכן ברש"י דבריש שבת (|שבת ז.) משמע', 'Rashi on Shabbat 7a'),
+            # "it is plain there"
+            ('וברש"י שם וקצרתי ומבואר (|שבת ז.) דאפי\'', None),
+            ('ועוד ומבואר ברש"י (|שבת ז.) דאפי\'', 'Rashi on Shabbat 7a'),
+            ('כתב רש"י וכ"כ וכמבואר (|שבת ז.) דאפי\'', None),
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.link(text, 'Shabbat 7a'), expected)
+
+    def test_a_caption_after_the_address_is_the_writers(self):
+        for after, expected in ((' דאפי\'', True), (' תוד"ה תרי', False), (' ותד"ה תרי', False), (' בד"ה תרי', False)):
+            with self.subTest(after=after):
+                self.assertIs(lb._pa_not_his_text(self.bracket(f'כשר לכ"ע כמבואר בשבת (|דף ז ע"א){after}')), expected)
 
     def test_an_explanation_of_the_mishnah_is_not_the_rambams(self):
         for text, expected in (

@@ -260,7 +260,7 @@ class ProcessBatchTest(unittest.TestCase):
 class NonDirectionalWordTest(unittest.TestCase):
     """dotted_tanakh_addresses reads a citation without a word the NER wrongly typed RELATIVE."""
     TITLES = {'ברכות': 'Berakhot', 'בחולין': 'Chullin', 'הרמב"ם': 'Repentance', 'גיטין': 'Gittin',
-              'במועד קטן': 'Moed Katan', 'בפרק הנזקין': 'Gittin', 'ישעיה': 'Isaiah'}
+              'במועד קטן': 'Moed Katan', 'בפרק הנזקין': 'Gittin', 'ישעיה': 'Isaiah', 'במסכת ד"א זוטא': 'Derekh Eretz Zuta'}
 
     def setUp(self):
         self.context_type = None
@@ -271,9 +271,11 @@ class NonDirectionalWordTest(unittest.TestCase):
             numbers = [part for part in raw.raw_ref_parts if part.type.name == 'NUMBERED']
             if len(titles) != 1 or None in titles or any(part.type.name == 'RELATIVE' for part in raw.raw_ref_parts):
                 return None
+            title, named = titles.pop(), [part.text for part in numbers if part.text == 'פרק השלום']
             return NS(raw_entity=raw, resolution_failed=False, is_ambiguous=False,
                       context_type=NS(name=self.context_type),
-                      ref=NS(index=NS(title=titles.pop()), sections=[1] * len(numbers)))
+                      ref=NS(index=NS(title=title), sections=[] if title == 'Derekh Eretz Zuta' else [1] * len(numbers),
+                             normal=lambda: f'{title}, Section on Peace' if named else title))
 
         module = types.ModuleType('sefaria.model.linker.ref_part')
         module.RawRef = recovery.Raw
@@ -309,6 +311,12 @@ class NonDirectionalWordTest(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertEqual(self.read(text, *parts), expected)
+
+    def test_a_chapter_with_a_name_is_an_address(self):
+        for chapter, expected in (('פרק השלום', ('Derekh Eretz Zuta', 'במסכת ד"א זוטא (פרק השלום')), ('פי"ב', None)):  # the whole book
+            with self.subTest(chapter=chapter):
+                self.assertEqual(self.read(f'להדיא במסכת ד"א זוטא ({chapter}) דמותר', ('RELATIVE', 'להדיא'), ('NAMED', 'במסכת ד"א זוטא'),
+                                           ('NUMBERED', chapter)), expected)
 
     def test_a_name_is_read_as_a_name(self):
         self.assertEqual(self.read('בפרק הנזקין (גיטין נב.)', ('RELATIVE', 'בפרק הנזקין'), ('NAMED', 'גיטין'), ('NUMBERED', 'נב.')),
