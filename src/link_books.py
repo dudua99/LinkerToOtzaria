@@ -13356,6 +13356,11 @@ def _printed_source_names() -> tuple:
         return {}, frozenset()
 
 
+# "(סי' ח' ס"ק ח') – "ועיין לקמן סי' י"ג שאם נסתבכו"": what is quoted from the opening mark to the closing one is the
+# address's, with the places it names. A mark between letters is an abbreviation's.
+_QUOTED_WHOLE_RE = re.compile(r"[ )\]:,–-]*(?<![א-ת])\"(?=[א-ת\[(])(?:[^\"]|(?<=[א-ת])\"(?=[א-ת]))*\"(?![א-ת])")
+
+
 @functools.lru_cache(maxsize=64)
 def _own_words(content, start, end) -> tuple:
     """(since, until, sources beside): ``content[since:start]`` and ``content[end:until]`` print no source but the
@@ -13366,8 +13371,10 @@ def _own_words(content, start, end) -> tuple:
     first, last = bisect.bisect_left(at, left), bisect.bisect_left(at, right)
     raw = lambda place: at[place] if place < len(at) else len(content)
     until, since, beside, edge = len(content), 0, [], last
+    whole = _QUOTED_WHOLE_RE.match(text, last, min(len(text), last + _SOURCE_WINDOW))
+    inside = whole.end() if whole is not None else last
     for source in _printed_sources(text, last, min(len(text), last + _SOURCE_WINDOW)):
-        if source.start < edge:
+        if source.start < max(edge, inside):
             continue
         if source.kind in ('chapter', 'name') and text[source.start] != 'ו' and not re.search('[א-ת]', text[edge:source.start]):
             edge = source.end  # "(דף ל ע"א) בפרק במה מדליקין", "(דף ל ע"א) בשבת": of the address itself

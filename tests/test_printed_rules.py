@@ -1480,6 +1480,16 @@ class OwnedAddressTest(Library):
             with self.subTest(after=after):
                 self.assertEqual(bool(lb._touching_runs((), lb.hebrew_quote_words(after), own)), touches)
 
+    def test_a_quotation_in_marks_is_its_addresss_whole(self):
+        address = '(סי\' ח\' ס"ק ח\')'
+        for after, own in (
+                (' – "ועיין סי\' י"ג שאם נסתבכו קצת ע"ש". ועיין סי\' ל\' שם', ' – "ועיין סי\' י"ג שאם נסתבכו קצת ע"ש". ועיין '),
+                (' "ועיין סי\' י"ג שאם נסתבכו', ' "ועיין '),  # the mark is never closed
+                (' ועיין סי\' י"ג "שאם נסתבכו קצת"', ' ועיין ')):
+            with self.subTest(after=after):
+                text = 'כתב ' + address + after
+                self.assertEqual(text[4 + len(address):lb._own_words(text, 4, 4 + len(address))[1]], own)
+
     def test_what_a_writer_says_there_is_no_verse(self):
         """"רש"י ז"ל פירש בחומש (שם יב)" is Rashi there or nothing; "רש"י שנאמר (שם יב)" is the verse."""
         verse = {'Genesis 6:7': words('Genesis 6:7'), 'Genesis 6:6': words('Genesis 6:6')}
