@@ -139,9 +139,11 @@ halakhah that holds the quotation, else to the Vilna chapter; to Lieberman only 
   a whole daf both sides. The words are those up to the source printed on either side (`_own_words`), whether or not the
   model read it: a bracket that cites, an address without one (`ועוד בסוטה דף כב ע"ב`), a tractate, a chapter or a midrash
   named as a place (`ובהגוזל קמא`, `ובירושלמי`), a book of Tanakh with its numbers. What introduces the address itself
-  (`כדאיתא בפ"א דע"ז [ו' ע"ב]`) is no other source, and an editor's `כדפי'[רשתי]` or `(להאי) [בהאי]` is no address.
+  (`כדאיתא בפ"א דע"ז [ו' ע"ב]`) is no other source, and an editor's `כדפי'[רשתי]` or `(להאי) [בהאי]` is no address. Nor
+  is a name with an abbreviation after it a page (`ערלה בחו"ל`, `נזיר ע"מ שאהא`), or `פרק זה` a chapter. A quotation in
+  marks that opens right after the address is all its own, with the places it names (`(סי' ח' ס"ק ח') – "ועיין סי' י"ג"`).
   Where a quotation alone chooses between tractates (`quoted_daf_candidate`), it must touch the address, with nothing
-  between them but what brings a quotation (`_touching_runs`: `כדאיתא`, `דאמרינן`), and words that the next citation's own
+  between them but what brings a quotation (`_touching_runs`: `כדאיתא`, `דאמרינן`; the Talmud's own `בעא מיניה` or `בש"א` may open it), and words that the next citation's own
   page has as well prove nothing (`_pages_beside`). A quotation beside two
   citations of one page decides neither for an undecided one (`quoted_daf_candidate`), and one that stands before a writer's name
   does not make the page after it the Talmud's.
@@ -232,6 +234,7 @@ All counts are of the last full run (2,831,110 records).
   `(דף מב עמוד א)` is such a page too, here and in `prose_tractate_ref`; `בעמוד ב` alone is not.
   A third tractate named beside the page counts only when it has a Gemara
   (`בענין כלים [כ"ז ע"א]`).
+  `כדתנן התם [ע"ז ע"א]` goes on with the tractate the line cited last (`_THERE_LEAD_RE`).
 - The tractate names these rules read leave out two-letter abbreviations: `לעי' [ח' ע"א]`
   is "see above", not Eruvin (`סנ'` alone has no other meaning and stays).
 - Before a daf that these rules leave undecided is dropped, `quote_sibling_ref` may still
