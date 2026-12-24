@@ -142,6 +142,15 @@ class LastCitedIbidTest(unittest.TestCase):
                 with self.subTest(reading=reading), mock.patch.object(lb, '_printed_sources', lambda *_: []), mock.patch.object(
                         lb, '_pa_ref', lambda name, _: NS(normal=lambda: name)):
                     self.assertEqual(self.read(text, [reading, 'Shabbat 2a'], reading, prior=(0, text.index('.'), False)), 'Yoma 83a')
+            # "[שם פ"ג.]", the stop inside the link or after it.
+            for text, end in (('ביומא דבר [שם כה ב.] בזה', 'כה ב.'), ('ביומא דבר [שם כה ב.] בזה', 'כה ב')):
+                rr = citation(text, f'שם {end}', [('IBID', 'שם'), ('NUMBERED', 'כה ב')], [
+                    NS(index=NS(title=title, base_text_titles=None), normal=lambda title=title: f'{title} 25', sections=[25]) for title in ('Yoma', 'Shabbat')])
+                for one in rr.resolved_raw_refs:
+                    one.context_type = NS(name='IBID')
+                with self.subTest(end=end), mock.patch.object(lb, '_printed_sources', lambda *_: []), mock.patch.object(
+                        lb, '_pa_ref', lambda name, _: name):
+                    self.assertEqual(lb.last_cited_ibid_ref(rr, text, *rr.raw_entity.span.range, rr.resolved_raw_refs[0].ref, (0, 0, False), 0), 'Yoma 25a')
             # A writer named beside the "שם" is on the verse cited last.
             with mock.patch.object(lb, '_is_tanakh_book', lambda index: index.title.endswith('Jeremiah')):
                 rashi = 'Rashi on Jeremiah 2:25'
@@ -149,19 +158,50 @@ class LastCitedIbidTest(unittest.TestCase):
 
 
 class LastCitedVerseTest(unittest.TestCase):
-    def verse(self, anchor, target='Leviticus 27:32', others=(), before='דבר ', after=' דבר', proven=(), verses=()):
+    def verse(self, anchor, target='Leviticus 27:32', others=(), before='דבר ', after=' דבר', proven=(), verses=(), last=None,
+              sides=((), ('מצוטט',))):
+        """``proven``: the verses that "מצוטט", one of the words on the ``sides`` of the "שם", proves."""
         def ref(name):
             title, _, place = name.rpartition(' ')
             return NS(index=NS(title=title), sections=[int(n) for n in place.split('-')[0].split(':')], normal=lambda: name)
         text = f'{before}({anchor}){after}'
         start = len(before) + 1
-        with mock.patch.object(lb, 'quoted_at_target', lambda one, *_: one.normal() in proven), mock.patch.object(
-                lb, '_is_tanakh_book', lambda _: True), mock.patch.object(
+        with mock.patch.object(lb, '_extract_opens_on', lambda *_: False), mock.patch.object(
+                lb, '_quoted_nowhere_else', lambda one, given, longest: one.normal() in proven and any('מצוטט' in side for side in given)), \
+                mock.patch.object(lb, '_is_tanakh_book', lambda _: True), mock.patch.object(
                 lb, '_scripture_index', lambda: NS(verses_with=lambda run: verses if 'זרוע' in run else [])), mock.patch.object(
-                lb, '_quoted_sides', lambda *_: [['זרוע', 'והלחיים'], []]):
-            found = lb.last_cited_verse(ref(target), [NS(ref=ref(name)) for name in (target, *others)], text, start,
-                                        start + len(anchor), None, *lb._pa_line_view(text))
+                lb, '_quoted_sides', lambda *_: [['זרוע', 'והלחיים'] if verses else list(side) for side in sides]):
+            found = lb.last_cited_verse(ref(target), [NS(ref=ref(name)) for name in (target, *others)], ref(last or target), text,
+                                        start, start + len(anchor), None, *lb._pa_line_view(text))
         return found and found.normal()
+
+    def test_the_words_beside_the_ibid_itself(self):
+        """"(דברים כג, י) ונשמרת מכל דבר רע, ועל הטוב נאמר (שם) ועשית הטוב": what is quoted before is of the address before."""
+        near, far = (('מצוטט', 'א', 'ב', 'ג', 'ד'), ()), (('מצוטט', 'א', 'ב', 'ג', 'ד', 'ה'), ())
+        for before, sides, stands in (
+                ('דבר ', near, True), ('דבר ', far, False), ('ועל הטוב נאמר ', near, False), ('שנאמר ', near, False), ('וכתיב ', near, False),
+                ('וכנגד מה שאמרה התורה ', near, False), ('שנאמר ', ((), ('מצוטט',)), True), ('דבר ', ((), ('מצוטט',)), True)):
+            with self.subTest(before=before, sides=sides):
+                self.assertEqual(self.verse('שם', before=before, sides=sides, proven=('Leviticus 27:32',)), 'Leviticus 27:32' if stands else None)
+
+    def test_after_several_verses(self):
+        """"(יהושע י, יב-יג) שמש בגבעון דום ... וכתיב (שם) וידם השמש"."""
+        read = lambda last: self.verse('שם', target='Joshua 10:12', last=last, proven=('Joshua 10:12',))
+        self.assertEqual(read('Joshua 10:12-13'), 'Joshua 10:12-13')
+        self.assertEqual(read('Joshua 10:1'), 'Joshua 10:12')
+
+    def test_three_words_that_only_one_verse_has(self):
+        verses = {'Malachi 3:6': 'ואתם בני יעקב לא כליתם', 'Exodus 5:14': 'מדוע לא כליתם', 'Genesis 34:7': 'בני יעקב לא באו'}
+        words = {name: ' '.join(map(lb._skeleton_word, text.split())) for name, text in verses.items()}
+        index = NS(verses_with=lambda run: [(name, text) for name, text in words.items() if run in f' {text} '])
+        index.occurrences = lambda run, _: len(index.verses_with(run))
+        ref = NS(index=NS(title='Malachi'), sections=[3, 6], toSections=[3, 6], normal=lambda: 'Malachi 3:6')
+        side = [lb._skeleton_word(word) for word in 'יעקב לא כליתם'.split()]
+        with mock.patch.object(lb, '_scripture_index', lambda: index), mock.patch.object(
+                lb, '_tanakh_ref_words', lambda name: verses[name].split()):
+            verses['Isaiah 1:1'], words['Isaiah 1:1'] = 'יעקב לא דבר', 'יעקב לא דבר'
+            self.assertFalse(lb._quoted_nowhere_else(ref, [side]))
+            self.assertTrue(lb._quoted_nowhere_else(ref, [side], longest=3))
 
     def test_chapter_and_verse(self):
         for anchor in ('שם יב, ח', 'שם שם, יא', 'ושם כ"ב כ"ה', 'שם פסוק ו\'', 'שם פרק א\', י"ב', 'שם: מה', 'שם שם, יג-יד'):

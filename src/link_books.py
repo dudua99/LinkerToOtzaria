@@ -9898,12 +9898,22 @@ _LAST_CITED_VERSE_RE = re.compile(
 _THE_SAGES_SAID_RE = re.compile(r"(?<![א-ת])(?:ו?[שכד]?(?:אמרו|ארז\"ל|חז\"ל|רז\"ל|ז\"ל)|ו?ב?(?:מדרש|גמרא))[^א-ת]*$")
 
 
-def last_cited_verse(ref, readings, content, start, end, stop, text, at):
-    """The verse a "שם" goes on to in the book cited last, or None. Its words prove it; without them only an address of
-    chapter and verse stands, unless the words are of that same address in another of the books it may go on from."""
-    if quoted_at_target(ref, content, start, end, stop):
-        return ref
+# "שנאמר (שם) ...", "וכתיב (שם)", "וכנגד מה שאמר (שם)": the verse is quoted after its address.
+_VERSE_TO_COME_RE = re.compile(
+    r"(?<![א-ת])ו?[שדכמה]{0,2}(?:נאמר|נא'|נא|כתיב|כתי'|כתוב|כתובים|אמר|אומר|או'|אמרו|אומרו|אמרה|אומרת|לומר|הכתוב|תורה|קרא)[^א-ת]*$")
+
+
+def last_cited_verse(ref, readings, antecedent, content, start, end, stop, text, at):
+    """The verse a "שם" goes on to in the book cited last, or None. Its words prove it: those after a "שנאמר (שם)", and
+    otherwise the last five before it too, for the ones further back are the quotation of the address before. Without them
+    only an address of chapter and verse stands, unless the words are of that same address in another of the books it may
+    go on from."""
     first, last = bisect.bisect_left(at, start), bisect.bisect_left(at, end)
+    before, after = _quoted_sides(content, start, end, stop)
+    if (_quoted_nowhere_else(ref, [after] if _VERSE_TO_COME_RE.search(text[:first]) else [before[-5:], after], longest=3)
+            or _extract_opens_on(content, start, end, ref)):
+        # "(יהושע י, יב-יג) שמש בגבעון דום ... וכתיב (שם) וידם השמש": all the verses cited.
+        return antecedent if antecedent.normal().startswith(ref.normal() + '-') else ref
     if (len(ref.sections) != 2 or not _LAST_CITED_VERSE_RE.fullmatch(text[first:last].lstrip(' (['))
             or _THE_SAGES_SAID_RE.search(text[:first])):
         return None
@@ -9913,7 +9923,7 @@ def last_cited_verse(ref, readings, content, start, end, stop, text, at):
     others = {one.ref.index.title: one.ref for one in readings
               if _is_tanakh_book(one.ref.index) and one.ref.index.title != ref.index.title}
     place = ref.normal()[len(ref.index.title):].split('-')[0]
-    for side in _quoted_sides(content, start, end, stop):
+    for side in (before, after):
         for one, two in zip(side, side[1:]):
             for normal, _ in index.verses_with(f' {one} {two} '):
                 title = normal.rpartition(' ')[0]
@@ -9959,10 +9969,10 @@ def last_cited_ibid_ref(rr, content, start, end, antecedent, prior, line_index, 
     if named:
         return ref
     if _is_tanakh_book(ref.index):
-        return last_cited_verse(ref, readings, content, start, end, stop, text, at)
+        return last_cited_verse(ref, readings, antecedent, content, start, end, stop, text, at)
     if _bavli_tractate_itself(ref.index) and re.search(r"\d$", ref.normal()):
         # "[שם פ"ג.]", "(ברכות דף כ"ז: ושם)": the side is printed, and the reading has lost it.
-        side = re.search(r"[א-ת]([.:])$", text[:bisect.bisect_left(at, end) + 1] if has_raw_part_type(rr, "NUMBERED") else
+        side = re.search(r"[א-ת]([.:])[)\]]?$", text[:bisect.bisect_left(at, end) + 1] if has_raw_part_type(rr, "NUMBERED") else
                          text[:bisect.bisect_left(at, prior[1]) + 1] if prior[0] == line_index else '')
         if side is not None:
             return _pa_ref(f"{ref.normal()}{'ab'['.:'.index(side[1])]}", ref_factory)
@@ -13032,10 +13042,11 @@ def _scripture_index():
         return None
 
 
-def _quoted_nowhere_else(ref, sides, lone_words=False) -> bool:
+def _quoted_nowhere_else(ref, sides, lone_words=False, longest=2) -> bool:
     """Whether two adjoining words beside a citation are its text's and no other verse of Tanakh has them:
     "בפסוק ג' כתיב "על גפי"" is Proverbs 9:3 however short they are. ``ref``: a verse, or a chapter that holds it.
-    ``sides``: lists of word skeletons. With ``lone_words``, one word that Tanakh has once will do ("יכרסמנה")."""
+    ``sides``: lists of word skeletons. With ``lone_words``, one word that Tanakh has once will do ("יכרסמנה");
+    ``longest``: three words are tried too, "יעקב לא כליתם"."""
     index = _scripture_index()
     if index is None or not getattr(ref, 'sections', None):
         return False
@@ -13047,7 +13058,8 @@ def _quoted_nowhere_else(ref, sides, lone_words=False) -> bool:
         place = [int(number) for number in place.split(':')] if re.fullmatch(r'\d+:\d+', place) else []
         return title == ref.index.title and first <= place[:len(first)] and place[:len(last)] <= last
 
-    runs = {f' {one} {two} ' for side in sides for one, two in zip(side, side[1:])}
+    runs = {f' {" ".join(side[at:at + size])} ' for side in sides for size in range(2, longest + 1)
+            for at in range(len(side) - size + 1)}
     if lone_words:
         runs |= {f' {word} ' for side in sides for word in side if len(word) > 3}
     return any(run in text and index.occurrences(run, 4) == len(found := index.verses_with(run))
