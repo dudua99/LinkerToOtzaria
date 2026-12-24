@@ -370,6 +370,19 @@ class PageFourTest(OtherWorkCase):
         141: 'ערל שמלו ולא פרע כאילו לא מל', 142: 'לא ניתנה פריעת מילה לאברהם אבינו', 143: 'משוך צריך שימול',
         **{section: 'אמר רבי יוחנן הלכה כדברי המכריע' for section in range(20, 60)}}
 
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(lb, '_tractate_names', lambda: {'ב"ב': 'Bava Batra', 'יבמות': 'Yevamot'})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_longer_run_decides_between_equal_words(self):
+        for four, other, expected in (((2.0, 1), (2.0, 3), None), ((2.0, 1), (2.0, 2), False), ((2.0, 2), (2.0, 3), False),
+                                      ((0, 0), (0, 3), False), ((2.0, 3), (2.0, 1), False)):
+            with self.subTest(four=four, other=other), mock.patch.object(
+                    lb, '_page_evidence', lambda words, pages, held, section: four if section < 100 else other):
+                self.assertEqual(self.read('וכן מוכח יבמות ד\' ע"א', 'יבמות ד\' ע"א'), expected)
+
     def read(self, text, anchor, target='Yevamot 71'):
         held = lb.collections.Counter()
         pages = {n: [lb._page_word(word) for word in words.split()] for n, words in self.PAGES.items()}
@@ -388,6 +401,9 @@ class PageFourTest(OtherWorkCase):
             ('וכן מוכח יבמות ד\' ע"א, וגיטין ד\' נ"ח ע"א', 'יבמות ד\' ע"א', None),
             ('וכן מוכח יבמות ד\' ע"א, ובגיטין דף כ\'', 'יבמות ד\' ע"א', False),
             ('וכן מוכח יבמות ד\' ע"א', 'יבמות ד\' ע"א', False),
+            ('וכמש"כ תוס\' בב"ב ד\' ל"א, וביבמות ד\' ע"א', 'ביבמות ד\' ע"א', None),  # his "ד'" is "daf"
+            ('כדתנן בב"ב ד\' מ"ח, וביבמות ד\' ע"א', 'ביבמות ד\' ע"א', False),  # chapter 4, mishnah 8
+            ('עיין בסימן ד\' ל"א, וביבמות ד\' ע"א', 'ביבמות ד\' ע"א', False),
             ('סמוכין מן התורה מנין (יבמות ע"א)', 'יבמות ע"א', None),
             ('סמוכין מן התורה מנין (יבמות דע"א)', 'יבמות דע"א', None),
         ):

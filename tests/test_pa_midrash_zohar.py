@@ -303,6 +303,16 @@ class PageDivisionTest(_Case):
         ref = lb.zohar_page_ref(_Ref(target), text, at, at + len(anchor), _Ref)
         return ref and ref.normal()
 
+    def test_words_that_another_passage_has_too(self):
+        """Where the count of pages is doubtful, the page's own passage stands if it has the words."""
+        quote, own, near = 'איתא "ובזרוע עזו אלו תפלין" בזוהר ח"ג רכ"ד ע"א', 'Zohar, Pinchas 39:209', 'Zohar, Pinchas 39:210-214'
+        for holds, target, expected in (((own, near), own, own), ((), own, None), ((own, near), near, None)):
+            with self.subTest(holds=holds, target=target), mock.patch.object(
+                    lb, '_pa_mz_sides', lambda _bracket: [()]), mock.patch.object(
+                    lb, 'quote_evidence', lambda tokens, ref, **_: types.SimpleNamespace(proves=ref.normal() in holds)), mock.patch.object(
+                    lb, '_qe_holds_run', lambda tokens, ref: ref.normal() in holds):
+                self.assertEqual(self.page(quote, 'בזוהר ח"ג רכ"ד ע"א', target), expected)
+
     def test_a_link_opens_the_printed_page(self):
         wrong = 'Zohar, Pinchas 39:215'
         for text, anchor in (('וכ"כ בזוהר ח"ג רכ"ג ע"א ודו"ק', 'זוהר ח"ג רכ"ג ע"א'), ('(<b>זוהר</b> ח״ג רכג.)', 'זוהר</b> ח״ג רכג.'),

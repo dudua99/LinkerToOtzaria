@@ -272,7 +272,7 @@ All counts are of the last full run (2,831,110 records).
 ### "שם" after a printed address (`printed_ibid_citations`, `tests/test_printed_ibid.py`)
 - The line's citations are read once more in printed order, after every pass: each complete
   address, whoever read it, is the *place* the next `שם` goes on from. The place, with what
-  is known against it, is kept in `IbidContext.printed_place` (state schema 9), so batch cuts
+  is known against it, is kept in `IbidContext.printed_place` (state schema 10), so batch cuts
   and checkpoints change nothing. The resolver's own history is not touched.
 - After an address the resolver never saw, an existing `שם` link is read again from that
   address as if the bracket had no link: the same reading and the same proofs, so it is
@@ -345,6 +345,11 @@ All counts are of the last full run (2,831,110 records).
   no such line.
 - A line with no bracket and no citation that names another work puts the place in doubt for
   the lines after it (`names_another_work`).
+- `... דבר.(שם)`, printed right onto the stop that ends a passage, is the source that closed the passage before
+  (`closing_source_site`, `IbidContext.closing_source`): the five books of Torah Temimah print every source so, and none of
+  the addresses cited inside the passage or in its notes is the source. `(שם שם)`, `(שם שם ב')` and `(שם ל"ב ב')` are read from
+  it too. After a source without a link (`(מ"ר)`) there is none, and before the first source the other rules stand. `דבר. (שם)`,
+  after a space, is not read so.
 - `line_baseline.moves_ibid_context` flags every line with a bracket, and every line that names
   another work (the same `names_another_work`): such a line may move the place, or put it in
   doubt, even where the NER found nothing. So does a line with a page printed onto its `ד`

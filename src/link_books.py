@@ -1978,7 +1978,7 @@ class IbidContext:
     exposes the contract rather than silently making output batch-size dependent.
     """
 
-    IBID_STATE_SCHEMA = 9
+    IBID_STATE_SCHEMA = 10
 
     def __init__(self):
         self.initialized = False
@@ -2006,6 +2006,8 @@ class IbidContext:
         self.printed_work = None
         # (Sefaria's reading, the Ref linked instead or None): process_batch's misread_place.
         self.misread_place = None
+        # (target or None,) of the source that closed the last passage: process_batch's closing_source.
+        self.closing_source = None
 
     def state(self, book_key, batch_start: int, batch, shard_sha256: str) -> dict:
         """The whole cross-batch state, as normalized ref strings.
@@ -2057,6 +2059,7 @@ class IbidContext:
             "printed_work": None if self.printed_work is None else list(self.printed_work),
             "misread_place": None if self.misread_place is None else [
                 None if ref is None else ref.normal() for ref in self.misread_place],
+            "closing_source": None if self.closing_source is None else list(self.closing_source),
         }
 
     def restore_state(self, state, ref_factory, book_key, batch_start, batch, shard_sha256) -> None:
@@ -2151,6 +2154,11 @@ class IbidContext:
                     or not (misread[1] is None or isinstance(misread[1], str))):
                 raise RuntimeError("malformed misread place state")
             misread = (ref_factory(misread[0]), None if misread[1] is None else ref_factory(misread[1]))
+        closing = state.get("closing_source", 0)
+        if closing is not None:
+            if not isinstance(closing, list) or len(closing) != 1 or not isinstance(closing[0], (str, type(None))):
+                raise RuntimeError("malformed closing source state")
+            closing = tuple(closing)
         restored = state["history_restored"]
         if restored is None:
             restored = False
@@ -2184,6 +2192,7 @@ class IbidContext:
         self.printed_correction = correction
         self.printed_work = printed_work
         self.misread_place = misread
+        self.closing_source = closing
         self.initialized = True
 
     @staticmethod
@@ -2962,6 +2971,9 @@ def process_batch(
     # (Sefaria's reading, the Ref linked instead or None) of the last citation a rule here read
     # otherwise: Sefaria's "שם" history still holds that reading.
     misread_place = getattr(ibid_context, "misread_place", None)
+    # (target or None when it has no link,) of the source that closed the last passage, "... .(פסחים ס"ו א')": see
+    # closing_source_site.
+    closing_source = getattr(ibid_context, "closing_source", None)
     headings = sorted(set(heading_lines or ()).union(
         li for li, content, _ in batch if _BP_HEADING_LINE_RE.match(content or "")))
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
@@ -4384,6 +4396,21 @@ def process_batch(
                 del records[at]
             elif target != record.target_ref:
                 records[at] = dataclasses.replace(record, target_ref=target)
+        site = closing_source_site(content)
+        if site is not None and site[2] is not None:
+            first, stop, ibid = site
+            start, end = (first, stop) if u16_at is None else (u16_at[first], u16_at[stop])
+            inside = [record for record in records[line_first_record:] if record.start < end and start < record.end]
+            target = False
+            if ibid and closing_source is not None:
+                target = closing_source_ref(content[first:stop], closing_source[0], context_ref_factory)
+            if target is False:
+                keep = [record for record in inside if not midrash_misread(content[first:stop], record.target_ref)]
+            else:
+                keep = [] if target is None else [LinkRecord(
+                    book_key=bk, line_index=line_index, start=start, end=end, target_ref=target, source_hash=src_hash)]
+            records[line_first_record:] = [record for record in records[line_first_record:] if record not in inside] + keep
+            closing_source = (keep[0].target_ref if len(keep) == 1 and keep[0].relative_direction is None else None,)
     if ibid_context is not None:
         ibid_context.last_emitted_ref = last_ref
         ibid_context.previous_citation = previous
@@ -4396,6 +4423,7 @@ def process_batch(
         ibid_context.printed_correction = printed_correction
         ibid_context.printed_work = printed_work
         ibid_context.misread_place = misread_place
+        ibid_context.closing_source = closing_source
     if metrics is not None:
         finished = time.perf_counter()
         metrics.update({
@@ -9983,6 +10011,14 @@ def last_cited_ibid_ref(rr, content, start, end, antecedent, prior, line_index, 
                          text[:bisect.bisect_left(at, prior[1]) + 1] if prior[0] == line_index else '')
         if side is not None:
             return _pa_ref(f"{ref.normal()}{'ab'['.:'.index(side[1])]}", ref_factory)
+    page = _pi_commented_page(ref, ref_factory)
+    if page is not None and page[2]:
+        # "(כתובות סז: וראה תוספות שם) ... "נוח לו לאדם שיפיל עצמו לכבשן האש" (שם)": the page itself, where it says so.
+        daf = re.search(r" (\d+)[^ ]*$", ref.normal())
+        for one in readings:
+            if daf and one.ref.index.title == page[0] and re.fullmatch(rf"{re.escape(page[0])} {daf[1]}[ab]?(?::.*)?", one.ref.normal()) and (
+                    quoted_at_target(one.ref, content, start, end, stop)):
+                return one.ref
     return ref
 
 
@@ -13323,6 +13359,18 @@ _DAF_LETTER_ADDRESS_RE = re.compile(
 _DAF_WORD_ADDRESS_RE = re.compile(rf"(?<![א-ת\"'])[בדהו]{{0,2}}(?:דף|ד')\s+(?!ע\"[אב]){_PAGE_NUMERAL}(?![א-ת\"'])")
 
 
+# "וכמש"כ תוס' בב"ב ד' ל"א ובב"ק ד' ע"ב": who writes page 31 so writes page 72 so, and 4b "ד' ד' ע"ב".
+_DAF_LETTER_NUMBER_RE = re.compile(r"(?<![א-ת\"'])([א-ת][א-ת\"']*)[ ]+[\[(]?ד'[ ]+(?!ע\"[אב])([ט-ת]\"[א-ת])(?![א-ת\"'])")
+
+
+def _daf_letter_after_tractate(line) -> bool:
+    """Whether the line prints a page after a tractate's name as "ד' ל"א"; "ד' מ"ח" may be a chapter and its mishnah."""
+    names = _tractate_names()
+    return any(_is_canonical_numeral(re.sub('[^א-ת]', '', number)) and number[0] != 'מ' and any(
+        word[cut:] in names for cut in range(3) if not word[:cut].strip('ושדהבכלמ'))
+        for word, number in _DAF_LETTER_NUMBER_RE.findall(line))
+
+
 @functools.lru_cache(maxsize=8)
 def _tractate_page_words(tractate: str) -> tuple:
     """({daf section: its skeleton words}, {word: the number of pages that hold it})."""
@@ -13814,10 +13862,10 @@ def page_four_misread(ref, content: str, start: int, end: int, ref_factory, page
     other = max(side[0] for side in sides), max(side[1] for side in sides)
     if _outweighs(four, other):
         return fourth if target_has_text(fourth) else False
-    if _outweighs(other, four):
+    if _outweighs(other, four) or 0 < other[0] == four[0] and other[1] >= max(3, four[1] + 2):
         return None
     line = _fp_plain(content[max(0, start - 1500):start]) + " | " + _fp_plain(content[end:end + 1500])
-    if _DAF_LETTER_ADDRESS_RE.search(line):
+    if _DAF_LETTER_ADDRESS_RE.search(line) or _daf_letter_after_tractate(line):
         return None
     if _DAF_WORD_ADDRESS_RE.search(line) is None and _AMUD_ADDRESS_RE.search(line) and four[0] >= other[0]:
         return fourth if target_has_text(fourth) else False
@@ -14297,6 +14345,58 @@ class _CompletedFootnotes(HTMLParser):
             if note and end >= 0:
                 self.ranges.append((start, end + 1))
             break
+
+
+_CLOSING_SOURCE_RE = re.compile(r"[(\[](?P<source>[^()\[\]<>]{2,80})[)\]][.:]?(?:<[^<>]*>|\s)*$")
+
+
+def closing_source_site(content):
+    """(start, end, ibid) of the source a compiler prints in the bracket that ends a passage, or None.
+
+    "כשיכנס ראשו ורובו. (תו"כ)", and right onto the stop that ends a later passage "על עסקי שכיבה.(שם)": that one is
+    all quoted from the source that closed the passage before (``ibid`` true), never from an address cited inside it
+    ("זה אליהו, שנאמר בו (מלכים א י"ח מ"ו) וישנס מתניו.(שם)" is the midrash) or in a note on it. ``ibid`` is None for
+    a "(שם)" after a space: it is read as any other, and names no source.
+    """
+    at = max(content.rfind('('), content.rfind('['))
+    match = _CLOSING_SOURCE_RE.match(content, at) if at >= 0 else None
+    if match is None:
+        return None
+    words, ibid = match['source'], False
+    start = match.start('source') + len(words) - len(words.lstrip())
+    words = words.strip()
+    if words.startswith('שם'):
+        ibid = re.search(r"\.(?:\s*<[^<>]*>)*$", content[max(0, at - 200):at]) is not None
+        if not ibid and words == 'שם':
+            ibid = None
+    return start, start + len(words), ibid
+
+
+def midrash_misread(words, target) -> bool:
+    """"(מ"ר)" that closes a passage is Midrash Rabbah, never "Torah Temimah on Esther 1:7:4", the compiler's own book."""
+    return _plain_quotes(words) in ('מ"ר', 'מד"ר') and ' Rabbah' not in target
+
+
+def closing_source_ref(words, source, ref_factory):
+    """What the "שם ..." that closes a passage opens, by the ``source`` (a normal ref, or None when it has no link) that
+    closed the one before: the source itself, its page "(שם ל"ח ב')", None for no link, False when it is not known."""
+    words = _plain_quotes(' '.join(words.split())).replace('׳', "'")
+    if words in ('שם', 'שם שם'):
+        return source
+    if source is None or ref_factory is None:
+        return False
+    ref = ref_factory(source)
+    if not _bavli_tractate_itself(ref.index) or len(ref.sections) != 1 and not re.search(r" \d+[ab](?::.*)?$", source):
+        return False
+    side = re.fullmatch(r"שם שם ([אב])'?", words)
+    page = re.fullmatch(r"""שם,? (?:דף )?([א-ת]{1,2}(?:"[א-ת]|')?),? ([אב])'?""", words)
+    if page is not None and page[1] != "ד'" and _is_canonical_numeral(letters := re.sub(r"[\"']", "", page[1])):
+        found = _amud_ref(ref.index.title, _numeral(letters), page[2], ref_factory)
+    elif side is not None:
+        found = _pa_ref(re.sub(r" (\d+).*$", rf" \1{'ab'['אב'.index(side[1])]}", source), ref_factory)
+    else:
+        found = untitled_daf_anchor(words, ref, ref_factory)
+    return False if found is None else found.normal()
 
 
 def _printed_work_scopes(text):
@@ -21218,8 +21318,24 @@ def _pa_owner(bracket):
                 owner = owner._replace(kind='list', clear=False)
         if owner is None and not turned:
             owner = _pa_list_owner(text, items)
+        if owner is not None and owner.kind == 'writer' and _sage_said(bracket.lead_text):
+            owner, turned = None, True  # "בתוס' ד"ה איבע"א וז"ל ... ואמר רב אשי (ביצה דף ד)": he brings the Gemara
         bracket.owner = (owner or _pa_owner_after(bracket, turned),)
     return bracket.owner[0]
+
+
+def _sage_said(text) -> bool:
+    """Whether what a writer says, once his caption is over, ends with a sage of the Talmud speaking: "ד"ה איבע"א
+    וז"ל ... ואמר רב אשי (". Without a caption his name before "אמר" is no owner already."""
+    _, said, words = text.rpartition('וז"ל')
+    words = re.findall(r"[א-ת][א-ת\"']*", words)
+    if not said or any(re.fullmatch(r'[ובסש]*ד"ה', word) for word in words):
+        return False
+    words = words[-3:]
+    speaks = re.compile(r"[ודשכ]{0,2}(?:אמר|קאמר)").fullmatch
+    return len(words) > 1 and (speaks(words[-2]) is not None and words[-1] in ('רבא', 'אביי', 'רבה', 'שמואל', 'עולא', 'רבינא')
+                               or len(words) == 3 and speaks(words[0]) is not None and words[1] in ("ר'", 'רב', 'רבי')
+                               and words[2] in _PAREN_DAF_SAGE_NAMES)
 
 
 def _pa_same_address(node, base, size):
@@ -24240,6 +24356,9 @@ def zohar_page_ref(ref, content, start, end, ref_factory, *, linker=None, source
         names = {held.normal() for held in map(bracket.ref, [name for _, _, name in page]) if held is not None}
         if not names or ref.normal() in names:
             return ref
+    elif any(ref.normal() == name for _, _, name in page) and any(
+            quote_evidence(tokens, ref, anchored="free").proves for tokens in _pa_mz_sides(bracket)):
+        return ref  # the page's own passage has the words, whichever others have them too
     return _pa_zohar_ref(bracket, volume, amud, portion, printed)
 
 

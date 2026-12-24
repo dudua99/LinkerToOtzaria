@@ -811,11 +811,57 @@ class StateTest(Fixture):
         for bad in ('Shabbat 72a', [], [None, 'Shabbat 4b'], ['Shabbat 72a', 4]):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 lb.IbidContext().restore_state({**good, 'misread_place': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
-        for name in ('printed_place', 'misread_place'):
+        for closing in (None, (None,), ('Shabbat 31a',)):
+            context.closing_source = closing
+            good = json.loads(json.dumps(context.state(BOOK, 0, rows, 'd' * 64)))
+            restored.restore_state(good, ref_factory, BOOK, 0, rows, 'd' * 64)
+            self.assertEqual(restored.closing_source, closing)
+        for bad in ('Shabbat 31a', [], [1], ['Shabbat 31a', None]):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                lb.IbidContext().restore_state({**good, 'closing_source': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
+        for name in ('printed_place', 'misread_place', 'closing_source'):
             missing = dict(good)
             del missing[name]
             with self.assertRaises(RuntimeError):
                 lb.IbidContext().restore_state(missing, ref_factory, BOOK, 0, rows, 'd' * 64)
+
+    def closers(self, lines):
+        return [(text, target) for _, text, target in self.book(lines) if text.startswith('שם')]
+
+    def test_the_source_that_closes_a_passage(self):
+        """"... .(שם)" at the end of a passage is the source that closed the one before, not an address cited in it."""
+        note = '<i class="footnote">כדאיתא (סוטה ט.) דבר.</i>'
+        for said, lines, expected in (
+                ('the source', ['דבר.(שבת לא.)', 'דבר (סוטה ז.) דבר.(שם)'], [('שם', 'Shabbat 31a')]),
+                ('after a note', ['דבר.(שבת לא.)', f'דבר {note}.<br>(שם)'], [('שם', 'Shabbat 31a')]),
+                ('twice, over a heading', ['דבר. (שבת לא.)', 'דבר.(שם)', '<h3>פסוק ב</h3>', 'דבר (סוטה ז.) דבר.(שם)'],
+                 [('שם', 'Shabbat 31a'), ('שם', 'Shabbat 31a')]),
+                ('the same page', ['דבר.(שבת לא.)', 'דבר (סוטה ז.) דבר.(שם שם)'], [('שם שם', 'Shabbat 31a')]),
+                ('its other side', ['דבר.(שבת לא.)', 'דבר (סוטה ז.) דבר.(שם שם ב׳)', 'דבר.(שם)'], [('שם שם ב׳', 'Shabbat 31b'), ('שם', 'Shabbat 31b')]),
+                ('its tractate', ['דבר.(שבת לא.)', 'דבר (סוטה ז.) דבר.(שם ל"ב ב\')', 'דבר.(שם)'],
+                 [('שם ל"ב ב\'', 'Shabbat 32b'), ('שם', 'Shabbat 32b')]),
+                ('one without a link', ['דבר.(שבת לא.)', 'דבר.(מ"ר)', 'דבר (סוטה ז.) דבר.(שם)', 'דבר.(שם שם)'], []),
+                ('none before it', ['דבר (סוטה ז.) דבר.(שם)'], [('שם', 'Sotah 7a')]),
+                ('maybe no page', ['דבר.(שבת לא.)', "דבר.(שם ד' ב')"], self.closers(["דבר.(שבת לא.)", "דבר. (שם ד' ב')"])),
+                ('over lines between', ['דבר.(שבת לא.)', 'דבר (סוטה ז.) דבר', 'דבר.(שם)'], [('שם', 'Shabbat 31a')]),
+                ('after a space', ['דבר.(שבת לא.)', 'דבר (סוטה ז.) דבר', 'דבר. (שם)'], [])):
+            with self.subTest(said):
+                self.assertEqual(self.closers(lines), expected)
+                for size in (1, 2):
+                    self.assertEqual(self.book(lines, batch_lines=size), self.book(lines))
+
+        # The address that a source without a link does not give way to.
+        self.assertEqual(self.closers(['דבר.(מ"ר)', 'דבר (סוטה ז.) דבר.(שם)']), [])
+
+    def test_the_midrash_is_no_other_book(self):
+        for words, target, denied in (
+                ('מ"ר', 'Torah Temimah on Esther 1:7:4', True), ('מד״ר', 'Tosafot on Avodah Zarah 22b:11:1', True),
+                ('מ"ר', 'Esther Rabbah 1', False), ('ע"ז כב:', 'Tosafot on Avodah Zarah 22b:11:1', False)):
+            with self.subTest(words=words, target=target):
+                self.assertEqual(lb.midrash_misread(words, target), denied)
+        with mock.patch.object(lb, 'midrash_misread', lambda words, target: words == 'שבת לא.'):
+            self.assertEqual(self.closers(['דבר (סוטה ז.) דבר.(שבת לא.)', 'דבר.(שם)']), [])
+            self.assertEqual(self.targets('דבר (סוטה ז.) דבר.(שבת לא.)'), ['Sotah 7a'])
 
     def test_a_line_the_gate_lets_pass_changes_nothing(self):
         """A line without a bracket or a citation moves the place only by naming another work, and then

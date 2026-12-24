@@ -137,6 +137,15 @@ class LastCitedIbidTest(unittest.TestCase):
             self.assertEqual(read('Tosafot on Kiddushin 20b', 'Tosafot on Shabbat 2a'), 'Tosafot on Kiddushin 20b')
             self.assertIsNone(read('Tosafot on Kiddushin 21a', 'Tosafot on Shabbat 2a'))
 
+    def test_the_page_itself_where_it_says_so(self):
+        """"(כתובות סז: וראה תוספות שם) ... "נוח לו לאדם" (שם)": the Gemara's words are not the writer's."""
+        page = lambda ref, _: (ref.normal().rpartition(' on ')[2].rpartition(' ')[0], None, ' on ' in ref.normal())
+        titles = ('Tosafot on Ketubot 67', 'Ketubot 67b', 'Ketubot 6b')
+        for said, expected in (('Ketubot 67b', 'Ketubot 67b'), ('Ketubot 6b', titles[0]), (None, titles[0])):
+            with self.subTest(said=said), mock.patch.object(lb, '_pi_commented_page', page), mock.patch.object(
+                    lb, 'quoted_at_target', lambda ref, *_: ref.normal() == said):
+                self.assertEqual(self.read('נוח לו לאדם שיפיל עצמו שם בזה', titles, titles[0]), expected)
+
     def test_what_the_last_one_does_not_settle(self):
         with mock.patch.object(lb, '_is_tanakh_book', lambda index: index.title == 'Jeremiah'), \
                 mock.patch.object(lb, '_bavli_tractate_itself', lambda index: [index.title] if index.title == 'Yoma' else []):

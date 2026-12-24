@@ -285,6 +285,16 @@ class OwnedRefTest(OwnerCase):
             with self.subTest(text=text):
                 self.assertIsNone(self.link(text, base))
 
+    def test_a_sage_the_writer_brings_is_the_page(self):
+        """"בתוס' ד"ה איבע"א וז"ל ... ואמר רב אשי (ביצה דף ד)": the writer brings the Gemara."""
+        for text, his in (('כתבו בתוס\' ד"ה איבע"א וז"ל ואע"ג ואמר רב אשי (|שבת ז.)', False),
+                          ('כתבו בתוס\' ד"ה איבע"א וז"ל ואע"ג וקאמר רבא (|שבת ז.)', False),
+                          ('כתבו בתוס\' ד"ה איבע"א וז"ל ואע"ג דמותר (|שבת ז.)', True),
+                          ('כתבו בתוס\' ד"ה איבע"א וז"ל ואע"ג לרב אשי (|שבת ז.)', True),
+                          ('כתב וז"ל ובתוס\' ד"ה אמר רב אשי (|שבת ז.)', True), ('כתבו בתוס\' ד"ה אמר רבא (|שבת ז.)', True)):
+            with self.subTest(text=text):
+                self.assertEqual(self.owner(text) is not None, his)
+
     def test_an_owner_a_family_built_itself(self):
         bracket = self.bracket('במדרש (|בראשית ט, יד)')
         self.assertIsNone(lb._pa_owned_ref(bracket, (0, 'במדרש'), Ref('Genesis 9:14')))
