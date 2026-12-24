@@ -300,6 +300,29 @@ class OwnedRefTest(OwnerCase):
                 self.assertEqual(matches.call_args[0][:4], ('Tosafot on Shabbat', 31, ('א',), ['הכי', 'גרסינן']))
 
 
+class NotHisTextTest(OwnerCase):
+    """A writer named before an address that the words there say is not of his text."""
+
+    def test_forms(self):
+        for text, expected in (
+            ('כתב רש"י (|שבת ז.)', 'Rashi on Shabbat 7a'),
+            ('כתב רש"י [|על פי הגמרא בשבת ז.]', None),
+            ('כתב רש"י [|ע"פ הגמ\' בשבת ז.]', None),
+            ('כתב רש"י [|על פי שבת ז.]', 'Rashi on Shabbat 7a'),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.link(text, 'Shabbat 7a'), expected)
+
+    def test_an_explanation_of_the_mishnah_is_not_the_rambams(self):
+        for text, expected in (
+            ('על פי זה אמרתי פירוש המשנה (|אבות', True), ("יובן פי' המשנה (|אבות", True),
+            ("וכן כתב בפירוש המשנה (|אבות", False), ("כתב הרמב\"ם פירוש המשנה (|אבות", False),
+            ("עיין פירוש המשניות (|אבות", False), ('פירוש המשנה הוא (|אבות', False),
+        ):
+            with self.subTest(text=text):
+                self.assertIs(lb._pa_not_his_text(self.bracket(text + ' ב, א) דבר')), expected)
+
+
 class OwnerInTheEngineTest(OwnerCase):
     """Through process_batch, with a toy family for a whole "שבת ז." address."""
 

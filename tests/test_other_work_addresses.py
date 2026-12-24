@@ -291,11 +291,28 @@ class NamedTractateTest(OtherWorkCase):
 
 
 class UntitledAddressTest(OtherWorkCase):
-    def verse(self, text, anchor, target, source=None, previous=()):
+    def verse(self, text, anchor, target, source=None, previous=(), older=()):
         start = text.index(anchor)
         found = lb.untitled_verse_ref(NS(), Ref(target), text, start, start + len(anchor), source,
-                                      [Ref(r) for r in previous], Ref)
+                                      [Ref(r) for r in previous], Ref, [Ref(r) for r in older])
         return found and found.normal()
+
+    def test_a_verse_of_the_chapter_a_book_goes_over(self):
+        jubilee, target, older = 'ועתה נאמר בענין היובל בפסוק י כך', 'Leviticus 25:10', ['Leviticus 25:9']
+        with mock.patch.object(lb, '_scripture_index', lambda: NS(has_pair=lambda *_pair: False, places=lambda *_pair: ())):
+            self.assertIsNone(self.verse(jubilee, 'בפסוק י', target, older=older))
+            self.assertIs(self.verse(jubilee, 'בפסוק י', target), False)
+            self.assertIs(self.verse(jubilee, 'בפסוק י', target, older=['Leviticus 23:9']), False)
+            self.assertIs(self.verse(jubilee, 'בפסוק י', target, Ref('Esther 1:1'), older=older), False)  # a book on Esther
+        # Words that may be a verse's stand beside it: it may be theirs, unless it is said to be of the passage.
+        with mock.patch.object(lb, '_scripture_index', lambda: NS(has_pair=lambda *_pair: True, places=lambda *_pair: ())):
+            for text, expected in ((jubilee, False), ('על הלאו הנאמר קודם לכן [בפסוק י] כך', None),
+                                   ('כשהכתוב אומר בהמשך הפרשה, בפסוק י: כך', None)):
+                with self.subTest(text=text):
+                    self.assertIs(self.verse(text, 'בפסוק י', target, older=older), expected)
+            listed = 'בן חכם: ויקרא כה פסוק ט, ופסוק י'
+            self.assertIsNone(self.verse(listed, 'ופסוק י', target, Ref('Esther 1:1'), older, older))
+            self.assertIs(self.verse(listed.replace('ט, ', 'ט דבר '), 'ופסוק י', target, Ref('Esther 1:1'), older, older), False)
 
     def test_an_untitled_verse(self):
         esther, leviticus = Ref('Esther 1:1'), Ref('Leviticus 23:14')
@@ -498,6 +515,16 @@ class OwnTractateTest(OtherWorkCase):
         for book in ('שו"ת חתם סופר', 'תלמוד ירושלמי על נדה', 'משנה ב"ק', None):
             self.assertIsNone(self.read(own, 'כ"ז ע"א', 'Kiddushin 27a', book))
         self.assertEqual(self.read(own, 'כ"ז ע"א', 'Kiddushin 27a', 'קובץ שיטות על ב"ק חלק ב'), 'Bava Kamma 27a')
+
+    def test_a_chapter_of_the_tractate_named_before_it(self):
+        chapters = (('Kiddushin', frozenset(), ((NS(overlaps=lambda ref: ref.normal() == 'Kiddushin 27a'), ()),)),)
+        with mock.patch.object(lb, '_bavli_chapter_books', lambda: chapters), mock.patch.object(
+                lb, '_paren_chapter_table', lambda: {'האשה נקנית': frozenset({('Kiddushin', 0)}), 'המניח': frozenset({('Bava Kamma', 0)})}):
+            for name, page, expected in (('האשה נקנית', 'כ"ז ע"א', None), ('המניח', 'כ"ז ע"א', 'Bava Kamma 27a'),
+                                         ('האשה נקנית', 'כ"ח ע"א', False)):
+                with self.subTest(name=name, page=page):
+                    self.assertEqual(self.read(f'והיא משנה בפרק {name} [{page}] המניח את הכד ברשות הרבים', page, {
+                        'כ"ז ע"א': 'Kiddushin 27a', 'כ"ח ע"א': 'Kiddushin 28a'}[page]), expected)
 
     def test_a_third_tractate_named_beside_it(self):
         with mock.patch.dict(self.NAMES, {'כלים': 'Kelim'}):

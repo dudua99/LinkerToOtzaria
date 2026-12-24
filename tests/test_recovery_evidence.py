@@ -129,6 +129,19 @@ class LastCitedIbidTest(unittest.TestCase):
                 self.assertEqual(self.read(said, readings, last), expected)
         self.assertIsNone(self.read('ובסוטה דף כב ע"ב כתב הרמב"ם שם בזה', [kings, marriage], marriage))
 
+    def test_what_the_last_one_does_not_settle(self):
+        with mock.patch.object(lb, '_is_tanakh_book', lambda index: index.title == 'Jeremiah'), \
+                mock.patch.object(lb, '_bavli_tractate_itself', lambda index: [index.title] if index.title == 'Yoma' else []):
+            # A verse is known by its words.
+            self.assertIsNone(self.read('וכן אמרו שם בזה', ['Jeremiah 2:25', 'Isaiah 1:1'], 'Jeremiah 2:25'))
+            # "עוד שם" opens the line as "שם" does.
+            self.assertIsNone(self.read('ועוד שם בזה', ['Yoma 83a', 'Shabbat 2a'], 'Yoma 83a', line=1))
+            # A side is printed that this reading has lost.
+            text = 'ביומא פ"ג. וכן אמרו שם בזה'
+            for reading, expected in (('Yoma 83', None), ('Yoma 83a', 'Yoma 83a')):
+                with self.subTest(reading=reading), mock.patch.object(lb, '_printed_sources', lambda *_: []):
+                    self.assertEqual(self.read(text, [reading, 'Shabbat 2a'], reading, prior=(0, text.index('.'), False)), expected)
+
 
 class QuoteFixtures:
     def setUp(self):

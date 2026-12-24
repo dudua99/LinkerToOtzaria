@@ -68,7 +68,9 @@ before the bracket, or right after it, owns the address, whether the link is new
 exactly this address, when the library has it, and otherwise there is **no** link. The names
 come from one table (`_WORKS_*`, `_PA_WRITERS`), which also holds the works that our library
 has and Sefaria does not (`חשוקי חמד`, `קרן אורה`). A name that is also an ordinary phrase
-owns only the address right after it.
+owns only the address right after it. The words at the bracket may say that the address is not of his text
+(`_pa_not_his_text`): `רש"י [על פי הגמרא בסנהדרין יא א]`, `קשה לרש"י דבמנחות (דף כ"ו) קתני`, and `על פי זה פירוש המשנה (אבות ב א)`,
+which explains that mishnah, while `בפירוש המשנה (...)` is the Rambam's.
 
 Some works number their own simanim beside a tractate's name, or follow Mishneh Torah (`_PA_OWN_NUMBERS`): `חזו"א (ב"ק י ח)`,
 `קוב"ש (כתובות נד)`, `אור שמח (תרומות ד ב)` are no page and no mishnah, and an existing link there is dropped, unless a
@@ -216,6 +218,9 @@ All counts are of the last full run (2,831,110 records).
   or one cited or named just before.
   Two words that no other verse N of these books has are enough for the resolved verse
   (71 of 72 such records were right; the wrong one leaned on `היום הזה`, now excluded).
+  In a book that goes over one chapter (`נאמר בענין היובל בפסוק י`) it also stands when the citation before it, up to eight
+  lines back, is of that chapter and no words that may be a verse's stand beside it, or when it is said to be of the
+  passage (`קודם לכן [פסוק יא]`), and always in a list (`משלי י פסוק טו, ופסוק כ`).
 - `printed_scripture_ref`: `ש"א פי"ז` of a book of gates is no Samuel, `וברבה שמות פ"מ` is Shemot Rabbah, `ירמיה י"ז
   פ"ה` is 17:5, and `(תהלים פ' ב')` is 80:2 or psalm 2 by the words quoted, or psalm 2 where the line prints another book's chapter
   with the same `פ'` (`בס' שמואל פ' א', בכתובים בס' תלים פ' א'`) and no more than a word of either psalm is beside it.
@@ -229,7 +234,8 @@ All counts are of the last full run (2,831,110 records).
 - `own_tractate_page`: a book on one tractate writes `כדאמרינן [ל"ד ע"ב]` and `רש"י מח:`
   for its own pages, and the resolver gave them to an older citation's tractate. 920 dafs
   and 97 commentary pages move to the book's tractate, 755 and 198 are dropped. It never
-  acts when the resolved tractate is named within 200 letters. `התוס' צ"ב` (needs
+  acts when the resolved tractate is named within 200 letters, or when a chapter of it that has the page
+  is named right before it (`בפרק הדר עם הנכרי [ס"ט ע"ב]`). `התוס' צ"ב` (needs
   explaining), `תוס' י"ט` (Yom Tov), `רש"י מ"ד`, `מ"ט` are no pages, in any book.
   `(דף מב עמוד א)` is such a page too, here and in `prose_tractate_ref`; `בעמוד ב` alone is not.
   A third tractate named beside the page counts only when it has a Gemara
@@ -278,10 +284,14 @@ All counts are of the last full run (2,831,110 records).
   nothing in either or in the Talmud (`_pi_printed_otherwise`).
 - A `שם` for which Sefaria offers several of its last three citations goes on from the last one cited, `בפ"ד מהל' מלכים ...
   בפ"א מהל' אישות ... הרמב"ם שם`, or from the named writer's text on it (`last_cited_ibid_ref`). Not where another address is
-  printed since, where it opens the line, or where a number follows it after a writer's page.
+  printed since, where it opens the line (`ועוד שם` too), after a verse, where a number follows it after a writer's page, or
+  where a side is printed that the reading has lost (`ביומא פ"ג. ... שם`). The words beside the `שם` are asked first.
+- A `שם` with a number in a note goes on from the note before it (`_PrintedWalk.after_note`), and so does one in the text
+  when the text has cited nothing, or that very leaf. After an address without a place the leaf cited in the line, or the
+  next one, stays (`_pi_next_page`). `בגמרא סוטה שם` after `תוספות בסוטה (דף כ"ו ע"א)` is the Gemara.
 - `(שם מז ב)` that its words prove to be of an older tractate than the last one leaves the next `שם` in doubt between the two.
 - `הריטב"א שם` is on the page cited last in the line. Where the resolver, which has no Ritva there, went back to an
-  older tractate, the link is dropped.
+  older tractate, the link is dropped, unless the line cites that writer on that page.
 - A bracket that opens with `שם` and has no link is read by the printed-address families as if
   the place stood in the same bracket: `(שם ו ע"ב)`, `(שם שם ב)`, `(שם פסוק ג)`, `(שם פ"ב מ"ג)`,
   `[שם]`. `(שם ה)` after a verse is a chapter or a verse: the one that exists, or that the

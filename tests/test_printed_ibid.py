@@ -321,6 +321,47 @@ class OlderCitationTest(Fixture):
                     line, marks, None, lambda name: ref_factory(name if re.search(r'\d', name) else f'{name} 5'))[0]
                 self.assertEqual(changed, [] if kept else [(marks[2], None)])
 
+    def test_a_writer_cited_on_that_page_before_stays(self):
+        def rashba(page):
+            ref = ref_factory(page)
+            ref.index = NS(title=f'Rashba on {ref.index.title}', categories=['Talmud', 'Bavli', 'Rishonim on Talmud'],
+                           dependence='Commentary', base_text_titles=[ref.index.title])
+            ref.value = f'Rashba on {page}'
+            return ref
+        for first, kept in (('הרשב"א (שבת לא ע"א)', True), ('בגמרא (שבת לא ע"א)', False)):
+            line = f'{first} וכן ביבמות (לג ע"א) והרשב"א שם כתב'
+            one, two = (match.span() for match in re.finditer(r'\S+ \(.+?\)', line))
+            note = re.search('והרשב"א שם', line).span()
+            marks = [lb._PrintedMark(*one, rashba('Shabbat 31a') if kept else ref_factory('Shabbat 31a'), False, True, False),
+                     lb._PrintedMark(*two, ref_factory('Yevamot 33a'), False, True, False),
+                     lb._PrintedMark(*note, rashba('Shabbat 31a'), False, True, False)]
+            with self.subTest(first=first), mock.patch.object(lb, '_tractate_names', lambda: {'יבמות': 'Yevamot', 'שבת': 'Shabbat'}):
+                changed = lb.printed_ibid_citations(
+                    line, marks, None, lambda name: ref_factory(name if re.search(r'\d', name) else f'{name} 5'))[0]
+                self.assertEqual(changed, [] if kept else [(marks[2], None)])
+
+    def test_the_leaf_cited_or_the_next(self):
+        for one, two, expected in (('Shabbat 31b', 'Shabbat 32a', True), ('Shabbat 31b', 'Shabbat 31a', True),
+                                   ('Shabbat 31b', 'Shabbat 33a', False), ('Shabbat 31b', 'Shabbat 30b', False),
+                                   ('Shabbat 31b', 'Sotah 32a', False), ('Isaiah 17:5', 'Shabbat 32a', False)):
+            with self.subTest(one=one, two=two):
+                self.assertIs(lb._pi_next_page(ref_factory(one), ref_factory(two)), expected)
+
+    def test_a_note_after_a_note(self):
+        """The resolver's "שם" in a note goes on from the note before it, though the text stands elsewhere."""
+        def note(text):
+            return f'<i class="footnote">{text}</i>'
+
+        def changed(between, last='Sotah 8a'):
+            line = f'אמרו (שבת לא ע"א) דבר{note("סוטה ז ע״א")}{between}{note("שם, ח ע״א")} דבר'
+            marks = [lb._PrintedMark(*re.search(anchor, line).span(), ref_factory(target), False, True, ibid)
+                     for anchor, target, ibid in ((r'שבת לא ע"א', 'Shabbat 31a', False), ('סוטה ז ע״א', 'Sotah 7a', False),
+                                                  ('שם, ח ע״א', last, True))]
+            found = lb.printed_ibid_citations(line, marks, None, ref_factory)[0]
+            return [ref and ref.normal() for mark, ref in found if mark is marks[-1]]
+        self.assertEqual(changed(' מום בו, וכתוב'), [])
+        self.assertNotEqual(changed(' מום בו, וכתוב', 'Ketubot 8a'), [])  # goes back to neither
+
     def test_a_page_after_the_same_tractate_in_another_work_stays(self):
         place = lb._PrintedPlace(0, NS(index=NS(title='Jerusalem Talmud Shabbat', categories=['Talmud', 'Yerushalmi']),
                                        sections=[2], toSections=[2], normal=lambda: 'Jerusalem Talmud Shabbat 2'),
@@ -499,6 +540,51 @@ class OlderCitationTest(Fixture):
             with self.subTest(between=between), mock.patch.object(lb, '_tractate_names', lambda: {'סוטה': 'Sotah', 'שבת': 'Shabbat'}):
                 self.assertEqual(self.walked(f'ועוד {between} דבר ועוד (שם) דבר', ('(שם)', 'Shabbat 31a', True))[0],
                                  [] if kept else [('(שם)', None)])
+
+    def test_an_ibid_after_a_chapter_alone_stays_beside_the_leaf_cited(self):
+        """"[יומא פ"ה:] ... (סוטה פ"ב) ... [שם פ"ו רע"א]": after an address without a place, the leaf cited in the line or the next."""
+        for page, target, kept in (('ל"ב ע"א', 'Shabbat 32a', True), ('ל"א ע"ב', 'Shabbat 31b', True), ('מ\' ע"א', 'Shabbat 40a', False)):
+            with self.subTest(page=page):
+                ibid = f'שם {page}'
+                self.assertEqual(self.walked(f'ועוד (סוטה פ"ב) דבר ועוד [{ibid}] דבר', (ibid, target, True))[0],
+                                 [] if kept else [(ibid, None)])
+
+    def test_the_text_goes_on_from_its_note_only_on_a_page_cited(self):
+        note = '<i class="footnote">כדאיתא (שבת לא ע"א) דבר</i>'
+        for page, target, kept in (('לא ע"ב', 'Shabbat 31b', True), ('לג ע"א', 'Shabbat 33a', False)):
+            with self.subTest(page=page):
+                text = f'אמרו (סוטה ז ע"א) דבר{note} ועוד (שם {page}) דבר'
+                changed = self.walked(text, ('סוטה ז ע"א', 'Sotah 7a', False), ('שבת לא ע"א', 'Shabbat 31a', False),
+                                      (f'שם {page}', target, True))[0]
+                self.assertEqual(changed, [] if kept else [(f'שם {page}', 'Sotah 33a')])
+
+    def test_the_gemara_after_a_writer_on_its_page(self):
+        """"תוספות בסוטה (דף ז ע"א) ... כמבואר בגמרא סוטה שם" names the Gemara's page, not what Tosafot say on it."""
+        def tosafot(page):
+            ref = ref_factory(page)
+            ref.index = NS(title=f'Tosafot on {ref.index.title}', categories=['Talmud', 'Bavli', 'Rishonim on Talmud'],
+                           dependence='Commentary', base_text_titles=[ref.index.title])
+            ref.value = f'Tosafot on {page}'
+            return ref
+        context, line = lb.IbidContext(), 'ועוד כמבואר בגמרא סוטה שם דבר'
+        context.misread_place = ref_factory('Sotah 7a'), tosafot('Sotah 7a')
+        ner = [(0, 'בגמרא סוטה שם', [('NAMED', 'סוטה'), ('IBID', 'שם')], ['Sotah 7a'])]
+        with mock.patch.object(lb, '_is_bavli_tractate_title', lambda *_: True):
+            records, _ = lb.process_batch(self.linker([line], ner), BOOK, self.rows([line]), print,
+                                          context_ref_factory=ref_factory, ibid_context=context)
+        self.assertEqual([record.target_ref for record in records], ['Sotah 7a'])
+
+    def test_the_words_beside_an_ibid_before_the_last_one_cited(self):
+        lines = ['אמרו (סוטה ז ע"א) וכן (שבת לא ע"א) דבר ועוד אמרו (שם) בזה']
+        ner = [(0, 'סוטה ז ע"א', [('NAMED', 'סוטה'), ('NUMBERED', 'ז'), ('NUMBERED', 'ע"א')], ['Sotah 7a']), self.NAMED,
+               (0, 'שם', [('IBID', 'שם')], ['Sotah 7a', 'Ketubot 9a'])]
+        for proven, expected in ((None, 'Shabbat 31a'), ('Sotah 7a', 'Sotah 7a')):
+            with self.subTest(proven=proven), mock.patch.object(
+                    lb, 'quoted_daf_candidate', lambda *_: proven and ref_factory(proven)), mock.patch.object(
+                    lb, 'last_cited_ibid_ref', lambda *_: ref_factory('Shabbat 31a')), mock.patch.object(
+                    lb, 'printed_ibid_citations', lambda *_, **_k: ([], [], None)), mock.patch.object(
+                    lb, 'quoted_at_target', lambda ref, *_: ref.normal() == proven):
+                self.assertIn((0, 'שם', expected), self.book(lines, ner))
 
     def test_what_follows_the_ibid_in_its_bracket_does_not_save_it(self):
         for ibid in ('(שם; סוטה ח.)', '(שם ברש"י)', '(שם)'):

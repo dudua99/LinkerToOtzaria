@@ -3102,6 +3102,9 @@ def process_batch(
                 if ref is not None and dh_retry is None and misread_place is not None:
                     if not has_raw_part_type(rr, "IBID"):
                         misread_place = None  # a new address: the next "שם" goes on from it
+                    elif has_raw_part_type(rr, "NAMED") and misread_place[1] is not None and (
+                            _commented_tractates(misread_place[1], context_ref_factory) == [ref.index.title]):
+                        pass  # "תוספות בסוטה (דף כ"ו ע"א) ... כמבואר בגמרא סוטה שם": the Gemara, not Tosafot
                     elif printed_correction is None and (
                             _pi_same_reading(ref, misread_place[0])
                             or misread_place[1] is not None and _same_chapter_by_ibid(rr, ref, misread_place[0])):
@@ -3272,7 +3275,9 @@ def process_batch(
                         [] if history_before[1] is None or history_before[1][0] != line_index
                         or start - history_before[1][1] > 150 else
                         [history_before[1][4]] if history_before[1][4] is not None else history_before[1][3],
-                        context_ref_factory, next((at for at in citation_starts if at >= end), None))
+                        context_ref_factory, next((at for at in citation_starts if at >= end), None),
+                        () if history_before[1] is None or line_index - history_before[1][0] > 8
+                        or _history_crosses_heading(history_before[1], heading_line) else history_before[1][3])
                     if (other is False and _bavli_tractate_itself(getattr(ref, "index", None))
                             and quote_untitled_address(rr)):
                         # "מפרק כל הבשר (ק"ו ע"א) דאמרינן כי אתא רב דימי ...": its page of the
@@ -3484,8 +3489,6 @@ def process_batch(
                         linker, rr, content, start, end, antecedent, context_ref_factory,
                         gap=None if preceding is None else preceding[0])
                     ref = contextual
-                if ref is None and not relative and named_work is None and prior_citation is not None:
-                    ref = last_cited_ibid_ref(rr, content, start, end, antecedent, prior_citation, line_index)
                 if ref is None and not relative:
                     quoted_ibid = quoted_biblical_ibid_ref(
                         linker, rr, content, start, end, context_ref_factory)
@@ -3498,6 +3501,8 @@ def process_batch(
                     if ref is None and named_work is None:
                         ref = quoted_daf_candidate(
                             rr, content, start, end, next((at for at in citation_starts if at >= end), None))
+                        if ref is None and prior_citation is not None:
+                            ref = last_cited_ibid_ref(rr, content, start, end, antecedent, prior_citation, line_index)
                 if (ref is None and not relative and failed and regrouped is None
                         and source_relative is None and named_work is None):
                     # "בפסוק (דברים ז, יב)", "במדרש [שמו"ר א, כז]": last, after every other recovery.
@@ -9900,7 +9905,7 @@ def last_cited_ibid_ref(rr, content, start, end, antecedent, prior, line_index):
         return None
     text, at = _pa_line_view(content)
     named = has_raw_part_type(rr, "NAMED")  # "הכ"מ שם" is his place on the Rambam cited last
-    if re.search('[א-ת]', text[:bisect.bisect_left(at, start)]) is None or not named and (
+    if re.fullmatch(r"[^א-ת]*(?:ו?עוד)?[^א-ת]*", text[:bisect.bisect_left(at, start)]) or not named and (
             has_raw_part_type(rr, "NUMBERED") and getattr(antecedent.index, "base_text_titles", None)):
         return None
     after = re.match(r"[ ]*([א-ת][א-ת\"']*)", text[bisect.bisect_left(at, end):])
@@ -9914,9 +9919,18 @@ def last_cited_ibid_ref(rr, content, start, end, antecedent, prior, line_index):
     if any(source.kind in ('page', 'unit', 'bracket') for source in _printed_sources(text, first, bisect.bisect_left(at, start))):
         return None
     title = antecedent.index.title
+    if _is_tanakh_book(antecedent.index):
+        return None  # a verse is known by its words, and "(שם י"ט)" may be verse 19 of the chapter cited
     last = {one.ref.normal(): one.ref for one in readings if title == one.ref.index.title or named and title in (
         getattr(one.ref.index, "base_text_titles", None) or ())}
-    return next(iter(last.values())) if len(last) == 1 else None
+    if len(last) != 1:
+        return None
+    ref = next(iter(last.values()))
+    if not named and _bavli_tractate_itself(ref.index) and re.search(r"\d$", ref.normal()) and re.search(
+            r"[א-ת][.:]$", text[:bisect.bisect_left(at, end)] if has_raw_part_type(rr, "NUMBERED") else
+            text[:bisect.bisect_left(at, prior[1]) + 1] if prior[0] == line_index else ''):
+        return None  # "[שם פ"ג.]", "ברכות כ"ז: ... (שם)": a side is printed that this reading has lost
+    return ref
 
 
 def contextual_ibid_ref(linker, rr, content, start, end, antecedent, ref_factory, *, gap=None):
@@ -13004,7 +13018,7 @@ def _quoted_nowhere_else(ref, sides, lone_words=False) -> bool:
                and all(inside(normal) for normal, _ in found) for run in runs)
 
 
-def untitled_verse_ref(rr, ref, content: str, start: int, end: int, source_ref, previous_refs, ref_factory):
+def untitled_verse_ref(rr, ref, content: str, start: int, end: int, source_ref, previous_refs, ref_factory, older_refs=()):
     """The verse of a lone "(פסוק כ"ב)": the ref itself, a proven one, or False.
 
     Only the resolver's history chose its chapter, and it is often an older citation's
@@ -13013,6 +13027,9 @@ def untitled_verse_ref(rr, ref, content: str, start: int, end: int, source_ref, 
     the source comments on, or when the citation just before it is of that chapter.
     Otherwise verse N of the source's own book or of the previous citation's, when the
     words prove exactly one; else nothing is known.
+
+    ``older_refs``: the last citation, a few lines before or in the same list ("משלי י פסוק טו, ופסוק כ"). A book that goes
+    over one chapter, "נאמר בענין היובל בפסוק י", means that chapter, unless words that may be a verse's stand beside it.
     """
     if (ref_factory is None or not _is_tanakh_book(ref.index) or ref.is_range()
             or not re.fullmatch(r"[\s(\[]*[ובדלמ]{0,2}(?:פסוק|פס'|פסו')\s*[א-ת\"']{1,5}[\s)\],.]*",
@@ -13061,7 +13078,20 @@ def untitled_verse_ref(rr, ref, content: str, start: int, end: int, source_ref, 
         return None
     if not proven and ((book, chapter) in places or not places and (book, chapter) in near):
         return None
+    if proven:
+        return False
+    lead = _fp_plain(content[max(0, start - 60):start])
+    if (book, chapter) in near and re.search(r"(?:פסוק|פס'|פסו') [א-ת\"']{1,5}, ?$", lead):
+        return None  # "משלי י פסוק טו, ופסוק כ"
+    if not places and (not quotes or _VERSE_OF_THE_PASSAGE_RE.search(lead)) and any(
+            getattr(other, "sections", None) and (other.index.title, other.sections[0]) == (book, chapter)
+            for other in older_refs):
+        return None
     return False
+
+
+# "הנאמר קודם לכן [פסוק יא]", "בהמשך הפרשה, [בפסוק י]": of the passage discussed, whatever the words beside it are.
+_VERSE_OF_THE_PASSAGE_RE = re.compile(r"(?:קודם לכן|(?:בהמשך|בתחילת|בסוף) (?:הפרשה|הענין|הפרק)),?[\s(\[]*$")
 
 
 def _tanakh_chapter_exists_by(title, chapter, ref_factory) -> bool:
@@ -13853,6 +13883,21 @@ _THERE_LEAD_RE = re.compile(r"(?<![א-ת\"'])[ובכדמל]{0,2}(?:התם|שם)[
 _NO_OWN_SOURCE_RE = re.compile(r"[(\[][ ]*(?:[א-ת]{1,3}'?|[ובכדמל]{0,2}שם(?![א-ת\"'])[^()\[\]]*)[ ]*[)\]]")
 
 
+def _chapter_before_holds(lead, ref, tractate) -> bool:
+    """Whether a chapter of ``tractate`` that has the page ``ref`` is named right before it."""
+    words = lead.rstrip(' ([').split()[-7:]
+    at = max((i for i, word in enumerate(words[:-1]) if _PAREN_CHAPTER_WORD_RE.fullmatch(word)), default=None)
+    if at is None:
+        return False
+    try:
+        chapters = {book: chapters for book, _, chapters in _bavli_chapter_books()}.get(tractate, ())
+        table = _paren_chapter_table()
+    except ImportError:  # unit tests that run without Sefaria's library
+        return False
+    return _paren_chapter_named(words[at + 1:], table, lambda key: (
+        key[0] == tractate and key[1] < len(chapters) and chapters[key[1]][0].overlaps(ref))) is not None
+
+
 def own_tractate_page(ref, content: str, start: int, end: int, book_title, ref_factory, names=None, page_words=None):
     """The page of the book's own tractate that a bare address means, None (as resolved) or False.
 
@@ -13885,6 +13930,8 @@ def own_tractate_page(ref, content: str, start: int, end: int, book_title, ref_f
     before = lead[-200:]
     if _mentions_tractate(before + " | " + _fp_plain(content[end:end + 200])[:60], target["tractate"], names):
         return None
+    if not target["work"] and _chapter_before_holds(lead, ref, target["tractate"]):
+        return None  # "דדכוותה בפרק הדר עם הנכרי [ס"ט ע"ב]"
     if _THERE_LEAD_RE.search(lead):
         # "בפ' המדיר [כתובות ע"ב ע"א] ... כדתנן התם [ע"ז ע"א]": there is where the line cited last.
         there = lead if start <= 900 else _fp_plain(content[max(0, start - 3000):start])
@@ -14036,15 +14083,16 @@ def quoted_at_target(ref, content: str, start: int, end: int, stop=None) -> bool
 
 
 def other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book_title, previous_refs, ref_factory,
-                   stop=None):
+                   stop=None, older_refs=()):
     """None: ``ref`` stands; False: the address is of a work this one is not; or the work's Ref."""
     if getattr(ref, "index", None) is None or getattr(ref, "sections", None) is None:
         return None
-    other = _other_work_ref(rr, ref, content, start, end, source_ref, book_title, previous_refs, ref_factory)
+    other = _other_work_ref(rr, ref, content, start, end, source_ref, book_title, previous_refs, ref_factory, older_refs)
     return None if other is False and quoted_at_target(ref, content, start, end, stop) else other
 
 
-def _other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book_title, previous_refs, ref_factory):
+def _other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, book_title, previous_refs, ref_factory,
+                    older_refs=()):
     if responsa_code_misread(ref, content, start, end) or abbreviation_work_misread(
             rr, ref, content, start, end, source_ref, book_title) or ibid_side_misread(ref, content, start, end) or (
             cut_commentator_misread(ref, content, start, end)):
@@ -14063,7 +14111,7 @@ def _other_work_ref(rr, ref, content: str, start: int, end: int, source_ref, boo
     page = page_four_misread(ref if named is None else named, content, start, end, ref_factory)
     if page is not None or named is not None:
         return named if page is None else page
-    verse = untitled_verse_ref(rr, ref, content, start, end, source_ref, previous_refs, ref_factory)
+    verse = untitled_verse_ref(rr, ref, content, start, end, source_ref, previous_refs, ref_factory, older_refs)
     if verse is not None:
         return verse
     # Only a tractate its words prove: whether an unproved one is linked is tosefta_edition_ref's
@@ -16508,7 +16556,7 @@ def paren_chapter_daf_sites(content, table, alias_map):
 
 # Printed names of the second of two chapters that open alike, which Sefaria does not list.
 _PAREN_CHAPTER_OTHER_NAMES = {
-    'מי שאמר': ('Nazir', 3), 'הקומץ זוטא': ('Menachot', 1), 'המביא תניין': ('Gittin', 1), 'המביא תנינא': ('Gittin', 1), 'המביא בתרא': ('Gittin', 1)}
+    'מי שאמר': ('Nazir', 3), 'הדר עם הנכרי': ('Eruvin', 5), 'הקומץ זוטא': ('Menachot', 1), 'המביא תניין': ('Gittin', 1), 'המביא תנינא': ('Gittin', 1), 'המביא בתרא': ('Gittin', 1)}
 
 
 # "בהאי פירקין [דף נ"ז ע"א]", "בסוף מכילתין (סא.)": the chapter or the tractate that is explained.
@@ -21168,10 +21216,32 @@ def _pa_says_the_verse(owner, base) -> bool:
     return any(len(name) > 1 and any(verse[at:at + len(name)] == name for at in range(len(verse))) for name in names)
 
 
+# "על פי זה אמרתי פירוש המשנה (אבות פ"א מי"ד)" explains that mishnah; the Rambam's commentary is "בפירוש המשנה (...)", or
+# has his name before it. "היה קשה לרש"י דבמנחות (דף כ"ו) קתני" is what the Gemara says there.
+_PA_EXPLAINS_RE = re.compile(r"(?<![א-ת\"'])ו?(?:פירוש|פי') המשנה[^א-ת]*$")
+_PA_HARD_TO_HIM_RE = re.compile(r"(?<![א-ת])(?:קשה|קשיא|הוקשה|קשי') ל(?:רש\"י|תוס'|תוספות)(?: ז\"ל)?,? ד(?P<said>ב[א-ת']*)[^א-ת]*$")
+_PA_BY_THE_GEMARA_RE = re.compile(r"[^א-ת]*(?:על פי|עפ\"י|ע\"פ) (?:ה?גמרא|הגמ'|הש\"ס)(?![א-ת])")
+
+
+def _pa_not_his_text(bracket) -> bool:
+    """Whether the words at the bracket say that its address is not the text of the writer named before it."""
+    before = _pa_view(bracket.content[max(0, bracket.raw_open - 200):bracket.raw_open])[0]
+    if bracket.content.startswith('דב', bracket.raw_open):
+        before += bracket.content[bracket.raw_open:].split()[0]  # where the address begins with its tractate, "דבמנחות (דף כ"ו)"
+    explains, hard, names = _PA_EXPLAINS_RE.search(before), _PA_HARD_TO_HIM_RE.search(before), _pa_tractate_names()
+    return bool(explains is not None and re.search(r"רמב\"ם|ר\"מ", before[-90:]) is None
+                # but "קשה לתוס' דבכורות (...)" is Tosafot on Bekhorot
+                or hard is not None and hard['said'] not in names and (
+                    hard['said'][1:] in names or hard['said'] in ("במס'", 'במסכת', 'בפרק', "בפ'"))
+                # "רש"י [על פי הגמרא בסנהדרין יא א]"
+                or _PA_BY_THE_GEMARA_RE.match(_pa_view(bracket.content[bracket.raw_open:bracket.raw_close])[0]))
+
+
 def _pa_owned_ref(bracket, owner, base):
     """The owner's own text on the address ``base`` ("רש"י (שבת לא ע"א)" -> Rashi on Shabbat
     31a), or None when it is not proven or not in the library: then nothing is linked."""
-    if not getattr(owner, 'clear', False) or not owner.names or base is None or _pa_says_the_verse(owner, base):
+    if not getattr(owner, 'clear', False) or not owner.names or base is None or _pa_says_the_verse(owner, base) or (
+            _pa_not_his_text(bracket)):
         return None
     book = base.index.title
     talmud = bool(_bavli_tractate_itself(base.index))
@@ -26151,6 +26221,12 @@ def _pi_running_pages(content):
     return {f"{title} {_numeral(letters)}" for title, letters in numbers if _is_canonical_numeral(letters)}  # not "דף זה"
 
 
+def _pi_next_page(before, ref):
+    """"במשנה [יומא פ"ה:] ... [בזבחים שם] ... במשנה שם ... [שם פ"ו רע"א]": the leaf cited in the line, or the next."""
+    one, two = (_pi_commented_page(ref, None) if _bavli_tractate_itself(ref.index) else None for ref in (before, ref))
+    return bool(one and two and one[0] == two[0] and one[1] and two[1] and 0 <= two[1] - one[1] <= 1)
+
+
 def _pi_passed_over(ref, content):
     """Whether a page in running words, "עיין סוטה דף ט ע"א", stands between the place and a "(שם)" alone, which is then
     that page: words quoted before it are of the older place."""
@@ -26290,6 +26366,13 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
     def passed_over(ref, stop):
         return _pi_passed_over(ref, content[walk.read_to:stop])
 
+    def cited_page(mark):
+        """Whether the line has cited the leaf of ``mark`` before it: "<note>... (סוכה מא:) דכך נהגו</note> ... כדאמרי' (שם מא:)"."""
+        page = _pi_commented_page(mark.ref, ref_factory)
+        return page is not None and page[1] is not None and any(
+            one.end <= mark.start and one.ref is not None and (_pi_commented_page(one.ref, ref_factory) or ())[:2] == page[:2]
+            for one in marks)
+
     def proves_itself(mark, bracket):
         """Whether the words quoted beside a link are its target's; a "שם" in a footnote has no bracket."""
         return (_pi_proved(bracket, mark.ref) if bracket is not None else
@@ -26305,9 +26388,13 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         lone = bracket is not None and (_pi_alone(bracket) or _pi_opening(bracket) is not None and _pi_wordy(bracket))
         # "(סוטה פ"ב) ... (שם)", the first not linked: a "(שם)" alone is that address, not one the resolver recalls.
         other_page = lone and passed_over(mark.ref, mark.start)
+        if not otherwise and not lone and walk.after_note(mark.ref, line_index) and (
+                walk.note is not None or not walk.cites or cited_page(mark)):
+            return mark
         alone = other_page or lone and (bool(walk.place.beyond) or walk.place.unplaced)
         if walk.place.beyond or key is None or alone:
             if not otherwise and not other_page and (not alone and mark.ref.index.title in (walk.place.beyond or (walk.place.ref.index.title,))
+                                  or not alone and walk.place.line == line_index and _pi_next_page(walk.place.ref, mark.ref)
                                   or proves_itself(mark, bracket) or bracket is not None and _pi_on_the_code(bracket, mark.ref)):
                 return mark
             changed.append((mark, None))
@@ -26358,6 +26445,9 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
         if page[0] == walk.page[0]:
             same = page[1] is None or page[1] == walk.page[1] or _pi_unread(anchor[ibid.end():]) == 'other'
             return True if same else None
+        if any(one.ref is not None and one.end <= mark.start and one.ref.index.title == mark.ref.index.title
+               and _pi_commented_page(one.ref, ref_factory) == page for one in marks):
+            return None  # "הרשב"א (ב"ק טו., ותוס' סוכה נד:) ... [וכן הרשב"א שם]": where the line cites him
         between = _pa_view(content[walk.page[3]:mark.end])[0]
         named = any(title == page[0] for title, _ in _printed_tractates(between, _tractate_names()))
         return None if named or 'ד"ה' in anchor else False
@@ -26529,12 +26619,15 @@ class _PrintedWalk:
         self.verse = None  # the last place of Tanakh cited in the line
         self.elder = None  # the last page of the Gemara cited in the line before the tractate cited last
         self.page = None  # the last page cited in the line, of the Gemara or a commentary: (*_pi_commented_page, its end)
+        self.noted = None  # what the last note cited, while the text after it has cited nothing
+        self.cites = False  # whether the line has cited anything outside its notes
 
     def move(self, place, read_to):
         if (place is not None and self.place is not None and not self.place.unplaced
                 and (_pi_key(self.place.ref) or ('',))[0] == 'bavli' and place.ref.index.title != self.place.ref.index.title):
             self.elder = self.place
-        self.place, self.read_to = place, read_to
+        self.place, self.read_to, self.noted = place, read_to, None
+        self.cites = self.cites or self.note is None and place is not None and not place.unplaced and not place.beyond
         if place is not None and not place.unplaced and (_pi_key(place.ref) or ('',))[0] == 'tanakh':
             self.verse = place
 
@@ -26563,9 +26656,16 @@ class _PrintedWalk:
         named = self.place.doubt < 2 and between and names_another_work(between)
         return 2 if named else self.place.doubt
 
+    def after_note(self, ref, line):
+        """Whether the resolver's ``ref`` goes on from the note right before, with nothing cited in the text between:
+        "דכתיב<note>ויקרא כא, כא</note> מום בו ... דכתיב<note>שם, כב, ב</note>"."""
+        return (self.noted is not None and not self.noted.unplaced
+                and self.noted.line == line and self.noted.ref.index.title == ref.index.title)
+
     def enter(self, note, content):
         if note == self.note:
             return
+        noted = self.noted if self.note is None or self.place is self.inside else self.place
         if self.note is None:
             if self.place is not None:
                 self.place = self.place._replace(doubt=self.doubt(content, note[0]))
@@ -26580,7 +26680,7 @@ class _PrintedWalk:
         self.read_to = self.note[1] if note is None else note[0]
         if note is not None and self.place is not None:
             self.place = self.place._replace(doubt=max(self.place.doubt, 2))
-        self.note, self.inside = note, self.place
+        self.note, self.inside, self.noted = note, self.place, noted
 
 
 def _pi_notes(content):
