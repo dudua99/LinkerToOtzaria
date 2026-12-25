@@ -4250,6 +4250,7 @@ def process_batch(
                                         context_ref_factory, _bracket_lead(content, start)):
                 continue
             open_at = max(content.rfind('(', start, end), content.rfind('[', start, end))
+            open_at = start if open_at < 0 else open_at  # a running-text address has no bracket
             if has_non_bmp:
                 start, end, open_at = u16_at[start], u16_at[end], u16_at[open_at]
             touched = [at for at, record in enumerate(records[line_first_record:], line_first_record)
@@ -15756,7 +15757,22 @@ _PAREN_DAF_WIDE_PREFILTER_RE = re.compile(
 _PAREN_DAF_ADDED_PREFIX_RE = re.compile(r"(?<![א-ת\"'])([ושדכ]{0,2})(?:[\[(](?=.[\])])|(?=.  ))([בדלמכ])[\])]?[ ]*$")
 
 
-def paren_daf_sites(content, books, in_range):
+# "מבבא קמא דף כ"ז": the same address in running text (LinkerToOtzaria#49). Only with a printed "דף".
+_RUNNING_DAF_PREFILTER_RE = re.compile(rf'(?<![א-ת])דף[ \t]{{1,8}}{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])')
+
+
+def _running_daf_pattern(lookup):
+    alternation = '|'.join(
+        re.escape(alias).replace(r'\ ', r'[ \t]+').replace(r'\-', r'[ \t\-]+')
+        .replace('"', f'[{_FUSED_DAF_QUOTE}]').replace("'", "['׳]")
+        for alias in sorted(lookup, key=len, reverse=True))
+    return re.compile(
+        rf'(?<![א-ת{_FUSED_DAF_QUOTE}\'׳])(?P<prefix>ו?(?:[דכ]?[בדמ]|כ)?)(?P<mas>(?:מסכתא?|מס[\'׳])[ \t]*)?'
+        rf'(?P<name>{alternation})(?P<gap>,?[ \t]{{1,3}})(?P<open>)(?P<page>דף[ \t]{{1,3}})(?P<num>{_PAREN_DAF_NUMERAL})'
+        rf'(?![א-ת{_FUSED_DAF_QUOTE}])(?P<amud>{_PAREN_DAF_AMUD})?(?P<close>)')
+
+
+def paren_daf_sites(content, books, in_range, *, running=False):
     """Code-point (start, end, title, daf, side, lead) of each "<tractate> (<daf>)".
 
     ``books`` is ((title, aliases), ...); ``in_range(title, daf)`` says whether the
@@ -15764,12 +15780,19 @@ def paren_daf_sites(content, books, in_range):
     ``lead`` is :func:`_paren_daf_lead`'s (clause, chapter phrase, edge, doubt) for
     the caller's chapter, work and quotation checks. A bare number ("(ס"ד)", "(נא א)")
     is read too: :func:`_paren_daf_bare_number` says when it needs a quotation.
+    ``running`` adds "<tractate> דף <daf>" without brackets; the "שם" bookkeeping
+    does not ask for it.
     """
-    if '(' not in content and '[' not in content or not _PAREN_DAF_WIDE_PREFILTER_RE.search(content):
+    bracketed = bool(_PAREN_DAF_WIDE_PREFILTER_RE.search(content))
+    running = running and bool(_RUNNING_DAF_PREFILTER_RE.search(content))
+    if not bracketed and not running:
         return []
     regex, lookup, alias_map = _paren_daf_pattern(books)
+    matches = list(regex.finditer(content)) if bracketed else []
+    if running:
+        matches = sorted(matches + list(_running_daf_pattern(lookup).finditer(content)), key=re.Match.start)
     found = []
-    for match in regex.finditer(content):
+    for match in matches:
         title = lookup.get(re.sub(r'[\s\-]+', ' ', _plain_quotes(match['name'])).replace('”', '"'))
         if title is None:
             continue
@@ -16272,7 +16295,8 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
             plain, [(bisect.bisect_left(kept, left), bisect.bisect_left(kept, right)) for left, right in taken], ref_factory,
             linker=linker, source_title=source_title, source_ref=source_ref)
         return [(kept[start], kept[end - 1] + 1, ref) for start, end, ref in found]
-    if ref_factory is None or not _PAREN_DAF_WIDE_PREFILTER_RE.search(content):
+    if ref_factory is None or not (_PAREN_DAF_WIDE_PREFILTER_RE.search(content)
+                                   or _RUNNING_DAF_PREFILTER_RE.search(content)):
         return []
     content = _paren_daf_view(content)
     title_text = source_title or ''
@@ -16295,7 +16319,7 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
         chapters, ref = chapters_of.get(key[0], ()), _fused_daf_ref(key[0], daf, None, ref_factory)
         return ref is not None and (key[1] is None or key[1] < len(chapters) and chapters[key[1]][0].overlaps(ref))
     sites = [(start, end, title, None, daf, side, lead)
-             for start, end, title, daf, side, lead in paren_daf_sites(content, books, in_range)]
+             for start, end, title, daf, side, lead in paren_daf_sites(content, books, in_range, running=True)]
     named = paren_chapter_daf_sites(content, table, alias_map)
     # A name Sefaria lists for one chapter may open another's ("הזורק (דף עט:)" is Gittin's
     # "הזורק גט"): the chapter that holds the daf is looked for first.
@@ -16352,7 +16376,7 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
             if not -len(chapters) <= at < len(chapters) or not chapters[at][0].overlaps(ref):
                 doubt = True
         if chapter:
-            bracket = address[max(address.rfind('('), address.rfind('[')):]
+            bracket = address[max(address.rfind('('), address.rfind('['), 0):]
             number = _paren_daf_chapter_number(chapter, chapters)
             if number is not None:
                 if not chapters[number][0].overlaps(ref):
