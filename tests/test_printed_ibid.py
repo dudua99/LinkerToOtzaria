@@ -85,6 +85,35 @@ class Fixture(unittest.TestCase):
 
 
 class PageChainTest(Fixture):
+    def test_a_verse_is_not_recalled_past_headings_without_its_words(self):
+        """LinkerToOtzaria#47: "(שם)" of a manuscript, 120 headings after "ובאיוב כ"ט, ט"ז"; the resolver goes on for ever."""
+        def lines(gap, said):
+            return ['כדכתיב (ישעיה יז, ה) והיה כאסף', *['<h3>הלכה</h3>', 'סתם'] * gap, f'{said} (שם).']
+        def ner(text):
+            return [(0, 'ישעיה יז, ה', [('NAMED', 'ישעיה'), ('NUMBERED', 'יז, ה')], ['Isaiah 17:5']),
+                    (len(text) - 1, 'שם', [('IBID', 'שם')], ['Isaiah 17:5'])]
+        for gap, said, kept in ((0, 'ולא ידון בו כלל', True), (1, 'ולא ידון בו כלל', True), (2, 'ולא ידון בו כלל', False),
+                                (30, 'ולא ידון בו כלל', False), (2, 'שנאמר והיה כאסף קציר', True), (30, 'שנאמר והיה כאסף קציר', True)):
+            for size in (1, 3, 100):
+                with self.subTest(gap=gap, said=said, size=size):
+                    text = lines(gap, said)
+                    self.assertEqual([target for *_, target in self.book(text, ner(text), size)], ['Isaiah 17:5'] * (1 + kept))
+        # The distance is from the address, not from the "(שם)" before.
+        text = ['כדכתיב (ישעיה יז, ה) והיה כאסף', *['<h3>הלכה</h3>', 'ולא ידון בו (שם).'] * 4]
+        far = [(0, 'ישעיה יז, ה', [('NAMED', 'ישעיה'), ('NUMBERED', 'יז, ה')], ['Isaiah 17:5']), (2, 'שם', [('IBID', 'שם')], ['Isaiah 17:5'])]
+        for size in (1, 2, 100):
+            self.assertEqual(len(self.book(text, far, size)), 2)
+
+    def test_the_side_printed_beats_the_side_resolved(self):
+        """LinkerToOtzaria#46, through process_book; a "שם" goes on from the corrected page."""
+        lines = ['הנה (שבת לא ע"א) ועוד (שם)']
+        ner = [(0, 'שבת לא ע"א', [('NAMED', 'שבת'), ('NUMBERED', 'לא ע"א')], ['Shabbat 31b'])]
+        for quoted, expected in ((False, ['Shabbat 31a', 'Shabbat 31a']), (True, ['Shabbat 31b', 'Shabbat 31b'])):
+            with self.subTest(quoted=quoted), mock.patch.object(lb, '_tractate_names', lambda: {'שבת': 'Shabbat'}), \
+                    mock.patch.object(lb, '_paren_daf_quoted',
+                                      side_effect=lambda c, s, e, ref, stop: quoted and ref.normal() == 'Shabbat 31b'):
+                self.assertEqual(self.targets(*lines, ner=ner), expected)
+
     def test_forms_after_a_page(self):
         first = 'אמרו (שבת לא ע"א) דבר, ועוד '
         self.check((

@@ -16305,6 +16305,31 @@ def _whole_pages(text, names, caption=False):
     return pages
 
 
+def _printed_side_ref(ref, target, pages, content, start, end, stop, ref_factory):
+    """The printed side of a right daf that Sefaria opens at its other side, or None (LinkerToOtzaria#46).
+
+    "(שבת לא ע"א)" is never 31b, unless the words beside it are on 31b and not on 31a. "(דף כ.-כ:)" prints both
+    sides, and the period of "בשבת לא. ועוד" may end the sentence.
+    """
+    if target['work'] != target['tractate'] or not target['side'] or target['last'] not in (None, target['first']):
+        return None
+    daf = int(target['first'])
+    sides = {side for _, _, dafim, side in pages if dafim == {daf}}
+    if len(sides) != 1 or any(daf in dafim and len(dafim) > 1 for _, _, dafim, _ in pages):
+        return None
+    side, = sides
+    if side == {'a': 'א', 'b': 'ב'}[target['side']]:
+        return None
+    found = _amud_ref(target['work'], daf, side, ref_factory)
+    if found is None or not target_has_text(found):
+        return None
+    there = _paren_daf_quoted(content, start, end, found, stop)
+    if not there and (content[start:end].rstrip().endswith('.') and content[end:end + 1] not in tuple(')]')
+                      or _paren_daf_quoted(content, start, end, ref, stop)):
+        return None
+    return found
+
+
 def whole_page_ref(ref, content, start, end, stop, ref_factory, names=None):
     """The page printed whole in a record that Sefaria opens at another daf; False when it cannot be placed.
 
@@ -16351,7 +16376,9 @@ def whole_page_ref(ref, content, start, end, stop, ref_factory, names=None):
         # The daf is right. "פ"ק דע"ז דף ז.", never Sanhedrin 7a; "פ' ב"מ (כג.)", "בהפרה (נ"ג.)" name a chapter.
         gemara = None if tractate == target['tractate'] or not sure or re.search(
             _CHAPTER_NAMED_RE, text[:beside]) or len(dafim) > 1 else _amud_ref(tractate, *dafim, side, ref_factory)
-        return moved if gemara is not None and target_has_text(gemara) else None
+        if gemara is not None and target_has_text(gemara):
+            return moved
+        return _printed_side_ref(ref, target, pages, content, start, end, stop, ref_factory) if tractate == target['tractate'] else None
     if moved is not False and not sure and caption and ' on ' in target['work'] and (cited := _dh_cited_words(caption[0], 0))[0]:
         segment = _dh_segment_matches(moved.index.title, *dafim, side, cited[0], cited[2], ref_factory)[0]
         if segment is not None:  # "תוס' ב': ד"ה לפי": the caption is on that page

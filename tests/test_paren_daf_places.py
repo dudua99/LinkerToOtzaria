@@ -186,6 +186,38 @@ class PlaceTest(Case):
                 found = lb.printed_page_ref(DafRef(ref), text, start, start + len(anchor), DafRef, names)
                 self.assertEqual(found and found.normal(), expected)
 
+    def test_the_printed_side_of_a_right_daf(self):
+        """LinkerToOtzaria#46: a right daf at the other side is not the page printed, unless its own words are there."""
+        mock.patch.object(lb, 'target_has_text', return_value=True).start()
+        names = {'שבת': 'Shabbat', 'כתובות': 'Ketubot'}
+
+        def read(text, anchor, ref, quoted=()):
+            start = text.index(anchor)
+            with mock.patch.object(lb, '_paren_daf_quoted', side_effect=lambda c, s, e, r, stop: r.normal() in quoted):
+                found = lb.whole_page_ref(DafRef(ref), text, start, start + len(anchor), None, DafRef, names)
+            return found and found.normal()
+
+        for text, anchor, ref, expected in (
+                ('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31b', 'Shabbat 31a'),
+                ('הנה (שבת לא.) ועוד', 'שבת לא.', 'Shabbat 31b', 'Shabbat 31a'),
+                ('הנה (שבת לא:) ועוד', 'שבת לא:', 'Shabbat 31a', 'Shabbat 31b'),
+                ('הנה (שבת דף לא עמוד א) ועוד', 'שבת דף לא עמוד א', 'Shabbat 31b', 'Shabbat 31a'),
+                ('הנה בשבת ל"א ע"ב ועוד', 'בשבת ל"א ע"ב', 'Shabbat 31a', 'Shabbat 31b'),
+                ('פסק (כתובות שם יט.) דהלוה', 'כתובות שם יט.', 'Ketubot 19b', 'Ketubot 19a'),
+                ('ותנן (כתובות מב. נא.) אין', 'כתובות מב. נא.', 'Ketubot 51b', 'Ketubot 51a'),
+                # Both sides are printed, or the whole daf is linked, or the side is right.
+                ('עיין (שבת דף לא. - לא:) ועוד', 'שבת דף לא. - לא:', 'Shabbat 31a', None),
+                ('עיין (שבת דף לא. - לא:) ועוד', 'שבת דף לא. - לא:', 'Shabbat 31b', None),
+                ('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31', None),
+                ('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31a', None),
+                # The period may end the sentence.
+                ('כדאיתא בשבת לא. ועוד', 'בשבת לא.', 'Shabbat 31b', None)):
+            with self.subTest(text=text, ref=ref):
+                self.assertEqual(read(text, anchor, ref), expected)
+        self.assertIsNone(read('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31b', quoted=('Shabbat 31b',)))
+        self.assertEqual(read('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31b', quoted=('Shabbat 31a', 'Shabbat 31b')),
+                         'Shabbat 31a')
+
     def test_a_whole_page_is_never_added_to_the_place_before_it(self):
         """The number of a printed page was counted from the citation before it, or from the chapter beside it."""
         def page(text):  # "Tosafot on Shabbat 41a" too
