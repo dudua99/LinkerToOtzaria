@@ -21113,7 +21113,7 @@ _PA_ON_MISHNA_RE = re.compile(
 _PA_TALMUD_SPEECH_RE = re.compile(
     r"ו?[כדשמה]{0,3}(?:אמרינן|אמרי'|אמרי|אמרו|אמרם|אמרום|איתא|אית'|אי'|תנן|תנינן|תניא|תני'|תני|תנא|תנו|שנינו|גרסינן|גרסי'|גר'|"
     r"ילפינן|ילפי'|דרשינן|דרשי'|דרשו|דרשוהו|פריך|פרכינן|מקשינן|מקשי'|מייתי|אשכחן|מצינו|קתני|מסקינן|קיי\"ל|קי\"ל|קיימ\"ל|אמר|קאמר|"
-    r"אתמר|איתמר)"
+    r"אתמר|איתמר|קאמרינן|קאמרי'|משנינן|מ?יבעיא)|ו?כ?דמשני"
     r"|ו?[דכ]?(?:ת\"ר|ת\"ש|תנ\"ה|תנו רבנן)|ו?[דכשבמל]{0,2}(?:הא|הך|ההיא|התם)"
     r"|ו?[דכשבמלה]{0,3}(?:מאמר|מאמרם|מאמרי|מאמרז\"ל|מארז\"ל|אמרז\"ל|ארז\"ל|אחז\"ל|אז\"ל|חז\"ל|רז\"ל|חכז\"ל|חכמינו|חכמים|חכמי'|רבותינו|רבנן|חכמי)")
 # Abbreviations that name nobody, whatever letters precede them: "וכ"כ תוס'", "הקב"ה", "ועד"ז".
@@ -27466,14 +27466,24 @@ def _pr_sentence(text, stop):
 _PR_GEMARA_RE = re.compile(
     r"(?:.* )?(?:[ושדכ]{0,2}[בהמל]{0,2}(?:גמ'|גמרא|סוגיא|סוגיין)|[ושדכל]{0,2}ה(?:מקשן|מקשה|תרצן)"
     r"|[ובמדאכ]{0,2}הא ד(?:קאמר|קאמרינן|אמרינן|אמרי'|פריך|איתא|תנן|תניא))")
+# "כדאמרינן לעיל (דף נג:)", "דתנן לקמן (דף קכו:)", "במתני' לקמן (מ.)": the Talmud's voice (Otzaria/otzaria#6778).
+_PR_VOICE_RE = re.compile(
+    r"ו?(?:[דכמ]|כד|מד|דכד|להא ד)?ק?(?:אמרינן|אמרי'|אמר|תנן|תנינן|תניא|תני|תנא|איתא|גרסינן|גרסי'|פריך|פרכינן|מקשינן|משנינן|דרשינן|ילפינן|מסקינן"
+    r"|(?:מ?יבעיא|איבעיא) לן|קיי?\"ל)|ו?כ?דמשני"
+    r"|[ושדכ]{0,2}(?:[בהמל]|מה)?(?:מתני'|מתניתין|משנה|ברייתא|ש\"ס)")
+# "ועוד דהא לקמן (דף סד:) יליף בברייתא": the same, right after the bracket.
+_PR_VOICE_AFTER_RE = re.compile(
+    r"[)\] ]*ו?[דכ]?ק?(?:אמרינן|תנן|תניא|פריך|פרכינן|מקשינן|משנינן|דרשינן|ילפינן|יליף|מסיק|מסקינן|בעי|(?:מ?יבעיא|איבעיא) לן)(?![א-ת\"'])")
 
 
-def _gemara_says(words, title) -> bool:
-    """Whether the words right before "לקמן" say that it is the Gemara there, whoever brings it: of tractate ``title``,
-    if they name no other one."""
+def _gemara_says(words, title, after='') -> bool:
+    """Whether the words right before "לקמן", or those ``after`` its bracket, say that it is the Gemara there, whoever
+    brings it: of tractate ``title``, if they name no other one."""
     words = [_plain_quotes(word) for word in words]
-    if _PR_GEMARA_RE.fullmatch(' '.join(words[-2:])) is None:
-        return False
+    if _PR_GEMARA_RE.fullmatch(' '.join(words[-2:])) is None and _PR_VOICE_AFTER_RE.match(_plain_quotes(after)) is None:
+        size = next((size for size in (1, 2) if _PR_VOICE_RE.fullmatch(' '.join(words[-size:]))), None)
+        if size is None or words[-size - 1:-size] and _paren_daf_owned_word(words[-size - 1]):
+            return False  # "הרשב"א דאמר לקמן": his own words
     aliases = _pa_bavli_names(_fused_daf_books())[2]
     others = aliases[''] - aliases.get(title, frozenset())
     return not any(_paren_daf_other_tractate(word, others) for word in words)
@@ -27524,7 +27534,7 @@ def relative_page_citations(content, taken, ref_factory, position, *, linker=Non
             others = aliases[''] - aliases.get(title, frozenset())
             words = re.findall(r"[א-ת][א-ת\"']*", sentence)
             # "הקשה האו"ש דא"כ מאי פריך הגמ' לקמן (קמא:)": its own page, whoever asks.
-            if not _gemara_says(words, title) and (_pi_other_work_re().search(sentence) or any(
+            if not _gemara_says(words, title, text[close_at:close_at + 30]) and (_pi_other_work_re().search(sentence) or any(
                     _PR_BOOK_WORD_RE.fullmatch(word) or _paren_daf_other_tractate(word, others)
                     or is_self_writing(word) or _CITED_WRITING_RE.fullmatch(word) for word in words)) and _pa_bavli_quoted(bracket, base) < 2:
                 continue

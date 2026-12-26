@@ -383,6 +383,8 @@ All counts are of the last full run (2,831,110 records).
   the page is on the side the word names. A writer right before the word owns the page. A
   writer, a book or another tractate named earlier in the sentence needs the quotation, but `הקשה המהרי"ט בהא דקאמר לקמן`,
   `פריך הגמ' לקמן`, `ס"ד דהמקשן לקמן` say themselves that it is the Gemara's page, whoever asks from it (`_gemara_says`).
+  So does the Talmud's own voice right before the word or right after the bracket (otzaria#6778): `כדאמרינן לעיל (דף נג:)`,
+  `דתנן לקמן (דף קכו:)`, `במתני' לקמן (מ.)`, `לקמן (דף סד:) יליף`; not `הרשב"א דאמר לקמן`, nor with another tractate named.
   `בפירקין דלעיל (...)` keeps its own rules, `כמ"ש לקמן (...)` is the writer's own note, and a
   book named `X על מסכת Y` stays unplaced (`talmud_positions`).
 

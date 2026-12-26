@@ -818,6 +818,21 @@ class RelativePageTest(Fixture):
                 self.assertEqual(self.cites(f'{said} (דף צ:) דבר'), [('דף צ:', 'Shabbat 90b', 'below')])
                 self.assertEqual(self.cites(f'בסוטה {said} (דף צ:) דבר'), [])  # of that tractate
         self.assertEqual(self.cites("מאי פריך הגמ' ומה שכתב לקמן (דף צ:)"), [])
+        # otzaria#6778: the Talmud's own voice right before the word says it as well, whoever is named earlier.
+        for voice in ('כדאמרינן', 'וכדאמרינן', 'דאמרינן', "כדאמרי'", 'מדאמרינן', 'אמרינן', 'דאמר', 'דתנן', 'תנן', 'דתניא', 'כדאיתא',
+                      'איתא', "במתני'", 'המשנה', 'דקתני', 'כדפריך', 'כדמשני', 'דמיבעיא לן', 'דקי"ל', "מדקאמרי'", 'וכדדרשינן'):
+            with self.subTest(voice=voice):
+                self.assertEqual(self.cites(f'והקשה הרשב"א בזה מאי נפקא מינה {voice} לקמן (דף צ:) דבר'), [('דף צ:', 'Shabbat 90b', 'below')])
+                self.assertEqual(self.cites(f'בסוטה הקשה הרשב"א בזה מאי נפקא מינה {voice} לקמן (דף צ:) דבר'), [])
+        said = 'והקשה הרשב"א בזה מאי נפקא מינה דהא'
+        for after, kept in (('יליף בברייתא', 1), ('דרשינן מקרא', 1), ('בעי רב פלוני', 1), ('ופריך', 1), ('כתב דבר', 0), ('מפרש דבר', 0),
+                            ('דבר', 0), ('בעיקר הדבר', 0)):
+            with self.subTest(after=after):
+                self.assertEqual(len(self.cites(f'{said} לקמן (דף צ:) {after}')), kept)
+                self.assertEqual(self.cites(f'בסוטה {said} לקמן (דף צ:) {after}'), [])
+        for writers in ('כדאמרן', 'שאמרו', 'דכתב', 'כדפרישית', 'דפירש', 'הרשב"א דאמר', "התוס' דאמרינן", 'שהעליתי', 'סובר'):
+            with self.subTest(writers=writers):
+                self.assertEqual(self.cites(f'והקשה הרשב"א בזה מאי נפקא מינה {writers} לקמן (דף צ:) דבר'), [])
         self.assertEqual(self.cites('כדאמרינן לקמן (דף צ:)', None), [])
         self.assertEqual(self.cites('כדאמרינן לקמן (דף צ:)', rejected=[(9, 22)]), [])
         self.quoted = {'Shabbat 90b': 2}
