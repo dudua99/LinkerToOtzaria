@@ -2009,7 +2009,7 @@ class IbidContext:
     exposes the contract rather than silently making output batch-size dependent.
     """
 
-    IBID_STATE_SCHEMA = 10
+    IBID_STATE_SCHEMA = 11
 
     def __init__(self):
         self.initialized = False
@@ -2039,6 +2039,8 @@ class IbidContext:
         self.misread_place = None
         # (target or None,) of the source that closed the last passage: process_batch's closing_source.
         self.closing_source = None
+        # The line of the last linked address that is more than "(שם)" alone: process_batch's address_line.
+        self.address_line = None
 
     def state(self, book_key, batch_start: int, batch, shard_sha256: str) -> dict:
         """The whole cross-batch state, as normalized ref strings.
@@ -2091,6 +2093,7 @@ class IbidContext:
             "misread_place": None if self.misread_place is None else [
                 None if ref is None else ref.normal() for ref in self.misread_place],
             "closing_source": None if self.closing_source is None else list(self.closing_source),
+            "address_line": self.address_line,
         }
 
     def restore_state(self, state, ref_factory, book_key, batch_start, batch, shard_sha256) -> None:
@@ -2190,6 +2193,9 @@ class IbidContext:
             if not isinstance(closing, list) or len(closing) != 1 or not isinstance(closing[0], (str, type(None))):
                 raise RuntimeError("malformed closing source state")
             closing = tuple(closing)
+        address_line = state.get("address_line", -1)
+        if address_line is not None and (type(address_line) is not int or address_line < 0):
+            raise RuntimeError("malformed address line state")
         restored = state["history_restored"]
         if restored is None:
             restored = False
@@ -2224,6 +2230,7 @@ class IbidContext:
         self.printed_work = printed_work
         self.misread_place = misread
         self.closing_source = closing
+        self.address_line = address_line
         self.initialized = True
 
     @staticmethod
@@ -3012,12 +3019,14 @@ def process_batch(
     # (target or None when it has no link,) of the source that closed the last passage, "... .(פסחים ס"ו א')": see
     # closing_source_site.
     closing_source = getattr(ibid_context, "closing_source", None)
+    # The line of the last linked address that is more than "(שם)" alone: see recalled_past_headings.
+    address_line = getattr(ibid_context, "address_line", None)
     headings = sorted(set(heading_lines or ()).union(
         li for li, content, _ in batch if _BP_HEADING_LINE_RE.match(content or "")))
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
         # The last <hN> line at or before this one: a "שם" never reaches back across it.
-        at = bisect.bisect_right(headings, line_index) - 1
-        heading_line = headings[at] if at >= 0 else None
+        at_heading = bisect.bisect_right(headings, line_index) - 1
+        heading_line = headings[at_heading] if at_heading >= 0 else None
         if portion_context is not None and heading_line is not None and heading_line > portion_context[3]:
             portion_context = None
         if printed_place is not None and heading_line is not None and heading_line > printed_place.line:
@@ -4473,6 +4482,15 @@ def process_batch(
                     book_key=bk, line_index=line_index, start=start, end=end, target_ref=target, source_hash=src_hash)]
             records[line_first_record:] = [record for record in records[line_first_record:] if record not in inside] + keep
             closing_source = (keep[0].target_ref if len(keep) == 1 and keep[0].relative_direction is None else None,)
+        for record in sorted(records[line_first_record:], key=lambda one: one.start):
+            start, end = (record.start, record.end) if u16_at is None else (
+                bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end))
+            if _LONE_IBID_RE.fullmatch(_fp_plain(content[start:end])) is None:
+                address_line = line_index
+            elif (address_line is not None and at_heading - bisect.bisect_right(headings, address_line) >= 1
+                  and context_ref_factory is not None
+                  and recalled_past_headings(context_ref_factory(record.target_ref), content, start, end)):
+                records.remove(record)
     if ibid_context is not None:
         ibid_context.last_emitted_ref = last_ref
         ibid_context.previous_citation = previous
@@ -4486,6 +4504,7 @@ def process_batch(
         ibid_context.printed_work = printed_work
         ibid_context.misread_place = misread_place
         ibid_context.closing_source = closing_source
+        ibid_context.address_line = address_line
     if metrics is not None:
         finished = time.perf_counter()
         metrics.update({
@@ -4911,6 +4930,27 @@ def _inherits_sections(candidate, last_ref) -> bool:
         return False
     prefix = candidate_sections[:-1]
     return bool(prefix) and prefix == last_sections[:-1]
+
+
+_LONE_IBID_RE = re.compile(r"[\s(\[]*[ובדכמל]?שם[\s)\].,:;]*")
+
+
+def recalled_past_headings(ref, content: str, start: int, end: int) -> bool:
+    """Whether a "(שם)" alone, two headings or more after the last address, has nothing of the verse it is linked to.
+
+    Sefaria's history has no end: in "אחרית דבר" every "(שם)", a manuscript's reading, was Job 29:16, cited 120 chapters
+    before (LinkerToOtzaria#47). "וכל החיות היו בדמות בן אדם כמ"ש וזה מראיהן דמות אדם להנה (שם)" quotes Ezekiel 1:5: two
+    adjoining words are enough. A chapter or a whole work has no words to look for, and stays.
+    """
+    if not _is_tanakh_book(ref.index) or len(ref.sections) != 2:
+        return False
+    verse = [_skeleton_word(word) for word in _tanakh_ref_words(ref.normal())]
+    pairs = set(zip(verse, verse[1:]))
+    for side in (content[max(0, start - 300):start], content[end:end + 300]):
+        words = [_skeleton_word(word) for word in hebrew_quote_words(_QUOTE_HTML_TAG_RE.sub(' ', side))]
+        if pairs.intersection(zip(words, words[1:])):
+            return False
+    return True
 
 
 def _ibid_candidate(rr, last_ref):

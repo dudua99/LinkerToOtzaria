@@ -860,7 +860,10 @@ class StateTest(Fixture):
         for bad in ('Shabbat 31a', [], [1], ['Shabbat 31a', None]):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 lb.IbidContext().restore_state({**good, 'closing_source': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
-        for name in ('printed_place', 'misread_place', 'closing_source'):
+        for bad in (-1, '3', True):
+            with self.subTest(address_line=bad), self.assertRaises(RuntimeError):
+                lb.IbidContext().restore_state({**good, 'address_line': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
+        for name in ('printed_place', 'misread_place', 'closing_source', 'address_line'):
             missing = dict(good)
             del missing[name]
             with self.assertRaises(RuntimeError):

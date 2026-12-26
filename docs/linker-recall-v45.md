@@ -372,6 +372,12 @@ All counts are of the last full run (2,831,110 records).
   doubt, even where the NER found nothing. So does a line with a page printed onto its `ד`
   (`בסוטה דל"ג ע"ב`), which `fused_daf_citations` reads without a bracket.
 
+### "(שם)" alone, far from its address (`recalled_past_headings`, `tests/test_printed_ibid.py`)
+- The resolver's history has no end, so `(שם)` alone may recall a verse cited chapters before. Two headings or more after the
+  last linked address that is more than `(שם)` alone (`IbidContext.address_line`), a link to one verse needs two adjoining words
+  of it within 300 characters. In `אחרית דבר`, where `(שם)` is a manuscript, such links to Job 29:16 went on for 120 headings
+  (LinkerToOtzaria#47). A chapter or a whole work, `(שם)` after `ליקוטי מוהר"ן`, has no words to look for and stays.
+
 ### "לעיל", "לקמן" before a page (`relative_page_citations`, `tests/test_printed_ibid.py`)
 - `התוס' לקמן (דף ל"ח ע"א)` in a book on one tractate, at a line whose own page is known, when
   the page is on the side the word names. A writer right before the word owns the page. A
