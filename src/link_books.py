@@ -15799,22 +15799,38 @@ _PAREN_DAF_WIDE_PREFILTER_RE = re.compile(
 _PAREN_DAF_ADDED_PREFIX_RE = re.compile(r"(?<![א-ת\"'])([ושדכ]{0,2})(?:[\[(](?=.[\])])|(?=.  ))([בדלמכ])[\])]?[ ]*$")
 
 
-# "מבבא קמא דף כ"ז": the same address in running text (LinkerToOtzaria#49). Only with a printed "דף".
+# "מבבא קמא דף כ"ז": the same address in running text (LinkerToOtzaria#49). Without "דף" ("בכתובות ע"ט שאני בהמה",
+# "שבת לא ע"א", otzaria#8136) the number may be a chapter or an abbreviation: only the words beside it prove the page.
 _RUNNING_DAF_PREFILTER_RE = re.compile(rf'(?<![א-ת])דף[ \t]{{1,8}}{_PAREN_DAF_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])')
 
 
 _BRACKETED_RE = re.compile(r'\([^()\[\]]*\)?|\[[^()\[\]]*\]?')
 
 
-def _running_daf_pattern(lookup):
+_RUNNING_BARE_NUMERAL = (rf'(?:[א-ת]{{1,2}}{_PAREN_DAF_GERSHAYIM}[א-ת]|[א-ת][\'׳]'
+                         rf'|[א-ת]{{1,3}}(?=[ \t]{{0,3}},?[ \t]{{0,3}}(?:ע{_PAREN_DAF_GERSHAYIM}|עמוד[ \t])[אב]))')
+_RUNNING_BARE_PREFILTER_RE = re.compile(rf'[א-ת\'׳],?[ \t]{{1,3}}{_RUNNING_BARE_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])')
+
+
+@functools.lru_cache(maxsize=4)
+def _running_daf_pattern(books):
+    lookup = _paren_daf_pattern(books)[1]
     alternation = '|'.join(
         re.escape(alias).replace(r'\ ', r'[ \t]+').replace(r'\-', r'[ \t\-]+')
         .replace('"', f'[{_FUSED_DAF_QUOTE}]').replace("'", "['׳]")
         for alias in sorted(lookup, key=len, reverse=True))
     return re.compile(
         rf'(?<![א-ת{_FUSED_DAF_QUOTE}\'׳])(?P<prefix>ו?(?:[דכ]?[בדמ]|כ)?)(?P<mas>(?:מסכתא?|מס[\'׳])[ \t]*)?'
-        rf'(?P<name>{alternation})(?P<gap>,?[ \t]{{1,3}})(?P<open>)(?P<page>דף[ \t]{{1,3}})(?P<num>{_PAREN_DAF_NUMERAL})'
+        rf'(?P<name>{alternation})(?P<gap>,?[ \t]{{1,3}})(?P<open>)(?P<page>דף[ \t]{{1,3}})?'
+        rf'(?P<num>(?(page){_PAREN_DAF_NUMERAL}|{_RUNNING_BARE_NUMERAL}))'
         rf'(?![א-ת{_FUSED_DAF_QUOTE}])(?P<amud>{_PAREN_DAF_AMUD})?(?P<close>)')
+
+
+def _running_daf_matches(content, books):
+    if not (_RUNNING_DAF_PREFILTER_RE.search(content) or _RUNNING_BARE_PREFILTER_RE.search(content)):
+        return []
+    # an address inside brackets belongs to the bracket reader
+    return list(_running_daf_pattern(books).finditer(_BRACKETED_RE.sub(lambda bracket: ' ' * len(bracket[0]), content)))
 
 
 def paren_daf_sites(content, books, in_range, *, running=False):
@@ -15825,19 +15841,15 @@ def paren_daf_sites(content, books, in_range, *, running=False):
     ``lead`` is :func:`_paren_daf_lead`'s (clause, chapter phrase, edge, doubt) for
     the caller's chapter, work and quotation checks. A bare number ("(ס"ד)", "(נא א)")
     is read too: :func:`_paren_daf_bare_number` says when it needs a quotation.
-    ``running`` adds "<tractate> דף <daf>" without brackets; the "שם" bookkeeping
-    does not ask for it.
+    ``running`` adds "<tractate> דף <daf>" without brackets, and "<tractate> <daf>"
+    with the doubt 'quote'; the "שם" bookkeeping does not ask for it.
     """
     bracketed = bool(_PAREN_DAF_WIDE_PREFILTER_RE.search(content))
-    running = running and bool(_RUNNING_DAF_PREFILTER_RE.search(content))
-    if not bracketed and not running:
+    in_words = _running_daf_matches(content, books) if running else []
+    if not bracketed and not in_words:
         return []
     regex, lookup, alias_map = _paren_daf_pattern(books)
-    matches = list(regex.finditer(content)) if bracketed else []
-    if running:
-        # an address inside brackets belongs to the bracket reader above
-        plain = _BRACKETED_RE.sub(lambda bracket: ' ' * len(bracket[0]), content)
-        matches = sorted(matches + list(_running_daf_pattern(lookup).finditer(plain)), key=re.Match.start)
+    matches = sorted((list(regex.finditer(content)) if bracketed else []) + in_words, key=re.Match.start)
     found = []
     for match in matches:
         title = lookup.get(re.sub(r'[\s\-]+', ' ', _plain_quotes(match['name'])).replace('”', '"'))
@@ -15855,7 +15867,9 @@ def paren_daf_sites(content, books, in_range, *, running=False):
                                title, alias_map, bare_mas=bool(match['mas'] and not match['prefix']))
         if lead is None:
             continue
-        if _paren_daf_bare_number(match):
+        if not match['open'] and not match['page']:
+            lead = *lead[:3], 'quote'
+        elif _paren_daf_bare_number(match):
             if daf < 10 or '<sup' in match['gap']:
                 continue  # "(ז)": far more often a chapter or a note; "חולין <sup>(ס)</sup>" is a note's mark
             clause, chapter, edge, doubt = lead
@@ -16342,8 +16356,8 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
             plain, [(bisect.bisect_left(kept, left), bisect.bisect_left(kept, right)) for left, right in taken], ref_factory,
             linker=linker, source_title=source_title, source_ref=source_ref)
         return [(kept[start], kept[end - 1] + 1, ref) for start, end, ref in found]
-    if ref_factory is None or not (_PAREN_DAF_WIDE_PREFILTER_RE.search(content)
-                                   or _RUNNING_DAF_PREFILTER_RE.search(content)):
+    if ref_factory is None or not (_PAREN_DAF_WIDE_PREFILTER_RE.search(content) or _RUNNING_DAF_PREFILTER_RE.search(content)
+                                   or _RUNNING_BARE_PREFILTER_RE.search(content)):
         return []
     content = _paren_daf_view(content)
     title_text = source_title or ''
@@ -16358,6 +16372,8 @@ def paren_daf_citations(content, taken, ref_factory, *, linker=None, source_titl
     try:
         books, chapter_books, table = _fused_daf_books(), _bavli_chapter_books(), _paren_chapter_table()
     except ImportError:  # unit tests that run without Sefaria's library
+        return []
+    if not (_PAREN_DAF_WIDE_PREFILTER_RE.search(content) or _running_daf_matches(content, books)):
         return []
     chapters_of = {book: chapters for book, _, chapters in chapter_books}
     alias_map = _paren_daf_pattern(books)[2]

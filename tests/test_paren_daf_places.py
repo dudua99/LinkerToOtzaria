@@ -102,6 +102,25 @@ class PlaceTest(Case):
             self.assertEqual([target for _, target in self.cites("כדאמרינן בריש שבת (ד' ב') הכי")], ['Shabbat 2'])
             self.assertEqual([target for _, target in self.cites("כדאמרינן בשבת (ד' ג') הכי")], ['Shabbat 3'])
 
+    def test_a_page_in_running_words_without_its_word_needs_the_talmuds_words(self):
+        """otzaria#8136: "בכתובות ע"ט שאני בהמה דאיכא עורה" is that page by its words; a number alone may be a chapter."""
+        for text, target in (
+            ('וכן אמרו בכתובות ע"ט שאני בהמה דאיכא עורה', 'Ketubot 79'),
+            ('דהא דכתובות ע"ט ע"ב שאני בהמה', 'Ketubot 79b'),
+            ("כדאיתא בשבת ט' הלכתא", 'Shabbat 9'),
+            ('כדאיתא בשבת לא ע"א הלכתא', 'Shabbat 31a'),
+        ):
+            with self.subTest(text=text):
+                with mock.patch.object(lb, '_paren_daf_quoted', return_value=False):
+                    self.assertEqual(self.cites(text), [])
+                with mock.patch.object(lb, '_paren_daf_quoted', return_value=True):
+                    self.assertEqual([found for _, found in self.cites(text)], [target])
+        with mock.patch.object(lb, '_paren_daf_quoted', return_value=True):
+            for text in ('ועיין בכתובות של זהב', 'ובשבת לא יעשה מלאכה', 'ובשבת לא. ועוד', 'רש"י בכתובות ע"ט שאני',
+                         'בכתובות קצ"ט שאני', 'בכתובות פרק ע"ט'):
+                with self.subTest(text=text):
+                    self.assertEqual(self.cites(text), [])
+
     def test_the_way_the_line_prints_its_other_pages(self):
         """A writer whose side is a bare letter means daf 4b by "ד' ב'"; whose "ד'" is the word "דף" means daf 2."""
         for other, daf in (('סוכה (מ"ג א\')', 4), ('תוס\' סוכה מ"ג א\' ד"ה אינהו', 4), ('תוס\' סוכה מ"ג א\' בד"ה אינהו', 4), ('סוכה (ד\' א\')', 4),

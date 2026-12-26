@@ -22,7 +22,14 @@ class RunningDafTest(unittest.TestCase):
                          [('דזבחים דף ע\' ע"ב', 'Zevachim', 70, 'ב')])
 
     def test_no_page_word_or_no_page(self):
-        for line in ('מסכת בבא קמא כ"ז דינים', 'בבבא קמא דף אחד', 'בבא קמא דיני ממונות', 'זבחים הרבה דף'):
+        for line in ('בבבא קמא דף אחד', 'בבא קמא דיני ממונות', 'זבחים הרבה דף'):
+            self.assertEqual(sites(line), [], line)
+
+    def test_without_the_page_word_only_a_quotation_proves_it(self):
+        for line, daf, side in (('מסכת בבא קמא כ"ז דינים', 27, None), ("בזבחים ט' דבר", 9, None), ('בזבחים לא ע"א', 31, 'א')):
+            found = lb.paren_daf_sites(line, BOOKS, lambda title, daf: daf < 180, running=True)
+            self.assertEqual([(site[3], site[4], site[5][3]) for site in found], [(daf, side, 'quote')], line)
+        for line in ('זבחים לא נאכלין', 'זבחים של ציבור', 'זבחים לא.'):
             self.assertEqual(sites(line), [], line)
 
     def test_an_address_in_brackets_is_read_once(self):
