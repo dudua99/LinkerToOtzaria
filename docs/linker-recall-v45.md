@@ -75,8 +75,17 @@ which explains that mishnah, while `בפירוש המשנה (...)` is the Rambam
 Some works number their own simanim beside a tractate's name, or follow Mishneh Torah (`_PA_OWN_NUMBERS`): `חזו"א (ב"ק י ח)`,
 `קוב"ש (כתובות נד)`, `אור שמח (תרומות ד ב)` are no page and no mishnah, and an existing link there is dropped, unless a
 page or a mishnah is printed as such (`דף`, `ע"א`, `מ"ג`) in that very address, or the bracket holds a lone `טז.` (`בכורות כה. ה.` is siman and
-sub-siman). An existing link to a page also stays where the library
-lacks another owner's text on it. `חזו"א (יו"ד סי' פ"א)` is not the Shulchan Arukh.
+sub-siman). `חזו"א (יו"ד סי' פ"א)` is not the Shulchan Arukh.
+
+#### An owner whose text we do not have (decided policy, #48)
+
+`וכתב החשוקי חמד (ברכות ל ע"ב)`, where the library has no text of his on that page:
+
+- a link the resolver already made to the Gemara, `Berakhot 30b`, **stays**: it takes the reader to the page he writes on;
+- a **new** link is not made there, since the text does not show that the Gemara itself is cited.
+
+The two differ on purpose. This was decided on 27.12.2026 in answer to #48, which proposed to drop the existing link too.
+Changing it means changing `owned_address_ref`, this section and `test_an_owner_whose_text_is_not_here` together.
 
 `הרמב"ם (שבת ח. ד.)` is Mishneh Torah, Hilkhot Shabbat 8:4 (`_pa_rambam_halakhah`): the bare name with a chapter
 and a number is the code, whenever a tractate's name is also that of hilkhot and the code holds the place. It is the

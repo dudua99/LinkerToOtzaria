@@ -1113,6 +1113,7 @@ class OwnedAddressTest(Library):
             self.assertEqual(self.targets(lead + ' ({בראשית ו, ו=>Genesis 6:6})'), ['Genesis 6:6'], lead)
 
     def test_an_owner_whose_text_is_not_here(self):
+        """Decided policy (LinkerToOtzaria#48): the resolver's link to the base text stays."""
         self.assertEqual(self.targets('וכתב הספורנו ({בראשית ו, ו=>Genesis 6:6})'), ['Genesis 6:6'])
         self.assertEqual(self.targets('וכתב החשוקי חמד ({ברכות ל ע"ב=>Berakhot 30b})'), ['Berakhot 30b'])
 

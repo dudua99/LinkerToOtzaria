@@ -26186,7 +26186,8 @@ def owned_address_ref(ref, start, end, readings):
     """What an existing link to ``ref`` becomes where its address has an owner, as a new link there would.
 
     "וכתב רש"י (בראשית ו, ו)": Rashi on that verse. False: the numbers are not of ``ref``'s work, "חזו"א (ב"ק י ח)".
-    None: it stays, also where the library lacks the owner's text on the page.
+    None: it stays, also where the library lacks the owner's text on the page: decided policy, not an oversight
+    (LinkerToOtzaria#48; docs/linker-recall-v45.md, "An owner whose text we do not have").
     """
     touched = [reading for reading in readings if reading[0] < end and start < reading[1]]
     if len(touched) != 1 or not ref.sections:
