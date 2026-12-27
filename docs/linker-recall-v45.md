@@ -381,6 +381,11 @@ All counts are of the last full run (2,831,110 records).
   doubt, even where the NER found nothing. So does a line with a page printed onto its `ד`
   (`בסוטה דל"ג ע"ב`), which `fused_daf_citations` reads without a bracket.
 
+### A page in running words without "דף" (`_running_daf_matches`, `tests/test_running_daf.py`)
+- `בכתובות ע"ט שאני בהמה`, `דביצה ט"ו ע"א סנדל המסומר` (otzaria#8136): the number may be a chapter or an abbreviation, so the
+  page is linked only when words quoted beside it are on it. A number that counts what follows is no page (`סוכה ד' אמות`,
+  `סוכה ז' טפחים`): those words are on the page of that number too. In `גבי ע"ז בע"ז דף י"ט` the first pair is no address.
+
 ### "(שם)" alone, far from its address (`recalled_past_headings`, `tests/test_printed_ibid.py`)
 - The resolver's history has no end, so `(שם)` alone may recall a verse cited chapters before. Two headings or more after the
   last linked address that is more than `(שם)` alone (`IbidContext.address_line`), a link to one verse needs two adjoining words
