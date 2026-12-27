@@ -558,9 +558,17 @@ class NamedCommentaryTest(unittest.TestCase):
                 self.assertIn('ז"ל', guard.call_args.args[1])
 
     def test_a_neutral_relative_parenthesis_still_recovers(self):
-        records, guard = self.relative('כדאמרינן ', 'לעיל (דף ח.', blocked=False)
+        records, guard = self.relative('כמבואר ', 'לעיל (דף ח.', blocked=False)
         self.assertEqual([r.target_ref for r in records], ['Shabbat 8a'])
         guard.assert_called_once()
+
+    def test_the_talmuds_own_voice_is_gemara_whoever_is_named_before(self):
+        with mock.patch.object(lb, '_fused_daf_books', return_value=(('Shabbat', ('שבת',)), ('Yevamot', ('יבמות',)))):
+            records, guard = self.relative('לפי מה שכתב הרא"ש בזה כדאמרינן ', 'לעיל (דף ח.', blocked=True)
+            self.assertEqual([r.target_ref for r in records], ['Shabbat 8a'])
+            guard.assert_not_called()
+            records, _ = self.relative('ביבמות כדאמרינן ', 'לעיל (דף ח.', blocked=True)
+            self.assertEqual(records, [])
 
     def test_preexisting_whole_anchor_relative_forms_keep_their_behavior(self):
         records, guard = self.relative('כדאמרינן ', 'לעיל דף ח.', blocked=True)

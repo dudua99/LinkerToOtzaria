@@ -202,6 +202,9 @@ class EngineInvariantsTest(QuoteFixtures, unittest.TestCase):
         paren.ParenDafTest.setUp(self)
         QuoteFixtures.setUp(self)
         mock.patch.object(lb, "clause_names_elsewhere", return_value=False).start()
+        # Half of the verses are quoted by the generated lines, so "(שם)" past headings is both kept and withheld.
+        mock.patch.object(lb, "_tanakh_ref_words", side_effect=lambda normal: (
+            ("ועוד", "דבר", "אחר", "בזה") if int(re.findall(r"\d+", normal)[-1]) % 2 else ())).start()
         mock.patch.object(lb, "_bp_portion_text", side_effect=lambda normal: lb.bare_portion_words(
             "ויחי יעקב בארץ מצרים" if normal.startswith("Genesis 47:28") else VERSES.get(normal, ""))).start()
         mock.patch.object(lb, "_index_he_aliases", side_effect=lambda title: frozenset(
