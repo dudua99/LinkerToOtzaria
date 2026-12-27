@@ -15300,7 +15300,7 @@ def fused_daf_citations(content, taken, ref_factory):
 # no caption or writer right after the bracket. The bracket must print the page
 # ("דף"/"ד'") or an amud; a bare "(ז)" may be a note marker.
 _PAREN_DAF_GERSHAYIM = rf"(?:[{_FUSED_DAF_QUOTE}]|''|׳׳)"
-_PAREN_DAF_NUMERAL = rf'(?:[א-ת]{{1,2}}{_PAREN_DAF_GERSHAYIM}[א-ת]|[א-ת]{{1,3}}[\'׳]?)'
+_PAREN_DAF_NUMERAL = rf'(?:ד?[א-ת]{{1,2}}{_PAREN_DAF_GERSHAYIM}[א-ת]|[א-ת]{{1,3}}[\'׳]?)'
 _PAREN_DAF_AMUD = (rf'[ \t]{{0,8}}[.:]|[ \t]{{0,8}},?[ \t]{{0,8}}[רס]?ע{_PAREN_DAF_GERSHAYIM}[אב]'
                    rf'|(?:[ \t]{{1,8}}|[ \t]{{0,8}},[ \t]{{0,8}})עמוד[ \t]{{1,8}}[אב][\'׳]?'
                    rf'|[ \t]{{0,8}},[ \t]{{0,8}}[אב][\'׳]?|[ \t]{{1,8}}[אב](?:[\'׳]|(?=[ \t]{{0,8}}[)\]]))')
@@ -15847,7 +15847,7 @@ _RUNNING_DAF_PREFILTER_RE = re.compile(rf'(?<![א-ת])דף[ \t]{{1,8}}{_PAREN_DA
 _BRACKETED_RE = re.compile(r'\([^()\[\]]*\)?|\[[^()\[\]]*\]?')
 
 
-_RUNNING_BARE_NUMERAL = (rf'(?:[א-ת]{{1,2}}{_PAREN_DAF_GERSHAYIM}[א-ת]|[א-ת][\'׳]'
+_RUNNING_BARE_NUMERAL = (rf'(?:ד?[א-ת]{{1,2}}{_PAREN_DAF_GERSHAYIM}[א-ת]|ד?[א-ת][\'׳]'
                          rf'|[א-ת]{{1,3}}(?=[ \t]{{0,3}},?[ \t]{{0,3}}(?:ע{_PAREN_DAF_GERSHAYIM}|עמוד[ \t])[אב]))')
 _RUNNING_BARE_PREFILTER_RE = re.compile(rf'[א-ת\'׳],?[ \t]{{1,3}}{_RUNNING_BARE_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])')
 
@@ -15887,14 +15887,22 @@ def _running_daf_matches(content, books):
     return found
 
 
+_RUNNING_SECTION_RE = re.compile(r"[ \t,.:]{1,4}(?:אות|סי'|סימן|ס\"ק|סק\"?[א-ת]|הערה)(?![א-ת])")
+
+
 def _running_amud_proves(match, daf, side) -> bool:
     """Whether the amud printed after a number without "דף" makes it a page: "ל"ז ע"ב", and "ק"ט ב'" that no chapter reaches.
 
-    "בגיטין לא ע"א נאמן" may be "no single witness"."""
+    "בגיטין לא ע"א נאמן" may be "no single witness", "עירובין פ"א ב'" a chapter and its mishnah, and "שעורי ר' שמואל גיטין
+    ע' ע"ב אות שס"ד" is a place in that book."""
+    if _RUNNING_SECTION_RE.match(match.string, match.end()):
+        return False
+    if re.fullmatch(rf'ד{_PAREN_DAF_GERSHAYIM}ה', match['num']):
+        return False  # "ד"ה ע"א" may be a dibbur
     marked = re.search(rf"[{_FUSED_DAF_QUOTE}'׳]", match['num']) is not None
     if 'ע' in (match['amud'] or ''):
         return marked or side == 'ב' or match['num'] not in ('לא', 'על', 'עם')
-    return marked and daf > _PAREN_DAF_MAX_CHAPTERS and re.search('[אב]', match['amud'] or '') is not None
+    return marked and match['num'].removeprefix('ד')[:1] != 'פ' and daf > _PAREN_DAF_MAX_CHAPTERS and re.search('[אב]', match['amud'] or '') is not None
 
 
 def paren_daf_sites(content, books, in_range, *, running=False):
@@ -16781,6 +16789,8 @@ def _paren_daf_address(match, *, page_needed=True):
     if page_needed and not page and not amud:
         return None
     letters = _numeral_letters(match['num'])
+    if amud and letters[:1] == 'ד' and not match['num'].isalpha() and not _is_canonical_numeral(letters):
+        letters = letters[1:]  # "קידושין ד"נ ע"ב", "די"ט ע"א": "דף"
     if not _is_canonical_numeral(letters):
         return None
     if (letters == 'ד' and not page and amud and 'ע' in amud and 'עמוד' not in amud and (

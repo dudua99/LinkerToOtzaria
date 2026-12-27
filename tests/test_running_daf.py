@@ -39,6 +39,27 @@ class RunningDafTest(unittest.TestCase):
                                 ('בזבחים לא ע"ב', 31, 'ב'), ("זבחים ק\"ט ב' דבר", 109, 'ב'), ('זבחים ל"א, א. דבר', 31, 'א')):
             found = lb.paren_daf_sites(line, BOOKS, lambda title, daf: daf < 180, running=True)
             self.assertEqual([(site[3], site[4], site[5][3]) for site in found], [(daf, side, False)], line)
+        # "עירובין פ"א ב'" is chapter 1, mishnah 2; "שעורי ר' שמואל גיטין ע' ע"ב אות שס"ד" is a place in that book.
+        for line in ("זבחים פ\"א ב' דבר", "זבחים פ' א' דבר", 'זבחים ל"ז ע"ב אות שס"ד', "זבחים ל\"ז ע\"ב סי' ד'"):
+            found = lb.paren_daf_sites(line, BOOKS, lambda title, daf: daf < 180, running=True)
+            self.assertEqual([site[5][3] for site in found], ['quote'], line)
+        self.assertEqual([site[5][3] for site in lb.paren_daf_sites('זבחים פ"א ע"ב דבר', BOOKS, lambda title, daf: True, running=True)], [False])
+
+    def test_a_daf_marked_by_a_dalet_joined_to_its_number(self):
+        """"קידושין ד"נ ע"ב", "בחגיגה די"ט ע"א": the ד is "דף", for no numeral is written 4 and then 50."""
+        def read(address, opened='כן משמע בזבחים ', closed=' דבר'):
+            return [(site[3], site[4], site[5][3]) for site in lb.paren_daf_sites(
+                opened + address + closed, BOOKS, lambda title, daf: daf < 180, running=True)]
+        for address, daf, side in (('ד"נ ע"ב', 50, 'ב'), ('ד"ל ע"א', 30, 'א'), ('ד"י ע"א', 10, 'א'), ('ד"ג ע"ב', 3, 'ב'),
+                                   ('די"ט ע"א', 19, 'א'), ('דכ"ג ע"ב', 23, 'ב'), ('דפ"ב ע"א', 82, 'א'), ('דקי"ט ע"ב', 119, 'ב'),
+                                   ("דנ' ע\"ב", 50, 'ב'), ('דצ"ה א\'', 95, 'א'), ('דס"א סע"א', 61, 'א')):
+            self.assertEqual(read(address), [(daf, side, False)], address)
+            self.assertEqual([place[:2] for place in read(address, 'כן משמע בזבחים (', ') דבר')], [(daf, side)], address)
+        # A dibbur, a chapter and its mishnah, and a low number with a letter: only the words quoted beside them prove a page.
+        for address, daf in (('ד"ה ע"א', 5), ('דפ"ב א\'', 82), ('ד"ט א\'', 9)):
+            self.assertEqual(read(address), [(daf, 'א', 'quote')], address)
+        for address in ('ד"נ', 'ד"ה', 'דע"ב', 'די ע"א', 'דן ע"ב', 'דל ע"א'):  # no amud, or a word
+            self.assertNotIn(False, [place[2] for place in read(address)], address)
 
     def test_the_first_letter_of_the_next_word_is_no_amud(self):
         """"גיטין מ"ח, א"כ שפיר", "דף מ"ח, א"כ": the amud is not printed."""

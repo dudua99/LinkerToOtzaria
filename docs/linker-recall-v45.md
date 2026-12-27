@@ -383,7 +383,10 @@ All counts are of the last full run (2,831,110 records).
 
 ### A page in running words without "דף" (`_running_daf_matches`, `tests/test_running_daf.py`)
 - `בכתובות ע"ט שאני בהמה`, `דביצה ט"ו ע"א סנדל המסומר` (otzaria#8136): the number may be a chapter or an abbreviation, so the
-  page is linked only when words quoted beside it are on it. A number that counts what follows is no page (`סוכה ד' אמות`,
+  page is linked only when words quoted beside it are on it, or when a printed amud says that it is one: `פסחים ל"ז ע"ב`,
+  and `חולין ק"ט ב'` past the 24 chapters that a tractate may have. `זבחים פ"א ב'` (chapter 1, mishnah 2), `בגיטין לא ע"א`
+  (a single witness), `סוטה ד"ה ע"א` (a dibbur) still need the words, and `גיטין ע' ע"ב אות שס"ד` is a place in the book named
+  before it. A ד joined to a number that it cannot be part of is "דף": `קידושין ד"נ ע"ב`, `חגיגה די"ט ע"א`. A number that counts what follows is no page (`סוכה ד' אמות`,
   `סוכה ז' טפחים`): those words are on the page of that number too. In `גבי ע"ז בע"ז דף י"ט` the first pair is no address.
 
 ### "(שם)" alone, far from its address (`recalled_past_headings`, `tests/test_printed_ibid.py`)
