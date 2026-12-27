@@ -15852,6 +15852,12 @@ _RUNNING_BARE_NUMERAL = (rf'(?:[א-ת]{{1,2}}{_PAREN_DAF_GERSHAYIM}[א-ת]|[א-�
 _RUNNING_BARE_PREFILTER_RE = re.compile(rf'[א-ת\'׳],?[ \t]{{1,3}}{_RUNNING_BARE_NUMERAL}(?![א-ת{_FUSED_DAF_QUOTE}])')
 
 
+# "לריבועה של סוכה ד' אמות", "ומשך סוכה ז' טפחים", "נזיר ל' יום": the number counts, and that page has the words too.
+_RUNNING_COUNTED_RE = re.compile(
+    r"[ \t]{1,3}(?:אמות|אמה|טפחי[םן']|טפח|אצבעות|ימים|יום(?![ \t]+ה?כי?פור)|לילות|שעות|חד?שים|חודשים|חודש|שנים|שנה|שבועות|שבתות"
+    r"|פעמים|פרסאות|מילין|דינרי[םן']|זוזי?(?:ם|ן)?|סלעים|פרוטות|סאי[םן]|קבין|לוגי[םן]|דפנות|מלאכות|מלקות|ברכות|כוסות)(?![א-ת\"'])")
+
+
 @functools.lru_cache(maxsize=4)
 def _running_daf_pattern(books):
     lookup = _paren_daf_pattern(books)[1]
@@ -15870,7 +15876,14 @@ def _running_daf_matches(content, books):
     if not (_RUNNING_DAF_PREFILTER_RE.search(content) or _RUNNING_BARE_PREFILTER_RE.search(content)):
         return []
     # an address inside brackets belongs to the bracket reader
-    return list(_running_daf_pattern(books).finditer(_BRACKETED_RE.sub(lambda bracket: ' ' * len(bracket[0]), content)))
+    plain = _BRACKETED_RE.sub(lambda bracket: ' ' * len(bracket[0]), content)
+    pattern, found, at = _running_daf_pattern(books), [], 0
+    while match := pattern.search(plain, at):
+        if match['page'] or match['amud'] or not _RUNNING_COUNTED_RE.match(plain, match.end()):
+            found.append(match)
+        # "גבי ע"ז בע"ז דף י"ט": what looked like the number is the tractate of the next address
+        at = match.end() if match['page'] else max(match.end('name'), match.start() + 1)
+    return found
 
 
 def paren_daf_sites(content, books, in_range, *, running=False):

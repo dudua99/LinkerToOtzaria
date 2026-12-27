@@ -32,6 +32,21 @@ class RunningDafTest(unittest.TestCase):
         for line in ('זבחים לא נאכלין', 'זבחים של ציבור', 'זבחים לא.'):
             self.assertEqual(sites(line), [], line)
 
+    def test_a_number_that_counts_what_follows_is_no_page(self):
+        """"לריבועה של סוכה ד' אמות", "ומשך סוכה ז' טפחים", "נזיר ל' יום": the words are on that page too."""
+        for line in ("לריבועה של זבחים ד' אמות", "ומשך זבחים ז' טפחים", "זבחים ג' חדשים", "זבחים ל' יום", 'זבחים י"ב שעות'):
+            self.assertEqual(sites(line), [], line)
+        for line in ('זבחים י"ב ב\' אמות', 'זבחים דף ז\' טפחים', "זבחים ז' יום הכפורים", "זבחים ז' ימיו"):
+            self.assertEqual(len(sites(line)), 1, line)
+
+    def test_a_tractate_that_looks_like_a_number_does_not_hide_the_address_after_it(self):
+        """"גבי ע"ז בע"ז דף י"ט": "ע"ז בע"ז" is no address."""
+        books = (*BOOKS, ('Avodah Zarah', ('עבודה זרה', 'ע"ז')))
+        for line in ('גבי ע"ז בע"ז דף י"ט דשכרו', 'גבי ע"ז בע"ז י"ט דשכרו', 'גבי ע״ז ע״ז י״ט דשכרו'):
+            found = lb.paren_daf_sites(line, books, lambda title, daf: daf < 77, running=True)
+            self.assertEqual([(site[2], site[3]) for site in found], [('Avodah Zarah', 19)], line)
+        self.assertEqual(lb.paren_daf_sites('גבי ע"ז בע"ז י"ט דשכרו', (), lambda title, daf: True, running=True), [])
+
     def test_an_address_in_brackets_is_read_once(self):
         for line in ('אמרו (בבא קמא דף כ"ז) שם', 'אמרו [ראה מבבא קמא דף כ"ז] שם', 'אמרו (בבא קמא דף כ"ז'):
             self.assertLessEqual(len(sites(line)), 1, line)
