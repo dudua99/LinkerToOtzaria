@@ -26,11 +26,24 @@ class RunningDafTest(unittest.TestCase):
             self.assertEqual(sites(line), [], line)
 
     def test_without_the_page_word_only_a_quotation_proves_it(self):
-        for line, daf, side in (('מסכת בבא קמא כ"ז דינים', 27, None), ("בזבחים ט' דבר", 9, None), ('בזבחים לא ע"א', 31, 'א')):
+        for line, daf, side in (('מסכת בבא קמא כ"ז דינים', 27, None), ("בזבחים ט' דבר", 9, None), ('בזבחים לא ע"א', 31, 'א'),
+                                ("בזבחים י\"ב ב' דבר", 12, 'ב'), ('בזבחים כ"ז. דבר', 27, 'א')):
             found = lb.paren_daf_sites(line, BOOKS, lambda title, daf: daf < 180, running=True)
             self.assertEqual([(site[3], site[4], site[5][3]) for site in found], [(daf, side, 'quote')], line)
         for line in ('זבחים לא נאכלין', 'זבחים של ציבור', 'זבחים לא.'):
             self.assertEqual(sites(line), [], line)
+
+    def test_a_printed_amud_proves_the_page(self):
+        """"ש"ס ערוך כתובות ק"ו ע"א", "זבחים ק"ט ב'": no chapter; "בזבחים לא ע"א נאמן" may be one witness."""
+        for line, daf, side in (('בזבחים ל"ז ע"ב', 37, 'ב'), ('בזבחים ט\' ע"א דבר', 9, 'א'), ('בזבחים נ ע"א, דבר', 50, 'א'),
+                                ('בזבחים לא ע"ב', 31, 'ב'), ("זבחים ק\"ט ב' דבר", 109, 'ב'), ('זבחים ל"א, א. דבר', 31, 'א')):
+            found = lb.paren_daf_sites(line, BOOKS, lambda title, daf: daf < 180, running=True)
+            self.assertEqual([(site[3], site[4], site[5][3]) for site in found], [(daf, side, False)], line)
+
+    def test_the_first_letter_of_the_next_word_is_no_amud(self):
+        """"גיטין מ"ח, א"כ שפיר", "דף מ"ח, א"כ": the amud is not printed."""
+        for line in ('זבחים מ"ח, א"כ שפיר', 'זבחים דף מ"ח, א"כ שפיר', "זבחים דף מ\"ח, אם כן", "זבחים דף מ\"ח א'כ"):
+            self.assertEqual([found[2:] for found in sites(line)], [(48, None)], line)
 
     def test_a_number_that_counts_what_follows_is_no_page(self):
         """"לריבועה של סוכה ד' אמות", "ומשך סוכה ז' טפחים", "נזיר ל' יום": the words are on that page too."""

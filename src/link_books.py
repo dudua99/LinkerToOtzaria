@@ -15869,7 +15869,8 @@ def _running_daf_pattern(books):
         rf'(?<![א-ת{_FUSED_DAF_QUOTE}\'׳])(?P<prefix>ו?(?:[דכ]?[בדמ]|כ)?)(?P<mas>(?:מסכתא?|מס[\'׳])[ \t]*)?'
         rf'(?P<name>{alternation})(?P<gap>,?[ \t]{{1,3}})(?P<open>)(?P<page>דף[ \t]{{1,3}})?'
         rf'(?P<num>(?(page){_PAREN_DAF_NUMERAL}|{_RUNNING_BARE_NUMERAL}))'
-        rf'(?![א-ת{_FUSED_DAF_QUOTE}])(?P<amud>{_PAREN_DAF_AMUD})?(?P<close>)')
+        # "גיטין מ"ח, א"כ": the letter of the next word is no amud
+        rf'(?![א-ת{_FUSED_DAF_QUOTE}])(?P<amud>(?:{_PAREN_DAF_AMUD})(?:(?<=[.:])|(?![א-ת{_FUSED_DAF_QUOTE}\'׳])))?(?P<close>)')
 
 
 def _running_daf_matches(content, books):
@@ -15886,6 +15887,16 @@ def _running_daf_matches(content, books):
     return found
 
 
+def _running_amud_proves(match, daf, side) -> bool:
+    """Whether the amud printed after a number without "דף" makes it a page: "ל"ז ע"ב", and "ק"ט ב'" that no chapter reaches.
+
+    "בגיטין לא ע"א נאמן" may be "no single witness"."""
+    marked = re.search(rf"[{_FUSED_DAF_QUOTE}'׳]", match['num']) is not None
+    if 'ע' in (match['amud'] or ''):
+        return marked or side == 'ב' or match['num'] not in ('לא', 'על', 'עם')
+    return marked and daf > _PAREN_DAF_MAX_CHAPTERS and re.search('[אב]', match['amud'] or '') is not None
+
+
 def paren_daf_sites(content, books, in_range, *, running=False):
     """Code-point (start, end, title, daf, side, lead) of each "<tractate> (<daf>)".
 
@@ -15894,8 +15905,8 @@ def paren_daf_sites(content, books, in_range, *, running=False):
     ``lead`` is :func:`_paren_daf_lead`'s (clause, chapter phrase, edge, doubt) for
     the caller's chapter, work and quotation checks. A bare number ("(ס"ד)", "(נא א)")
     is read too: :func:`_paren_daf_bare_number` says when it needs a quotation.
-    ``running`` adds "<tractate> דף <daf>" without brackets, and "<tractate> <daf>"
-    with the doubt 'quote'; the "שם" bookkeeping does not ask for it.
+    ``running`` adds "<tractate> דף <daf>" without brackets, and "<tractate> <daf>",
+    with the doubt 'quote' unless its amud proves the page; the "שם" bookkeeping does not ask for it.
     """
     bracketed = bool(_PAREN_DAF_WIDE_PREFILTER_RE.search(content))
     in_words = _running_daf_matches(content, books) if running else []
@@ -15921,7 +15932,8 @@ def paren_daf_sites(content, books, in_range, *, running=False):
         if lead is None:
             continue
         if not match['open'] and not match['page']:
-            lead = *lead[:3], 'quote'
+            if not _running_amud_proves(match, daf, side):
+                lead = *lead[:3], 'quote'
         elif _paren_daf_bare_number(match):
             if daf < 10 or '<sup' in match['gap']:
                 continue  # "(ז)": far more often a chapter or a note; "חולין <sup>(ס)</sup>" is a note's mark

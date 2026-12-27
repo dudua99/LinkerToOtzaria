@@ -106,7 +106,6 @@ class PlaceTest(Case):
         """otzaria#8136: "בכתובות ע"ט שאני בהמה דאיכא עורה" is that page by its words; a number alone may be a chapter."""
         for text, target in (
             ('וכן אמרו בכתובות ע"ט שאני בהמה דאיכא עורה', 'Ketubot 79'),
-            ('דהא דכתובות ע"ט ע"ב שאני בהמה', 'Ketubot 79b'),
             ("כדאיתא בשבת ט' הלכתא", 'Shabbat 9'),
             ('כדאיתא בשבת לא ע"א הלכתא', 'Shabbat 31a'),
         ):
@@ -115,6 +114,9 @@ class PlaceTest(Case):
                     self.assertEqual(self.cites(text), [])
                 with mock.patch.object(lb, '_paren_daf_quoted', return_value=True):
                     self.assertEqual([found for _, found in self.cites(text)], [target])
+        with mock.patch.object(lb, '_paren_daf_quoted', return_value=False):  # a printed amud is a page
+            self.assertEqual([found for _, found in self.cites('דהא דכתובות ע"ט ע"ב שאני בהמה')], ['Ketubot 79b'])
+            self.assertEqual(self.cites('כתבו התוס\' כתובות ע"ט ע"ב שאני בהמה'), [])
         with mock.patch.object(lb, '_paren_daf_quoted', return_value=True):
             for text in ('ועיין בכתובות של זהב', 'ובשבת לא יעשה מלאכה', 'ובשבת לא. ועוד', 'רש"י בכתובות ע"ט שאני',
                          'בכתובות קצ"ט שאני', 'בכתובות פרק ע"ט'):
