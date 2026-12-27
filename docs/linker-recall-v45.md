@@ -119,6 +119,9 @@ A page printed whole decides in every record of a Talmud page and of its comment
 א' שם` was Yoma 79a. The record opens at the first page it prints, in the tractate printed beside it or the one its
 `שם` goes on with; without such evidence it is dropped. `caption_page_citation` looks for a `ד"ה` on the printed page
 (`תוס' גיטין ב: ד"ה עד` was Tosafot on 17b), and leaves the page where several there open so.
+A right daf that Sefaria opens at the side not printed moves there (`_printed_side_ref`). `(כ"ז א' ב')`, `(מז א וב)` print both
+sides: the whole daf, where Sefaria opened side b. In `(כא. ב)` the stop parts the daf from its side, b, unless the words beside
+it are on side a and not on b, as in `ראש השנה (טז. ב) למה תוקעין`.
 
 `פ"ב דגיטין [י"ט, ע"א]` was Gittin 59b: a Gemara record whose words end in a page and a side opens at that page
 (`printed_page_ref`). A bare `[ד' ס"ז, ע"א]` that Sefaria read as another number is dropped, since its tractate is
@@ -376,6 +379,9 @@ All counts are of the last full run (2,831,110 records).
   the addresses cited inside the passage or in its notes is the source. `(שם שם)`, `(שם שם ב')` and `(שם ל"ב ב')` are read from
   it too. After a source without a link (`(מ"ר)`) there is none, and before the first source the other rules stand. `דבר. (שם)`,
   after a space, is not read so.
+- `(במדבר יח, יט) ... כבבכורות כ"ו ב' ... (שם שם לב)`, `(שם לה לד)`: a chapter and a verse are no page of the Gemara, so a page
+  named on the way does not end the resolver's link to that very verse, or to a commentary on it (`_pi_prints_verse`). It ends
+  where another book of Scripture, which the resolver never saw, was cited after its own. `(שם יט א)` may be a page, and is left out.
 - `line_baseline.moves_ibid_context` flags every line with a bracket, and every line that names
   another work (the same `names_another_work`): such a line may move the place, or put it in
   doubt, even where the NER found nothing. So does a line with a page printed onto its `ד`
@@ -391,9 +397,10 @@ All counts are of the last full run (2,831,110 records).
 
 ### "(שם)" alone, far from its address (`recalled_past_headings`, `tests/test_printed_ibid.py`)
 - The resolver's history has no end, so `(שם)` alone may recall a verse cited chapters before. Two headings or more after the
-  last linked address that is more than `(שם)` alone (`IbidContext.address_line`), a link to one verse needs two adjoining words
+  last link that stands (`IbidContext.linked_line`), a link to one verse needs two adjoining words
   of it within 300 characters. In `אחרית דבר`, where `(שם)` is a manuscript, such links to Job 29:16 went on for 120 headings
-  (LinkerToOtzaria#47). A chapter or a whole work, `(שם)` after `ליקוטי מוהר"ן`, has no words to look for and stays.
+  (LinkerToOtzaria#47). In `אספקלריה` each commentator has a heading and a `(שם)` of his own, that goes on from the one before it:
+  those stay, and none goes on from a dropped one. A chapter or a whole work, `(שם)` after `ליקוטי מוהר"ן`, has no words to look for and stays.
 
 ### "לעיל", "לקמן" before a page (`relative_page_citations`, `tests/test_printed_ibid.py`)
 - `התוס' לקמן (דף ל"ח ע"א)` in a book on one tractate, at a line whose own page is known, when

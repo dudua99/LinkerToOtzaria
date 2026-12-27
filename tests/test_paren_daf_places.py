@@ -212,10 +212,21 @@ class PlaceTest(Case):
                 ('עיין (שבת דף לא. - לא:) ועוד', 'שבת דף לא. - לא:', 'Shabbat 31b', None),
                 ('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31', None),
                 ('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31a', None),
+                # "ב"מ כא. ב": the stop parts the daf from its side.
+                ('הנה (שבת לא. ב) ועוד', 'שבת לא. ב', 'Shabbat 31b', None),
+                ("הנה (שבת ל\"א. ב') ועוד", "שבת ל\"א. ב'", 'Shabbat 31b', None),
+                ('הנה (שבת לא. ב) ועוד', 'שבת לא. ב', 'Shabbat 31a', None),
+                ('הנה (שבת לא ע"א. ב\') ועוד', 'שבת לא ע"א. ב\'', 'Shabbat 31b', 'Shabbat 31a'),
+                # "ל"א א' ב'": both sides are the whole daf; 31a opens where it begins.
+                *((f'הנה (שבת {both}) ועוד', f'שבת {both}', f'Shabbat 31{side}', 'Shabbat 31' if side == 'b' else None)
+                  for both in ("ל\"א א' ב'", 'לא א, ב', 'לא א וב', 'לא א,ב', 'לא ע"א, ב\'', 'לא., ב') for side in 'ab'),
                 # The period may end the sentence.
                 ('כדאיתא בשבת לא. ועוד', 'בשבת לא.', 'Shabbat 31b', None)):
             with self.subTest(text=text, ref=ref):
                 self.assertEqual(read(text, anchor, ref), expected)
+        # "ראש השנה (טז. ב) למה תוקעין": the words beside it are on side a, so "ב" was no side.
+        self.assertEqual(read('הנה (שבת לא. ב) ועוד', 'שבת לא. ב', 'Shabbat 31b', quoted=('Shabbat 31a',)), 'Shabbat 31a')
+        self.assertIsNone(read('הנה (שבת לא. ב) ועוד', 'שבת לא. ב', 'Shabbat 31b', quoted=('Shabbat 31a', 'Shabbat 31b')))
         # "במשנה סוף מס' ב"ב (דף קעה ב)": the mishnah that opens on 175a and goes on to 175b is linked whole.
         def passage(text):
             return NS(normal=lambda: text, index=NS(title='Shabbat', categories=['Talmud', 'Bavli']))

@@ -98,11 +98,38 @@ class PageChainTest(Fixture):
                 with self.subTest(gap=gap, said=said, size=size):
                     text = lines(gap, said)
                     self.assertEqual([target for *_, target in self.book(text, ner(text), size)], ['Isaiah 17:5'] * (1 + kept))
-        # The distance is from the address, not from the "(שם)" before.
-        text = ['כדכתיב (ישעיה יז, ה) והיה כאסף', *['<h3>הלכה</h3>', 'ולא ידון בו (שם).'] * 4]
-        far = [(0, 'ישעיה יז, ה', [('NAMED', 'ישעיה'), ('NUMBERED', 'יז, ה')], ['Isaiah 17:5']), (2, 'שם', [('IBID', 'שם')], ['Isaiah 17:5'])]
-        for size in (1, 2, 100):
-            self.assertEqual(len(self.book(text, far, size)), 2)
+        # The distance is from the last link that stands: "ויאבק - ... (בראשית לב כה)", and under every commentator after it "(שם)".
+        def chain(*gaps):
+            text, ner = ['כדכתיב (ישעיה יז, ה) והיה כאסף'], [(0, 'ישעיה יז, ה', [('NAMED', 'ישעיה'), ('NUMBERED', 'יז, ה')], ['Isaiah 17:5'])]
+            for at, gap in enumerate(gaps):
+                text += [*['<h4>רש"י</h4>'] * gap, f'מפרש {"אבגדהו"[at]} ולא ידון בו (שם).']
+                ner.append((len(text) - 1, 'שם', [('IBID', 'שם')], ['Isaiah 17:5']))
+            return text, ner
+        for gaps, kept in (((1, 1, 1, 1), 5), ((1, 0, 1), 4), ((1, 2, 1, 1), 2), ((2, 1, 1), 1)):  # none goes on from a dropped one
+            for size in (1, 2, 100):
+                with self.subTest(gaps=gaps, size=size):
+                    text, ner = chain(*gaps)
+                    self.assertEqual(len(self.book(text, ner, size)), kept)
+
+    def test_a_chapter_and_verse_go_past_a_page_named_on_the_way(self):
+        """"כבבכורות כ"ו ב' ... (שם שם לב)" after "(במדבר יח, יט)": no page is a chapter and a verse."""
+        def second(line, anchor, target, first='כדכתיב (ויקרא כו, כג) ואם באלה'):
+            parts = [('IBID', 'שם'), *(('NUMBERED', word) for word in anchor.split()[1:])]
+            ner = [(0, 'ויקרא כו, כג', [('NAMED', 'ויקרא'), ('NUMBERED', 'כו, כג')], ['Leviticus 26:23']), (1, anchor, parts, [target])]
+            return [found for at, printed, found in self.book([first, line], ner) if at and printed == anchor]
+        page = 'כבמסכת סוטה דף ז ע"א דבר, ואין נותנים להם '
+        for anchor, target, kept in (('שם שם כז', 'Leviticus 26:27', True), ('שם כז כח', 'Leviticus 27:28', True),
+                                     ('שם כז כח', 'Leviticus 26:28', False)):  # not what is printed
+            with self.subTest(anchor=anchor, target=target):
+                self.assertEqual(second(f'{page}({anchor}) דבר', anchor, target), [target] * kept)
+        # Another book of Scripture, which the resolver never saw, was cited after its own.
+        self.assertEqual(second(f'ונאמר (ישעיה יז, ו) {page}(שם כז כח) דבר', 'שם כז כח', 'Leviticus 27:28'), [])
+
+    def test_a_lone_ibid_after_both_sides_of_a_page(self):
+        lines = ['הנה (שבת לא א\' ב\') דבר', 'ועוד דבר (שם) דבר']
+        ner = [(0, "שבת לא א' ב'", [('NAMED', 'שבת'), ('NUMBERED', "לא א' ב'")], ['Shabbat 31b']), (1, 'שם', [('IBID', 'שם')], ['Shabbat 31b'])]
+        with mock.patch.object(lb, '_tractate_names', lambda: {'שבת': 'Shabbat'}), mock.patch.object(lb, '_paren_daf_quoted', return_value=False):
+            self.assertEqual(self.targets(*lines, ner=ner), ['Shabbat 31', 'Shabbat 31'])
 
     def test_the_side_printed_beats_the_side_resolved(self):
         """LinkerToOtzaria#46, through process_book; a "שם" goes on from the corrected page."""
@@ -913,9 +940,9 @@ class StateTest(Fixture):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 lb.IbidContext().restore_state({**good, 'closing_source': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
         for bad in (-1, '3', True):
-            with self.subTest(address_line=bad), self.assertRaises(RuntimeError):
-                lb.IbidContext().restore_state({**good, 'address_line': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
-        for name in ('printed_place', 'misread_place', 'closing_source', 'address_line'):
+            with self.subTest(linked_line=bad), self.assertRaises(RuntimeError):
+                lb.IbidContext().restore_state({**good, 'linked_line': bad}, ref_factory, BOOK, 0, rows, 'd' * 64)
+        for name in ('printed_place', 'misread_place', 'closing_source', 'linked_line'):
             missing = dict(good)
             del missing[name]
             with self.assertRaises(RuntimeError):

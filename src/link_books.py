@@ -2039,8 +2039,8 @@ class IbidContext:
         self.misread_place = None
         # (target or None,) of the source that closed the last passage: process_batch's closing_source.
         self.closing_source = None
-        # The line of the last linked address that is more than "(שם)" alone: process_batch's address_line.
-        self.address_line = None
+        # The line of the last link that stands: process_batch's linked_line.
+        self.linked_line = None
 
     def state(self, book_key, batch_start: int, batch, shard_sha256: str) -> dict:
         """The whole cross-batch state, as normalized ref strings.
@@ -2093,7 +2093,7 @@ class IbidContext:
             "misread_place": None if self.misread_place is None else [
                 None if ref is None else ref.normal() for ref in self.misread_place],
             "closing_source": None if self.closing_source is None else list(self.closing_source),
-            "address_line": self.address_line,
+            "linked_line": self.linked_line,
         }
 
     def restore_state(self, state, ref_factory, book_key, batch_start, batch, shard_sha256) -> None:
@@ -2193,9 +2193,9 @@ class IbidContext:
             if not isinstance(closing, list) or len(closing) != 1 or not isinstance(closing[0], (str, type(None))):
                 raise RuntimeError("malformed closing source state")
             closing = tuple(closing)
-        address_line = state.get("address_line", -1)
-        if address_line is not None and (type(address_line) is not int or address_line < 0):
-            raise RuntimeError("malformed address line state")
+        linked_line = state.get("linked_line", -1)
+        if linked_line is not None and (type(linked_line) is not int or linked_line < 0):
+            raise RuntimeError("malformed linked line state")
         restored = state["history_restored"]
         if restored is None:
             restored = False
@@ -2230,7 +2230,7 @@ class IbidContext:
         self.printed_work = printed_work
         self.misread_place = misread
         self.closing_source = closing
-        self.address_line = address_line
+        self.linked_line = linked_line
         self.initialized = True
 
     @staticmethod
@@ -3019,8 +3019,8 @@ def process_batch(
     # (target or None when it has no link,) of the source that closed the last passage, "... .(פסחים ס"ו א')": see
     # closing_source_site.
     closing_source = getattr(ibid_context, "closing_source", None)
-    # The line of the last linked address that is more than "(שם)" alone: see recalled_past_headings.
-    address_line = getattr(ibid_context, "address_line", None)
+    # The line of the last link that stands: see recalled_past_headings.
+    linked_line = getattr(ibid_context, "linked_line", None)
     headings = sorted(set(heading_lines or ()).union(
         li for li, content, _ in batch if _BP_HEADING_LINE_RE.match(content or "")))
     for (line_index, content, context_ref), context_object, doc in zip(batch, context_objects, docs):
@@ -4485,12 +4485,13 @@ def process_batch(
         for record in sorted(records[line_first_record:], key=lambda one: one.start):
             start, end = (record.start, record.end) if u16_at is None else (
                 bisect.bisect_left(u16_at, record.start), bisect.bisect_left(u16_at, record.end))
-            if _LONE_IBID_RE.fullmatch(_fp_plain(content[start:end])) is None:
-                address_line = line_index
-            elif (address_line is not None and at_heading - bisect.bisect_right(headings, address_line) >= 1
-                  and context_ref_factory is not None
-                  and recalled_past_headings(context_ref_factory(record.target_ref), content, start, end)):
+            if (linked_line is not None and at_heading - bisect.bisect_right(headings, linked_line) >= 1
+                    and _LONE_IBID_RE.fullmatch(_fp_plain(content[start:end])) is not None
+                    and context_ref_factory is not None
+                    and recalled_past_headings(context_ref_factory(record.target_ref), content, start, end)):
                 records.remove(record)
+            else:
+                linked_line = line_index
     if ibid_context is not None:
         ibid_context.last_emitted_ref = last_ref
         ibid_context.previous_citation = previous
@@ -4504,7 +4505,7 @@ def process_batch(
         ibid_context.printed_work = printed_work
         ibid_context.misread_place = misread_place
         ibid_context.closing_source = closing_source
-        ibid_context.address_line = address_line
+        ibid_context.linked_line = linked_line
     if metrics is not None:
         finished = time.perf_counter()
         metrics.update({
@@ -4936,10 +4937,11 @@ _LONE_IBID_RE = re.compile(r"[\s(\[]*[ובדכמל]?שם[\s)\].,:;]*")
 
 
 def recalled_past_headings(ref, content: str, start: int, end: int) -> bool:
-    """Whether a "(שם)" alone, two headings or more after the last address, has nothing of the verse it is linked to.
+    """Whether a "(שם)" alone, two headings or more after the last link, has nothing of the verse it is linked to.
 
     Sefaria's history has no end: in "אחרית דבר" every "(שם)", a manuscript's reading, was Job 29:16, cited 120 chapters
-    before (LinkerToOtzaria#47). "וכל החיות היו בדמות בן אדם כמ"ש וזה מראיהן דמות אדם להנה (שם)" quotes Ezekiel 1:5: two
+    before (LinkerToOtzaria#47). In "אספקלריה" each commentator has a heading, and a "(שם)" that goes on from the one before
+    it: the distance is from the last link that stands, and none goes on from a dropped one. "וכל החיות היו בדמות בן אדם כמ"ש וזה מראיהן דמות אדם להנה (שם)" quotes Ezekiel 1:5: two
     adjoining words are enough. A chapter or a whole work has no words to look for, and stays.
     """
     if not _is_tanakh_book(ref.index) or len(ref.sections) != 2:
@@ -16309,8 +16311,14 @@ _PAGED_TARGET_RE = re.compile(
     r"(?P<work>(?:.+ on |Rif )?(?P<tractate>.+?)) (?P<first>\d+)(?P<side>[ab])?(?::[\d:]+)?(?:-(?:(?P<last>\d+)[ab])?[\d:]*)?")
 
 
+# After a page: "כא. ב", whose stop parts the daf from its side, and "כ"ז א' ב'", "מז א וב", "ז., ב", which print both sides.
+_STOP_THEN_SIDE_RE = re.compile(r"[ ]?ב'?(?![א-ת\"'])")
+_BOTH_SIDES_RE = re.compile(r"(?:[ ]*,[ ]*|[ ]+)ו?ב'?(?![א-ת\"'])")
+
+
 def _whole_pages(text, names, caption=False):
-    """[(start, end of its daf, dafim it can be, side)] of the whole pages printed in ``text``; ``caption``: a ד"ה follows it."""
+    """[(start, end of its daf, dafim it can be, side, more)] of the whole pages printed in ``text``; ``caption``: a ד"ה
+    follows it; ``more``: 'stop' for "כא. ב", 'both' for "כ"ז א' ב'"."""
     pages, at = [], 0
     while (match := _WHOLE_PAGE_RE.search(text, at)) is not None:
         lead, daf, at = text[:match.start()], match['daf'], match.end('daf')
@@ -16333,7 +16341,12 @@ def _whole_pages(text, names, caption=False):
         dafim = {_numeral(letters)}
         if re.fullmatch("[ובדמל]?ד'", daf) and not match['word']:  # the number four, or the word "דף"
             dafim |= {70 + _GEMATRIA[side]} if match['amud'] == 'ע"' else {_GEMATRIA[side]} if match['letter'] else set()
-        pages.append((match.start(), at, dafim, side))
+        more = None
+        if match['mark'] == '.' and _STOP_THEN_SIDE_RE.match(text, match.end()):
+            side, more = 'ב', 'stop'
+        elif side == 'א' and _BOTH_SIDES_RE.match(text, match.end()):
+            more = 'both'
+        pages.append((match.start(), at, dafim, side, more))
         at = match.end()
     return pages
 
@@ -16342,15 +16355,24 @@ def _printed_side_ref(ref, target, pages, content, start, end, stop, ref_factory
     """The printed side of a right daf that Sefaria opens at its other side, or None (LinkerToOtzaria#46).
 
     "(שבת לא ע"א)" is never 31b, unless the words beside it are on 31b and not on 31a. "(דף כ.-כ:)" prints both
-    sides, the period of "בשבת לא. ועוד" may end the sentence, and a mishnah at 175a:10-175b:5 is on both.
+    sides, the period of "בשבת לא. ועוד" may end the sentence, and a mishnah at 175a:10-175b:5 is on both. "(כ"ז א' ב')"
+    that opens at side b is the whole daf. In "(כא. ב)" the "ב" is the side, unless the words beside it are on side a.
     """
     if target['work'] != target['tractate'] or not target['side'] or target['last']:
         return None
     daf = int(target['first'])
-    sides = {side for _, _, dafim, side in pages if dafim == {daf}}
-    if len(sides) != 1 or any(daf in dafim and len(dafim) > 1 for _, _, dafim, _ in pages):
+    sides = {(side, more) for _, _, dafim, side, more in pages if dafim == {daf}}
+    if len(sides) != 1 or any(daf in dafim and len(dafim) > 1 for _, _, dafim, *_ in pages):
         return None
-    side, = sides
+    (side, more), = sides
+    if more == 'stop':
+        side = {'a': 'ב', 'b': 'א'}[target['side']]
+        found = _amud_ref(target['work'], daf, side, ref_factory)
+        return found if found is not None and target_has_text(found) and _paren_daf_quoted(
+            content, start, end, found, stop) and not _paren_daf_quoted(content, start, end, ref, stop) else None
+    if more == 'both' and target['side'] == 'b':
+        whole = _fused_daf_ref(target['work'], daf, None, ref_factory)
+        return whole if whole is not None and target_has_text(whole) else None
     if side == {'a': 'א', 'b': 'ב'}[target['side']]:
         return None
     found = _amud_ref(target['work'], daf, side, ref_factory)
@@ -16393,17 +16415,17 @@ def whole_page_ref(ref, content, start, end, stop, ref_factory, names=None):
         return None
     tractate = target['tractate']
     sure = _IBID_PAGE_RE.search(text) is not None and not re.search(r"(?<![א-ת\"'])[א-י], ?$", text[:pages[0][0]])  # "שם [ב, מב:]": a volume
-    (at, _, dafim, side), before = pages[0], text[:pages[0][0]]
+    (at, _, dafim, side, _), before = pages[0], text[:pages[0][0]]
     if named:
         beside, tractate = named[0]
-        at, _, dafim, side = next((page for page in pages if page[0] >= beside), pages[-1])
+        at, _, dafim, side, _ = next((page for page in pages if page[0] >= beside), pages[-1])
         sure = at >= beside and _MARKED_PAGE_AFTER_NAME_RE.fullmatch(re.sub('[^א-ת"\', ]|[בד]?ש"ס', ' ', text[beside:at])) is not None
         before = before[:beside].rpartition(' ')[0] + before[beside:]  # "ע"ז עד ב": no 77
     first, last = int(target['first']), int(target['last'] or target['first'])
     moved = _amud_ref(target['work'][:-len(target['tractate'])] + tractate, *dafim, side, ref_factory) if len(dafim) == 1 else None
     if moved is None or not target_has_text(moved):
         moved = False
-    if any(first <= daf <= last for _, _, dafim, _ in pages for daf in dafim) or any(
+    if any(first <= daf <= last for _, _, dafim, *_ in pages for daf in dafim) or any(
             _is_canonical_numeral(word) and _numeral(word) in (first, last)
             for word in re.findall('[א-ת]+', re.sub(r"(?<!דף )(?<![א-ת\"'])[א-ת]{0,2}פ\"[א-ת]|[\"']", '', before))):
         # The daf is right. "פ"ק דע"ז דף ז.", never Sanhedrin 7a; "פ' ב"מ (כג.)", "בהפרה (נ"ג.)" name a chapter.
@@ -26629,6 +26651,18 @@ def _pi_printed_otherwise(bracket, ref):
     return False
 
 
+def _pi_prints_verse(bracket, ref):
+    """Whether "(שם לה לד)", "(שם שם לב)" prints the chapter and verse of ``ref``, in Tanakh or a commentary on it. No page
+    of the Gemara is printed so: "(שם לה ב)", "(שם שם ב)" may be the side."""
+    opening, sections = _pi_opening(bracket), list(getattr(ref, 'sections', ()))
+    if opening is None or len(sections) < 2 or sections[1] <= 2 or 'Tanakh' not in (
+            getattr(ref.index, 'categories', None) or ())[:1]:
+        return False
+    wanted = sections[1:2] if opening['again'] else sections[:2]
+    words = [_numeral_letters(word) for word in re.findall(r"[א-ת\"']+", bracket.text[opening.end():bracket.close])]
+    return len(words) <= len(wanted) + 1 and [_numeral(word) for word in words if _is_canonical_numeral(word)][:len(wanted)] == wanted
+
+
 _PI_CHAPTER_WORD_RE = re.compile(r"[ ,]*(פרק|פ') ?[א-ת\"']+[ .,]*")
 
 
@@ -27172,6 +27206,12 @@ def printed_ibid_citations(content, marks, place, ref_factory, *, line_index=0, 
             # "בירושלמי [פ"ב דנדה] ... [שם בד' כ"א]": the page is of the same tractate.
             stands = (mark.ref.index.title in (walk.place.ref.index.title, key[0] == 'mishnah' and key[2])
                       or bracket is not None and _pi_proved(bracket, mark.ref))
+        if not stands and bracket is not None and key[0] == 'bavli' and _pi_prints_verse(bracket, mark.ref):
+            # "(במדבר יח, יט) ... כבבכורות כ"ו ב' ... (שם שם לב)": the verse cited before the page named on the way, unless
+            # another book of Scripture was cited that the resolver never saw.
+            books = {mark.ref.index.title, *(getattr(mark.ref.index, 'base_text_titles', None) or ())}
+            stands = all(one is None or _pi_key(one.ref) is None or _pi_key(one.ref)[0] != 'tanakh' or one.ref.index.title in books
+                         for one in (walk.verse, place))
         if stands or bracket is None and proves_itself(mark, bracket):
             return mark
         changed.append((mark, ref))
