@@ -216,6 +216,13 @@ class PlaceTest(Case):
                 ('כדאיתא בשבת לא. ועוד', 'בשבת לא.', 'Shabbat 31b', None)):
             with self.subTest(text=text, ref=ref):
                 self.assertEqual(read(text, anchor, ref), expected)
+        # "במשנה סוף מס' ב"ב (דף קעה ב)": the mishnah that opens on 175a and goes on to 175b is linked whole.
+        def passage(text):
+            return NS(normal=lambda: text, index=NS(title='Shabbat', categories=['Talmud', 'Bavli']))
+        for side in ('לא ע"א', 'לא ע"ב'):
+            line = f'במשנה (שבת {side}) ועוד'
+            with mock.patch.object(lb, '_paren_daf_quoted', return_value=False), mock.patch.object(lb, '_bavli_tractate_itself', return_value=True):
+                self.assertIsNone(lb.whole_page_ref(passage('Shabbat 31a:10-31b:5'), line, line.index('שבת'), line.index(')'), None, DafRef, names))
         self.assertIsNone(read('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31b', quoted=('Shabbat 31b',)))
         self.assertEqual(read('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31b', quoted=('Shabbat 31a', 'Shabbat 31b')),
                          'Shabbat 31a')

@@ -16334,9 +16334,9 @@ def _printed_side_ref(ref, target, pages, content, start, end, stop, ref_factory
     """The printed side of a right daf that Sefaria opens at its other side, or None (LinkerToOtzaria#46).
 
     "(שבת לא ע"א)" is never 31b, unless the words beside it are on 31b and not on 31a. "(דף כ.-כ:)" prints both
-    sides, and the period of "בשבת לא. ועוד" may end the sentence.
+    sides, the period of "בשבת לא. ועוד" may end the sentence, and a mishnah at 175a:10-175b:5 is on both.
     """
-    if target['work'] != target['tractate'] or not target['side'] or target['last'] not in (None, target['first']):
+    if target['work'] != target['tractate'] or not target['side'] or target['last']:
         return None
     daf = int(target['first'])
     sides = {side for _, _, dafim, side in pages if dafim == {daf}}
