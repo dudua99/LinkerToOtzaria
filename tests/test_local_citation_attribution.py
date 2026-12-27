@@ -390,6 +390,27 @@ class LocalAttributionTest(unittest.TestCase):
             self.assertTrue(lb.existing_base_address_agrees(Ref('Shevuot 77a'), 'שבועות ע"ז א\'', Ref))
             self.assertTrue(lb.existing_base_address_agrees(Ref('Shevuot 68'), 'בשבועות דף ס"ח', Ref))
 
+    def test_a_side_after_a_stop_or_both_sides_agree_with_their_page(self):
+        """LinkerToOtzaria#46: "כתבתי ... (ברכות יח. ב)" lost 18b, and "כתבתי ... (כ"ה א' ב')" the whole daf 25."""
+        for anchor, target, agrees in (('שבועות יח. ב', 'Shevuot 18b', True),
+                                       ('שבועות יח. ב', 'Shevuot 18a', True),  # where the words beside it are on side a
+                                       ('שבועות י"ח. ב\'', 'Shevuot 18b', True),
+                                       ('שבועות (כ"ה א\' ב\'', 'Shevuot 25', True),
+                                       ('שבועות (כ"ה א\' ב\'', 'Shevuot 25a', True),
+                                       ('שבועות כ"ה ע"א, ב\'', 'Shevuot 25', True),
+                                       ('שבועות יח. ב', 'Shevuot 19b', False),
+                                       ('שבועות יח.', 'Shevuot 18b', False),
+                                       ('שבועות יח. בסופו', 'Shevuot 18b', False),
+                                       ('שבועות (כ"ה א\'', 'Shevuot 25', False),
+                                       ('שבועות (כ"ה א\' ב\'', 'Shevuot 26', False)):
+            with self.subTest(anchor=anchor, target=target):
+                self.assertIs(bool(lb.existing_base_address_agrees(Ref(target), anchor, Ref)), agrees)
+                text = f'כתבתי במקום אחר ({anchor}) ועוד'
+                start = text.index(anchor)
+                if agrees:
+                    moved, _ = lb.attributed_daf_address(Ref(target), text, start, start + len(anchor), Ref, repair_printed=True)
+                    self.assertEqual(moved.normal(), target)
+
     def test_an_implicit_own_chapter_cannot_upgrade_a_foreign_upstream_work_guess(self):
         anchor = 'בפרק קמא (דף ב.'
         text = 'כתבתי ' + anchor + ')'

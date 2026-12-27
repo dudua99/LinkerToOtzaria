@@ -212,6 +212,12 @@ class PlaceTest(Case):
                 ('עיין (שבת דף לא. - לא:) ועוד', 'שבת דף לא. - לא:', 'Shabbat 31b', None),
                 ('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31', None),
                 ('הנה (שבת לא ע"א) ועוד', 'שבת לא ע"א', 'Shabbat 31a', None),
+                # "ב"מ ע"ה ב'", "(מנחות ז' א' ב') ... (שם ז' ב')": the whole daf was linked where side b alone is printed.
+                ("הנה (שבת ע\"ה ב') ועוד", "שבת ע\"ה ב'", 'Shabbat 75', 'Shabbat 75b'),
+                ("הנה (שם ז' ב') ועוד", "שם ז' ב'", 'Shabbat 7', 'Shabbat 7b'),
+                ('הנה (שבת לא ע"ב) ועוד', 'שבת לא ע"ב', 'Shabbat 31', 'Shabbat 31b'),
+                *((f'הנה (שבת {whole}) ועוד', f'שבת {whole}', 'Shabbat 31', None) for whole in (
+                    "ל\"א א'—ב'", 'לא א–ב', "ל\"א א' ב'", 'לא. - לא ב', 'לא א - לא ב', 'לא:', 'לא', "ל\"א")),
                 # "ב"מ כא. ב": the stop parts the daf from its side.
                 ('הנה (שבת לא. ב) ועוד', 'שבת לא. ב', 'Shabbat 31b', None),
                 ("הנה (שבת ל\"א. ב') ועוד", "שבת ל\"א. ב'", 'Shabbat 31b', None),
@@ -227,6 +233,9 @@ class PlaceTest(Case):
         # "ראש השנה (טז. ב) למה תוקעין": the words beside it are on side a, so "ב" was no side.
         self.assertEqual(read('הנה (שבת לא. ב) ועוד', 'שבת לא. ב', 'Shabbat 31b', quoted=('Shabbat 31a',)), 'Shabbat 31a')
         self.assertIsNone(read('הנה (שבת לא. ב) ועוד', 'שבת לא. ב', 'Shabbat 31b', quoted=('Shabbat 31a', 'Shabbat 31b')))
+        # The whole daf stays where the words beside "ב" are on side a alone.
+        self.assertIsNone(read("הנה (שבת ע\"ה ב') ועוד", "שבת ע\"ה ב'", 'Shabbat 75', quoted=('Shabbat 75a',)))
+        self.assertEqual(read("הנה (שבת ע\"ה ב') ועוד", "שבת ע\"ה ב'", 'Shabbat 75', quoted=('Shabbat 75a', 'Shabbat 75b')), 'Shabbat 75b')
         # "במשנה סוף מס' ב"ב (דף קעה ב)": the mishnah that opens on 175a and goes on to 175b is linked whole.
         def passage(text):
             return NS(normal=lambda: text, index=NS(title='Shabbat', categories=['Talmud', 'Bavli']))

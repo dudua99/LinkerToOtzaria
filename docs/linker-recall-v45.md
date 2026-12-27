@@ -120,7 +120,8 @@ A page printed whole decides in every record of a Talmud page and of its comment
 `שם` goes on with; without such evidence it is dropped. `caption_page_citation` looks for a `ד"ה` on the printed page
 (`תוס' גיטין ב: ד"ה עד` was Tosafot on 17b), and leaves the page where several there open so.
 A right daf that Sefaria opens at the side not printed moves there (`_printed_side_ref`). `(כ"ז א' ב')`, `(מז א וב)` print both
-sides: the whole daf, where Sefaria opened side b. In `(כא. ב)` the stop parts the daf from its side, b, unless the words beside
+sides: the whole daf, where Sefaria opened side b. `(ב"מ ע"ה ב')` that Sefaria opens at the whole daf is side b, and so is
+`(שם ז' ב')` after `(מנחות ז' א' ב')`. In `(כא. ב)` the stop parts the daf from its side, b, unless the words beside
 it are on side a and not on b, as in `ראש השנה (טז. ב) למה תוקעין`.
 
 `פ"ב דגיטין [י"ט, ע"א]` was Gittin 59b: a Gemara record whose words end in a page and a side opens at that page

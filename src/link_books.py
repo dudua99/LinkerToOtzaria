@@ -8159,8 +8159,18 @@ def attributed_address_parts(anchor, tractate, ref_factory, *, verified_target=N
 
     Existing citations use d+numeral (דל"ט), a numbered daf such as פ"ח with
     an explicit amud, and quoted amud letters. Do not mistake דף ע"ב (daf72)
-    for a daf named "דף" followed by amud b.
+    for a daf named "דף" followed by amud b. "יח. ב" is also amud b, and "כ"ה א' ב'" the
+    whole daf, where the verified target is that page (LinkerToOtzaria#46).
     """
+    def verified(match, letters, side, ref):
+        stop = (_STOP_THEN_SIDE_RE if match.group().endswith('.') else _BOTH_SIDES_RE).match(anchor, match.end())
+        if side == 'א' and stop and verified_target is not None and _is_canonical_numeral(letters):
+            other = _fused_daf_ref(tractate, _numeral(letters), 'ב' if match.group().endswith('.') else None, ref_factory)
+            if other is not None and (other.sections[:1], other.toSections[:1]) == (
+                    verified_target.sections[:1], verified_target.toSections[:1]):
+                return match.start(), stop.end(), other
+        return match.start(), match.end(), ref
+
     parts = []
     for match in re.finditer(rf'(?<![א-ת]){_DAF_ADDRESS}', anchor):
         if match['daf'] == 'דף' and not match['prefix']:
@@ -8180,13 +8190,13 @@ def attributed_address_parts(anchor, tractate, ref_factory, *, verified_target=N
             ref = _amud_ref(tractate, _numeral(letters), side, ref_factory)
         else:
             ref = _address_ref(match, tractate, ref_factory)
-        parts.append((match.start(), match.end(), ref))
+        parts.append(verified(match, letters, side, ref))
     for match in re.finditer(rf'(?<![א-ת])({_UNTITLED_DAF})\s+([אב])[\'\"](?![א-ת])', anchor):
         if any(left < match.end() and match.start() < right for left, right, _ in parts):
             continue
         letters = re.sub(r'[^א-ת]', '', match[1])
         ref = _amud_ref(tractate, _numeral(letters), match[2], ref_factory) if _is_canonical_numeral(letters) else None
-        parts.append((match.start(), match.end(), ref))
+        parts.append(verified(match, letters, match[2], ref))
     return sorted(parts, key=lambda p: p[0])
 
 
@@ -16357,14 +16367,22 @@ def _printed_side_ref(ref, target, pages, content, start, end, stop, ref_factory
     "(שבת לא ע"א)" is never 31b, unless the words beside it are on 31b and not on 31a. "(דף כ.-כ:)" prints both
     sides, the period of "בשבת לא. ועוד" may end the sentence, and a mishnah at 175a:10-175b:5 is on both. "(כ"ז א' ב')"
     that opens at side b is the whole daf. In "(כא. ב)" the "ב" is the side, unless the words beside it are on side a.
+    "(ב"מ ע"ה ב')" that opens the whole daf is side b, on the same terms; "א'—ב'" stays whole.
     """
-    if target['work'] != target['tractate'] or not target['side'] or target['last']:
+    if target['work'] != target['tractate'] or target['last']:
         return None
     daf = int(target['first'])
     sides = {(side, more) for _, _, dafim, side, more in pages if dafim == {daf}}
     if len(sides) != 1 or any(daf in dafim and len(dafim) > 1 for _, _, dafim, *_ in pages):
         return None
     (side, more), = sides
+    if not target['side']:
+        if side != 'ב' or more or ':' in content[start:end]:  # "לא:" may end the sentence
+            return None
+        first, found = (_amud_ref(target['work'], daf, letter, ref_factory) for letter in 'אב')
+        return found if found is not None and target_has_text(found) and (
+            first is None or not _paren_daf_quoted(content, start, end, first, stop)
+            or _paren_daf_quoted(content, start, end, found, stop)) else None
     if more == 'stop':
         side = {'a': 'ב', 'b': 'א'}[target['side']]
         found = _amud_ref(target['work'], daf, side, ref_factory)
